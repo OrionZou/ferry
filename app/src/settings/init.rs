@@ -16,8 +16,9 @@ use super::{
     AISettings, AccessibilitySettings, AliasExpansionSettings, AppEditorSettings,
     BlockVisibilitySettings, ChangelogSettings, CodeSettings, DebugSettings, EmacsBindingsSettings,
     FontSettings, FontSettingsChangedEvent, GPUSettings, InputBoxType, InputModeSettings,
-    InputSettings, LocalControlSettings, PaneSettings, SameLinePromptBlockSettings, ScrollSettings,
-    SelectionSettings, SshSettings, ThemeSettings, VimBannerSettings, WarpDrivePrivacySettings,
+    InputSettings, LanguageSettings, LocalControlSettings, PaneSettings,
+    SameLinePromptBlockSettings, ScrollSettings, SelectionSettings, SshSettings, ThemeSettings,
+    VimBannerSettings, WarpDrivePrivacySettings,
 };
 use crate::ai::cloud_agent_settings::CloudAgentSettings;
 use crate::banner::BannerState;
@@ -83,6 +84,7 @@ pub fn register_all_settings(ctx: &mut AppContext) {
     WarpDrivePrivacySettings::register(ctx);
     UserAppInstallDetectionSettings::register(ctx);
     AppIconSettings::register(ctx);
+    LanguageSettings::register(ctx);
     AppEditorSettings::register(ctx);
     InputSettings::register(ctx);
     WarpifySettings::register(ctx);
@@ -171,6 +173,15 @@ pub fn init(
         };
         config.backend_preference = backend_preference;
     });
+
+    // Apply the UI language, and keep it in sync with the setting.
+    i18n::set_locale(LanguageSettings::as_ref(ctx).language.locale());
+    ctx.subscribe_to_model(
+        &LanguageSettings::handle(ctx),
+        |language_settings, _, ctx| {
+            i18n::set_locale(language_settings.as_ref(ctx).language.locale());
+        },
+    );
 
     ctx.subscribe_to_model(&FontSettings::handle(ctx), |font_settings, event, ctx| {
         if matches!(event, FontSettingsChangedEvent::UseThinStrokes { .. }) {

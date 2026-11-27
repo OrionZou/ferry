@@ -240,7 +240,19 @@ mod full_text_searcher {
                         return None;
                     }
 
-                    let matched_indices = match_result.highlights.action;
+                    // The indexed text is the displayed description, optionally followed by
+                    // its English source. Only highlights within the displayed part apply.
+                    let displayed_len = binding
+                        .description
+                        .in_context(DescriptionContext::Default)
+                        .chars()
+                        .count();
+                    let matched_indices = match_result
+                        .highlights
+                        .action
+                        .into_iter()
+                        .filter(|index| *index < displayed_len)
+                        .collect();
                     Some(
                         MatchedBinding::new(
                             FuzzyMatchResult {
@@ -281,10 +293,17 @@ mod full_text_searcher {
         fn rebuild_search_index(&mut self) -> Result<(), anyhow::Error> {
             self.clear_search_index();
             let documents = self.all_bindings.iter().map(|(id, binding)| {
-                let binding_description = binding
+                let displayed = binding.description.in_context(DescriptionContext::Default);
+                let source = binding
                     .description
-                    .in_context(DescriptionContext::Default)
-                    .to_lowercase();
+                    .source_in_context(DescriptionContext::Default);
+                // When the description is shown translated, also index its English source so
+                // that commands stay findable by their English names.
+                let binding_description = if displayed == source {
+                    displayed.to_lowercase()
+                } else {
+                    format!("{displayed}\n{source}").to_lowercase()
+                };
 
                 ActionDocument {
                     action: binding_description,

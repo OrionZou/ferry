@@ -16,6 +16,7 @@ use warp_server_auth::user::FirebaseAuthTokens;
 use warpui_core::r#async::{BoxFuture, Timer};
 
 use super::UserAuthenticationError;
+use super::supabase::{self, AccountAuthError, AccountLogin, SignUpOutcome};
 
 const FETCH_ACCESS_TOKEN_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -35,6 +36,9 @@ pub enum AuthEvent {
     },
     /// An Identity-Aware Proxy challenge was received.
     IapChallengeReceived,
+    /// The session with the account backend was refreshed. Its refresh token was replaced,
+    /// so the stored credentials have to be written again.
+    AccountSessionRefreshed,
 }
 
 impl fmt::Debug for AuthEvent {
@@ -48,6 +52,7 @@ impl fmt::Debug for AuthEvent {
                 .field("token", &"<redacted>")
                 .finish(),
             Self::IapChallengeReceived => f.write_str("IapChallengeReceived"),
+            Self::AccountSessionRefreshed => f.write_str("AccountSessionRefreshed"),
         }
     }
 }
@@ -135,6 +140,11 @@ impl AuthSession {
                     Ok(AuthToken::Firebase(auth_tokens.id_token))
                 }
             }
+            // The account backend's tokens mean nothing to warp-server, and must not be
+            // sent to it.
+            Credentials::Supabase(_) => {
+                bail!("signed in with an account that warp-server does not recognize")
+            }
             Credentials::SessionCookie => Ok(AuthToken::NoAuth),
             #[cfg(any(feature = "integration_tests", feature = "skip_login"))]
             Credentials::Test => Ok(AuthToken::NoAuth),
@@ -155,8 +165,72 @@ impl AuthSession {
                 key,
                 owner_type: None,
             }),
+            LoginToken::Supabase(refresh_token) => {
+                let login = self.refresh_account(&refresh_token).await?;
+                Ok(Credentials::Supabase(login.tokens))
+            }
             LoginToken::SessionCookie => Ok(Credentials::SessionCookie),
         }
+    }
+
+    /// Signs in to the account backend with an email address and password.
+    pub async fn sign_in_with_password(
+        &self,
+        email: &str,
+        password: &str,
+    ) -> StdResult<AccountLogin, AccountAuthError> {
+        supabase::sign_in_with_password(&self.client, email, password).await
+    }
+
+    /// Creates an account on the account backend.
+    pub async fn sign_up_with_password(
+        &self,
+        email: &str,
+        password: &str,
+    ) -> StdResult<SignUpOutcome, AccountAuthError> {
+        supabase::sign_up_with_password(&self.client, email, password).await
+    }
+
+    /// Exchanges an account-backend refresh token for a new session.
+    pub async fn refresh_account(
+        &self,
+        refresh_token: &RefreshToken,
+    ) -> StdResult<AccountLogin, UserAuthenticationError> {
+        supabase::refresh_session(&self.client, refresh_token.get())
+            .await
+            .map_err(Into::into)
+    }
+
+    /// Ends the session that `access_token` belongs to on the account backend.
+    pub async fn sign_out_account(&self, access_token: &str) -> StdResult<(), AccountAuthError> {
+        supabase::sign_out(&self.client, access_token).await
+    }
+
+    /// Returns an access token for the account backend, refreshing the session first if the
+    /// current token has expired or is about to.
+    pub async fn account_access_token(&self) -> Result<String> {
+        let Some(Credentials::Supabase(tokens)) = self.auth_state.credentials() else {
+            bail!("not signed in to an account");
+        };
+        if chrono::Local::now().fixed_offset() + chrono::Duration::minutes(5)
+            < tokens.expiration_time
+        {
+            return Ok(tokens.id_token);
+        }
+
+        let result = self
+            .refresh_account(&RefreshToken::new(tokens.refresh_token))
+            .await;
+        if let Err(UserAuthenticationError::DeniedAccessToken(_)) = result {
+            let _ = self.event_sender.send(AuthEvent::NeedsReauth).await;
+        }
+        let login = result?;
+        self.auth_state.update_supabase_tokens(login.tokens.clone());
+        let _ = self
+            .event_sender
+            .send(AuthEvent::AccountSessionRefreshed)
+            .await;
+        Ok(login.tokens.id_token)
     }
 
     pub async fn request_device_code(

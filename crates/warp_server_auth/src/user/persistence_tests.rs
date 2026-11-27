@@ -1,6 +1,6 @@
 use chrono::DateTime;
 
-use super::PersistedUser;
+use super::{AuthProvider, PersistedUser};
 use crate::UserUid;
 use crate::user::{FirebaseAuthTokens, PersonalObjectLimits, UserMetadata};
 
@@ -43,7 +43,7 @@ fn test_deserialize_2026_03_06_persisted_user() {
 #[test]
 #[allow(deprecated)]
 fn test_serialize_persisted_user() {
-    const EXPECTED_BLOB: &str = r#"{"id_token":{"id_token":"test-id-token","refresh_token":"test-refresh-token","expiration_time":"2099-01-01T00:00:00Z"},"refresh_token":"","local_id":"test-uid","email":"test@example.com","display_name":"Test User","photo_url":"https://example.com/photo.jpg","is_onboarded":true,"needs_sso_link":false,"anonymous_user_type":null,"linked_at":null,"personal_object_limits":{"env_var_limit":10,"notebook_limit":20,"workflow_limit":30},"is_on_work_domain":false}"#;
+    const EXPECTED_BLOB: &str = r#"{"id_token":{"id_token":"test-id-token","refresh_token":"test-refresh-token","expiration_time":"2099-01-01T00:00:00Z"},"provider":"firebase","refresh_token":"","local_id":"test-uid","email":"test@example.com","display_name":"Test User","photo_url":"https://example.com/photo.jpg","is_onboarded":true,"needs_sso_link":false,"anonymous_user_type":null,"linked_at":null,"personal_object_limits":{"env_var_limit":10,"notebook_limit":20,"workflow_limit":30},"is_on_work_domain":false}"#;
 
     let expiration_time = DateTime::parse_from_rfc3339("2099-01-01T00:00:00+00:00")
         .expect("should parse expiration datetime");
@@ -54,6 +54,7 @@ fn test_serialize_persisted_user() {
             refresh_token: "test-refresh-token".to_string(),
             expiration_time,
         },
+        provider: AuthProvider::Firebase,
         refresh_token: String::new(),
         local_id: UserUid::new("test-uid"),
         metadata: UserMetadata {
@@ -107,6 +108,7 @@ fn test_windows_user_persistence() {
         };
         let persisted_user = PersistedUser {
             auth_tokens: tokens.clone(),
+            provider: AuthProvider::Firebase,
             refresh_token: String::new(),
             local_id: UserUid::new("test_uid"),
             metadata: UserMetadata {
@@ -153,4 +155,15 @@ fn test_windows_user_persistence() {
             assert!(empty_user.is_err());
         });
     });
+}
+
+/// Entries written by a Supabase login record their provider, so that the tokens are never
+/// mistaken for Firebase tokens when they are read back.
+#[test]
+fn test_deserialize_supabase_persisted_user() {
+    const BLOB: &str = r#"{"id_token":{"id_token":"access","refresh_token":"refresh","expiration_time":"2099-01-01T00:00:00Z"},"provider":"supabase","refresh_token":"","local_id":"0b0e7f0c-6f0f-4f6e-9d53-0e0f1c1d2e3f","email":"test@example.com","display_name":null,"photo_url":null}"#;
+
+    let user: PersistedUser = serde_json::from_str(BLOB).expect("should deserialize");
+    assert_eq!(user.provider, AuthProvider::Supabase);
+    assert_eq!(user.auth_tokens.refresh_token, "refresh");
 }

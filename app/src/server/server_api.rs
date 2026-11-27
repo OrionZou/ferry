@@ -1420,6 +1420,11 @@ impl ServerApiProvider {
                         IapManager::handle(ctx)
                             .update(ctx, |manager, ctx| manager.handle_challenge(ctx));
                     }
+                    AuthEvent::AccountSessionRefreshed => {
+                        AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| {
+                            auth_manager.persist_refreshed_account_session(ctx);
+                        });
+                    }
                     // Re-emit the event for subscribers.
                     // TODO: we probably want a different type for the event emitted to subscribers
                     // from the one that's used for the async channel.

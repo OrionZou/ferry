@@ -10,6 +10,7 @@ use warpui::{AppContext, SingletonEntity, WeakViewHandle};
 
 use crate::ai::agent::conversation::AIConversationId;
 use crate::ai::blocklist::BlocklistAIHistoryModel;
+use crate::auth::AuthStateProvider;
 use crate::cloud_object::model::persistence::CloudModel;
 use crate::server::ids::ServerId;
 use crate::server::server_api::object::GuestIdentifier;
@@ -185,6 +186,13 @@ impl UserKindExt for UserKind {
         match self {
             UserKind::Account(id) => UserProfiles::as_ref(app)
                 .displayable_identifier_for_uid(*id)
+                .or_else(|| {
+                    // The signed-in account is known without a profile lookup.
+                    let auth_state = AuthStateProvider::as_ref(app).get();
+                    (auth_state.user_id() == Some(*id))
+                        .then(|| auth_state.username_for_display())
+                        .flatten()
+                })
                 .map(Cow::from),
             UserKind::SharedSessionParticipant(participant_info) => {
                 Some(participant_info.display_name.clone().into())

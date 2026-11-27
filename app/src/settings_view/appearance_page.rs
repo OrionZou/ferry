@@ -60,9 +60,9 @@ use crate::settings::{
     active_theme_kind, respect_system_theme, AIFontName, AppEditorSettings, CursorBlink,
     CursorBlinkEnabled, CursorDisplayType, EnforceMinimumContrast, FocusPaneOnHover, FontSettings,
     FontSettingsChangedEvent, GPUSettings, InputBoxType, InputModeSettings, InputModeState,
-    InputSettings, InputSettingsChangedEvent, MonospaceFontName, PaneSettings,
-    ShouldDimInactivePanes, ThemeSettings, UseSystemTheme, UseThinStrokes,
-    DEFAULT_MONOSPACE_FONT_NAME,
+    InputSettings, InputSettingsChangedEvent, Language, LanguageSettings, LanguageState,
+    MonospaceFontName, PaneSettings, ShouldDimInactivePanes, ThemeSettings, UseSystemTheme,
+    UseThinStrokes, DEFAULT_MONOSPACE_FONT_NAME,
 };
 use crate::terminal::block_list_viewport::InputMode;
 use crate::terminal::blockgrid_element::BlockGridElement;
@@ -205,6 +205,22 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
         context,
         flags::DIM_INACTIVE_PANES_FLAG,
     ));
+
+    app.register_fixed_bindings(all::<Language>().map(|language| {
+        let description = match language {
+            Language::System => "Set Display Language: System Default",
+            Language::English => "Set Display Language: English",
+            Language::SimplifiedChinese => "Set Display Language: 简体中文",
+        };
+        FixedBinding::empty(
+            description.to_string(),
+            builder(SettingsAction::AppearancePageToggle(
+                AppearancePageAction::SetLanguage(language),
+            )),
+            context.to_owned(),
+        )
+        .with_group(bindings::BindingGroup::Settings.as_str())
+    }));
 
     app.register_fixed_bindings(vec![FixedBinding::empty(
         "Start Input at the Top".to_string(),
@@ -501,6 +517,7 @@ pub enum AppearancePageAction {
     },
     SetInputType(InputBoxType),
     SetAppIcon(AppIcon),
+    SetLanguage(Language),
     ToggleShowDockIcon,
     SetCursorType(CursorDisplayType),
     SetWorkspaceDecorationVisibility(WorkspaceDecorationVisibility),
@@ -565,6 +582,7 @@ pub struct AppearanceSettingsPageView {
     input_mode_dropdown: ViewHandle<Dropdown<AppearancePageAction>>,
     input_type_radio_state: RadioButtonStateHandle,
     app_icon_dropdown: ViewHandle<Dropdown<AppearancePageAction>>,
+    language_dropdown: ViewHandle<Dropdown<AppearancePageAction>>,
     workspace_decorations_dropdown: ViewHandle<Dropdown<AppearancePageAction>>,
     tab_close_button_position_dropdown: ViewHandle<Dropdown<AppearancePageAction>>,
     zoom_level_dropdown: ViewHandle<Dropdown<AppearancePageAction>>,
@@ -650,6 +668,7 @@ impl TypedActionView for AppearanceSettingsPageView {
             } => self.set_input_mode(*new_mode, *from_binding, ctx),
             SetInputType(input_type) => self.set_input_type(*input_type, ctx),
             SetAppIcon(new_icon) => self.set_app_icon(*new_icon, ctx),
+            SetLanguage(language) => self.set_language(*language, ctx),
             ToggleShowDockIcon => self.toggle_show_dock_icon(ctx),
             SetCursorType(cursor_display_type) => self.set_cursor_type(*cursor_display_type, ctx),
             OpacitySliderDragged(val) => self.set_opacity(*val, false, ctx),
@@ -947,6 +966,15 @@ impl AppearanceSettingsPageView {
             });
             ctx.notify()
         });
+        ctx.subscribe_to_model(&LanguageSettings::handle(ctx), |me, _, _, ctx| {
+            // The "System default" label is itself translated, so rebuild the items.
+            me.language_dropdown.update(ctx, |dropdown, ctx| {
+                dropdown.set_items(Self::language_dropdown_items(), ctx);
+                let language = *LanguageSettings::as_ref(ctx).language;
+                dropdown.set_selected_by_action(AppearancePageAction::SetLanguage(language), ctx);
+            });
+            ctx.notify()
+        });
         ctx.subscribe_to_model(&SessionSettings::handle(ctx), |_, _, _, ctx| ctx.notify());
         ctx.subscribe_to_model(&BlockListSettings::handle(ctx), |_, _, _, ctx| ctx.notify());
         ctx.subscribe_to_model(&WindowSettings::handle(ctx), |me, _, evt, ctx| {
@@ -1219,6 +1247,16 @@ impl AppearanceSettingsPageView {
             dropdown
         });
 
+        let language_dropdown = ctx.add_typed_action_view(|ctx| {
+            let mut dropdown = Dropdown::new(ctx);
+            dropdown.set_top_bar_max_width(INPUT_MODE_DROPDOWN_WIDTH);
+            dropdown.set_menu_width(INPUT_MODE_DROPDOWN_WIDTH, ctx);
+            dropdown.add_items(Self::language_dropdown_items(), ctx);
+            let language = *LanguageSettings::as_ref(ctx).language;
+            dropdown.set_selected_by_action(AppearancePageAction::SetLanguage(language), ctx);
+            dropdown
+        });
+
         let enforce_min_contrast_dropdown = ctx.add_typed_action_view(|ctx| {
             let mut dropdown = Dropdown::new(ctx);
 
@@ -1298,6 +1336,7 @@ impl AppearanceSettingsPageView {
             input_mode_dropdown,
             input_type_radio_state,
             app_icon_dropdown,
+            language_dropdown,
             enforce_min_contrast_dropdown,
             workspace_decorations_dropdown: Self::build_workspace_decoration_visibility_dropdown(
                 ctx,
@@ -1330,6 +1369,8 @@ impl AppearanceSettingsPageView {
                 Box::new(ThemeSelectWidget::default()),
             ],
         )];
+
+        categories.push(Category::new("Language", vec![Box::new(LanguageWidget)]));
 
         if AppIconSettings::as_ref(ctx).is_supported_on_current_platform() {
             categories.push(Category::new(
@@ -2325,6 +2366,23 @@ impl AppearanceSettingsPageView {
         }
     }
 
+    fn language_dropdown_items() -> Vec<DropdownItem<AppearancePageAction>> {
+        all::<Language>()
+            .map(|language| {
+                DropdownItem::new(
+                    language.display_name(),
+                    AppearancePageAction::SetLanguage(language),
+                )
+            })
+            .collect()
+    }
+
+    fn set_language(&mut self, language: Language, ctx: &mut ViewContext<Self>) {
+        LanguageSettings::handle(ctx).update(ctx, |language_settings, ctx| {
+            report_if_error!(language_settings.language.set_value(language, ctx));
+        });
+    }
+
     fn set_app_icon(&mut self, new_icon: AppIcon, ctx: &mut ViewContext<Self>) {
         AppIconSettings::handle(ctx).update(ctx, |app_icon_settings, ctx| {
             report_if_error!(app_icon_settings.app_icon.set_value(new_icon, ctx));
@@ -2902,6 +2960,38 @@ impl SettingsWidget for ThemeSelectWidget {
                     .finish(),
             )
             .finish()
+    }
+}
+
+struct LanguageWidget;
+
+impl SettingsWidget for LanguageWidget {
+    type View = AppearanceSettingsPageView;
+
+    fn search_terms(&self) -> &str {
+        "language locale translation english chinese 语言 中文 英文"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        render_dropdown_item(
+            appearance,
+            "Display language",
+            Some("Some text may only update after restarting Warp."),
+            None,
+            LocalOnlyIconState::for_setting(
+                LanguageState::storage_key(),
+                LanguageState::sync_to_cloud(),
+                &mut view.local_only_icon_tooltip_states.borrow_mut(),
+                app,
+            ),
+            None,
+            &view.language_dropdown,
+        )
     }
 }
 

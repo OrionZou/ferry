@@ -17,40 +17,47 @@ use futures_util::stream::AbortHandle;
 use futures_util::{SinkExt, StreamExt};
 use instant::Instant;
 use parking_lot::FairMutex;
+#[cfg(not(any(test, feature = "integration_tests")))]
+use session_relay::transport::{share, Transport};
 use session_sharing_protocol::common::{
     ActivePrompt, ActivePromptUpdate, AgentPromptFailureReason, AgentPromptRequest,
     AgentPromptRequestId, CommandExecutionFailureReason, CommandExecutionRequestId, ControlAction,
-    ControlActionFailureReason, ControlActionRequestId, FeatureSupport, InputOperationId,
-    InputOperationSeqNo, InputUpdate, OrderedTerminalEvent, OrderedTerminalEventType,
-    ParticipantId, ParticipantList, ParticipantPresenceUpdate, Role, RoleRequestId,
-    RoleRequestResponse, Scrollback, Selection, SelectionUpdate, SessionId,
-    UniversalDeveloperInputContext, UniversalDeveloperInputContextUpdate, UserID, WindowSize,
-    WriteToPtyFailureReason, WriteToPtyRequestId,
+    ControlActionFailureReason, ControlActionRequestId, InputOperationId, InputOperationSeqNo,
+    InputUpdate, OrderedTerminalEvent, OrderedTerminalEventType, ParticipantId, ParticipantList,
+    ParticipantPresenceUpdate, Role, RoleRequestId, RoleRequestResponse, Scrollback, Selection,
+    SelectionUpdate, SessionId, UniversalDeveloperInputContext,
+    UniversalDeveloperInputContextUpdate, WindowSize, WriteToPtyFailureReason, WriteToPtyRequestId,
 };
 #[cfg(not(any(test, feature = "integration_tests")))]
-use session_sharing_protocol::common::{SelectedAgentModel, TelemetryContext};
+use session_sharing_protocol::common::{
+    FeatureSupport, SelectedAgentModel, TelemetryContext, UserID,
+};
 #[cfg(not(any(test, feature = "integration_tests")))]
 use session_sharing_protocol::sharer::InitPayload;
 use session_sharing_protocol::sharer::{
     AddGuestsResponse, DownstreamMessage, FailedToAddGuestsReason, FailedToInitializeSessionReason,
-    Lifetime, LinkAccessLevelUpdateResponse, ReconnectPayload, ReconnectToken, RemoveGuestResponse,
-    RoleUpdateReason, SessionEndedReason, SessionRetentionReason, SessionSourceType,
-    SessionTerminatedReason, TeamAccessLevelUpdateResponse, UpdatePendingUserRoleResponse,
-    UpstreamMessage,
+    Lifetime, LinkAccessLevelUpdateResponse, ReconnectToken, RemoveGuestResponse, RoleUpdateReason,
+    SessionEndedReason, SessionRetentionReason, SessionSourceType, SessionTerminatedReason,
+    TeamAccessLevelUpdateResponse, UpdatePendingUserRoleResponse, UpstreamMessage,
 };
+#[cfg(not(any(test, feature = "integration_tests")))]
 use warp_core::features::FeatureFlag;
-use warp_server_client::iap::IapManager;
 use warpui::r#async::Timer;
-use warpui::{Entity, ModelContext, RequestState, RetryOption, SingletonEntity};
-use websocket::{Message, Sink, Stream, WebSocket, WebsocketMessage as _};
+#[cfg(not(any(test, feature = "integration_tests")))]
+use warpui::SingletonEntity;
+use warpui::{Entity, ModelContext};
+use websocket::{Message, Sink, Stream, WebsocketMessage as _};
 
-use crate::auth::{AuthStateProvider, UserUid};
+#[cfg(not(any(test, feature = "integration_tests")))]
+use crate::auth::AuthStateProvider;
+use crate::auth::UserUid;
 use crate::editor::{CrdtOperation, ReplicaId};
-use crate::server::server_api::ServerApiProvider;
 use crate::terminal::model::block::BlockId;
+#[cfg(not(any(test, feature = "integration_tests")))]
+use crate::terminal::shared_session::relay::relay_access;
 use crate::terminal::shared_session::{
-    connect_endpoint, max_session_size, EventNumber, SharedSessionScrollbackType,
-    SharedSessionSource, SELECTION_THROTTLE_PERIOD,
+    max_session_size, EventNumber, SharedSessionScrollbackType, SharedSessionSource,
+    SELECTION_THROTTLE_PERIOD,
 };
 use crate::terminal::TerminalModel;
 use crate::throttle::throttle;
@@ -63,16 +70,6 @@ const PTY_READS_BATCH_THRESHOLD: Duration = Duration::from_millis(50);
 const CREATE_SESSION_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg_attr(any(test, feature = "integration_tests"), allow(dead_code))]
 const AMBIENT_CREATE_SESSION_MAX_ATTEMPTS: usize = 3;
-/// Exponential backoff when retrying reconnection. This configuration has us retry for ~128 seconds before giving up,
-/// where the last interval between retries is 26s.
-/// We should be somewhat generous with the amount of retries allowed when a sharer wants to recover their session,
-/// since they have the choice of giving up early by closing the window/stopping sharing.
-const RECONNECT_RETRY_STRATEGY: RetryOption = RetryOption::exponential(
-    Duration::from_millis(1000), /* interval */
-    1.2,                         /* exponential factor */
-    18,                          /* max retry count */
-)
-.with_jitter(0.2);
 
 macro_rules! sharer_info {
     ($network:expr, $($arg:tt)+) => {{
@@ -117,8 +114,6 @@ enum Stage {
     BeforeStarted { startup_retry: StartupRetryState },
     /// The server is ready to receive messages from us.
     StartedSuccessfully { startup_attempt: Option<usize> },
-    /// The server disconnected after the session was started successfully and we are trying to reconnect.
-    Reconnecting { abort_handle: AbortHandle },
     /// The session was ended.
     Finished,
 }
@@ -463,9 +458,6 @@ impl Network {
 
     /// Close the websocket to the session-sharing-server.
     fn close(&mut self) {
-        if let Stage::Reconnecting { abort_handle, .. } = &self.stage {
-            abort_handle.abort();
-        }
         // Closing this channel will close the websocket.
         self.ws_proxy_tx.close();
     }
@@ -489,7 +481,6 @@ impl Network {
         match self.stage {
             Stage::BeforeStarted { .. } => "before_started",
             Stage::StartedSuccessfully { .. } => "started_successfully",
-            Stage::Reconnecting { .. } => "reconnecting",
             Stage::Finished => "finished",
         }
     }
@@ -753,7 +744,7 @@ impl Network {
                 startup_retry.current_attempt += 1;
                 (startup_retry.current_attempt, startup_retry.max_attempts)
             }
-            Stage::StartedSuccessfully { .. } | Stage::Reconnecting { .. } | Stage::Finished => {
+            Stage::StartedSuccessfully { .. } | Stage::Finished => {
                 return;
             }
         };
@@ -770,39 +761,38 @@ impl Network {
             }
         }
 
-        let auth_client = ServerApiProvider::as_ref(ctx).get_auth_client();
         let anonymous_id = AuthStateProvider::as_ref(ctx).get().anonymous_id();
-        let iap_headers: Vec<(&str, String)> = IapManager::as_ref(ctx)
-            .iap_state()
-            .and_then(|state| state.proxy_auth_header())
-            .into_iter()
-            .collect();
+        let Some(access) = relay_access(ctx) else {
+            // Access to a session is granted to accounts, so sharing needs one.
+            self.handle_startup_failure(
+                StartupFailure::ServerRejected(FailedToInitializeSessionReason::UserNotFound),
+                ctx,
+            );
+            return;
+        };
         let connect_handle = ctx.spawn(
             async move {
-                let Some(create_endpoint) = connect_endpoint("/sessions/create".to_owned()) else {
-                    anyhow::bail!("This channel does not support session-sharing.");
-                };
+                // The account's token stays with the transport, which authenticates to the
+                // session's channels itself; the protocol's field for it is left empty.
                 let user_id = UserID {
                     anonymous_id,
-                    access_token: auth_client
-                        .get_or_refresh_access_token()
-                        .await
-                        .ok()
-                        .and_then(|token| token.bearer_token()),
+                    access_token: None,
                 };
-                log::info!("Connecting to session sharing server");
-                let socket =
-                    WebSocket::connect_with_headers(&create_endpoint, None::<&str>, iap_headers)
-                        .await?;
-                log::info!("Connected to session sharing server; preparing initialization");
-                anyhow::Ok((socket.split().await, user_id))
+                let Transport {
+                    sink,
+                    stream,
+                    driver,
+                } = share(access.backend, access.identity);
+                anyhow::Ok(((sink, stream), user_id, driver))
             },
             move |network, conn, ctx| match conn {
-                Ok(((sink, stream), user_id)) => {
+                Ok(((sink, stream), user_id, driver)) => {
                     if !network.is_active_startup_attempt_callback(attempt) {
                         return;
                     }
                     network.clear_startup_transport_handle(attempt);
+                    // The driver hosts the session for as long as the sink and stream live.
+                    ctx.spawn(driver, |_, _, _| {});
                     // We don't use the `send_message_to_server` API here
                     // because we don't want to buffer this message.
                     let universal_developer_input_context = network
@@ -852,9 +842,6 @@ impl Network {
                         return;
                     }
                     network.clear_startup_transport_handle(attempt);
-                    IapManager::handle(ctx).update(ctx, |manager, ctx| {
-                        manager.check_ws_connect_error(&e, ctx);
-                    });
                     let cause = Arc::new(e.context("Failed to create shared session"));
                     network.handle_startup_failure_with_cause(
                         StartupFailure::Transport,
@@ -1012,125 +999,18 @@ impl Network {
         });
     }
 
-    /// Initiates attempts to reconnect to the server, with retries.
-    /// Successfully connecting to the server here does not mean we reconnected to the session, since the server could reply with an error.
-    /// We must wait for DownstreamMessage::SessionReconnected to confirm successful reconnection to the session and update the stage.
-    /// We also will not initiate an attempt if the session has been explicitly ended or is already attempting to reconnect.
+    /// Called when the connection to the session is lost.
+    ///
+    /// The session's state lives in the transport that has just gone away, so there is no
+    /// session left to reconnect to: sharing ends. Short network interruptions never get
+    /// here, because the transport re-establishes its channels by itself.
     pub fn reconnect_websocket(&mut self, ctx: &mut ModelContext<Self>) {
-        if matches!(self.stage, Stage::Finished | Stage::Reconnecting { .. }) {
+        if matches!(self.stage, Stage::Finished) {
             return;
         }
-
-        let (Some(session_id), Some(reconnect_token)) =
-            (self.session_id, self.reconnect_token.clone())
-        else {
-            sharer_error!(
-                self,
-                "Cannot reconnect to session as sharer without session_id, and reconnect_token"
-            );
-            return;
-        };
-        let Some(reconnect_endpoint) = connect_endpoint(format!("/sessions/{session_id}/resume"))
-        else {
-            sharer_error!(self, "This channel does not support session-sharing.");
-            return;
-        };
-
-        let auth_client = ServerApiProvider::as_ref(ctx).get_auth_client();
-        let auth_state = AuthStateProvider::as_ref(ctx).get().clone();
-        let iap_state = IapManager::as_ref(ctx).iap_state();
-
-        let abort_handle = ctx
-            .spawn_with_retry_on_error(
-                move || {
-                    log::info!(
-                        "Attempting to reconnect shared session as sharer; session_id={session_id:?}"
-                    );
-                    let reconnect_endpoint = reconnect_endpoint.clone();
-                    let auth_state = auth_state.clone();
-                    let auth_client = auth_client.clone();
-                    let iap_state = iap_state.clone();
-                    async move {
-                        // Re-read the IAP header each attempt so a refresh that
-                        // landed since the last try is picked up (staging only).
-                        let iap_headers: Vec<(&str, String)> = iap_state
-                            .as_ref()
-                            .and_then(|state| state.proxy_auth_header())
-                            .into_iter()
-                            .collect();
-                        let socket = WebSocket::connect_with_headers(
-                            &reconnect_endpoint,
-                            None::<&str>,
-                            iap_headers,
-                        )
-                        .await?;
-                        let user_id = UserID {
-                            anonymous_id: auth_state.anonymous_id(),
-                            access_token: auth_client
-                                .get_or_refresh_access_token()
-                                .await
-                                .ok()
-                                .and_then(|token| token.bearer_token()),
-                        };
-                        anyhow::Ok((socket.split().await, user_id))
-                    }
-                },
-                RECONNECT_RETRY_STRATEGY,
-                move |network, res, ctx| match res {
-                    RequestState::RequestSucceeded(((sink, stream), user_id)) => {
-                        sharer_info!(
-                            network,
-                            "Connected to session sharing server for reconnect; waiting for server confirmation"
-                        );
-                        let (ws_proxy_tx, ws_proxy_rx) = async_channel::unbounded();
-                        let latest_block_id =
-                            network.model.lock().block_list().active_block_id().clone();
-
-                        // Because we're going to start listening on a new receiver, we need to update the sender.
-                        network.ws_proxy_tx = ws_proxy_tx;
-                        // We don't use the `send_message_to_server` API here
-                        // because we don't want to buffer this message.
-                        let message = UpstreamMessage::Reconnect(ReconnectPayload {
-                            session_secret: Default::default(),
-                            reconnect_token: reconnect_token.clone(),
-                            user_id,
-                            latest_block_id: latest_block_id.into(),
-                            selection: network.cached_latest_state.selection.clone(),
-                            feature_support: FeatureSupport {
-                                supports_agent_view: FeatureFlag::AgentView.is_enabled(),
-                                supports_full_role: true,
-                                supports_full_role_for_real: true,
-                            },
-                        });
-                        if let Err(e) = network.ws_proxy_tx.try_send(message) {
-                            sharer_error!(network, "Sharer failed to send reconnect message: {e}");
-                            return;
-                        }
-
-                        network.on_websocket_connected(None, ws_proxy_rx, sink, stream, ctx);
-                    }
-                    RequestState::RequestFailedRetryPending(e) => {
-                        IapManager::handle(ctx).update(ctx, |manager, ctx| {
-                            manager.check_ws_connect_error(&e, ctx);
-                        });
-                        sharer_warn!(
-                            network,
-                            "Failed to reconnect to shared session, will retry: {e}"
-                        );
-                    }
-                    RequestState::RequestFailed(e) => {
-                        sharer_warn!(
-                            network,
-                            "Failed to reconnect to shared session, and retries exhausted: {e}"
-                        );
-                        network.close_without_reconnection();
-                        ctx.emit(NetworkEvent::FailedToReconnect);
-                    }
-                },
-            )
-            .abort_handle();
-        ctx.emit(NetworkEvent::Reconnecting);
-        self.stage = Stage::Reconnecting { abort_handle };
+        sharer_warn!(self, "Lost the shared session's transport; sharing ends");
+        self.close_without_reconnection();
+        ctx.emit(NetworkEvent::FailedToReconnect);
     }
 
     /// Prepare to send and receive messages over the websocket.
@@ -1311,34 +1191,10 @@ impl Network {
                 sharer_warn!(self, "Failed to initialize session: {reason:?}");
                 self.handle_startup_failure(StartupFailure::ServerRejected(reason), ctx);
             }
-            DownstreamMessage::SessionReconnected {
-                last_received_event_no,
-                participant_list,
-            } => {
-                if !matches!(self.stage, Stage::Reconnecting { .. }) {
-                    sharer_warn!(
-                        self,
-                        "Received unexpected SessionReconnected message when we weren't reconnecting"
-                    );
-                    return;
-                }
-                sharer_info!(
-                    self,
-                    "Successfully reconnected to shared session server as sharer."
-                );
-                self.stage = Stage::StartedSuccessfully {
-                    startup_attempt: None,
-                };
-
-                let start_event_no = last_received_event_no
-                    .map_or(0, |last_received_event_no| last_received_event_no + 1);
-                self.flush_terminal_events_to_server(start_event_no);
-                // Non terminal events where we only care about the latest value were dropped while disconnected.
-                self.send_latest_state_to_server();
-                ctx.emit(NetworkEvent::ReconnectedSuccessfully);
-                ctx.emit(NetworkEvent::ParticipantListUpdated(Box::new(
-                    participant_list,
-                )));
+            // The host that this network talks to lives in this app and never sends this:
+            // there is no connection between the two that could be re-established.
+            DownstreamMessage::SessionReconnected { .. } => {
+                sharer_warn!(self, "Received unexpected SessionReconnected message");
             }
             DownstreamMessage::FailedToReconnect { reason } => {
                 sharer_warn!(
@@ -1771,10 +1627,8 @@ pub enum NetworkEvent {
     SessionTerminated {
         reason: SessionTerminatedReason,
     },
-    Reconnecting,
     ParticipantListUpdated(Box<ParticipantList>),
     ParticipantPresenceUpdated(ParticipantPresenceUpdate),
-    ReconnectedSuccessfully,
     FailedToReconnect,
     RoleRequested {
         participant_id: ParticipantId,

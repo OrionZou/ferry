@@ -1,4 +1,5 @@
 mod session;
+pub mod supabase;
 
 use std::result::Result as StdResult;
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use instant::Duration;
 #[cfg(any(test, feature = "test-util"))]
 use mockall::automock;
 pub use session::*;
+pub use supabase::{AccountAuthError, AccountLogin, SignUpOutcome};
 use thiserror::Error;
 pub use user_uid::{TEST_USER_EMAIL, TEST_USER_UID, UserUid};
 use warp_core::errors::{AnyhowErrorExt, ErrorExt, register_error};
@@ -37,7 +39,9 @@ use warp_graphql::queries::api_keys::{
 };
 use warp_graphql::queries::get_user::{GetUser, GetUserVariables, UserOutput as GqlUserOutput};
 use warp_graphql::queries::get_user_settings::{GetUserSettings, GetUserSettingsVariables};
-use warp_server_auth::credentials::{AuthToken, Credentials, FirebaseToken, LoginToken};
+use warp_server_auth::credentials::{
+    AuthToken, Credentials, FirebaseToken, LoginToken, RefreshToken,
+};
 pub use warp_server_auth::user_uid;
 
 use crate::base_client::BaseClient;
@@ -165,6 +169,35 @@ pub trait AuthClient: Send + Sync {
 
     /// Fetches the list of named agent identities for the user's team.
     async fn list_agent_identities(&self) -> Result<Vec<AgentIdentity>>;
+
+    /// Signs in to the account backend with an email address and password.
+    async fn sign_in_with_password(
+        &self,
+        email: String,
+        password: String,
+    ) -> StdResult<AccountLogin, AccountAuthError>;
+
+    /// Creates an account on the account backend.
+    async fn sign_up_with_password(
+        &self,
+        email: String,
+        password: String,
+    ) -> StdResult<SignUpOutcome, AccountAuthError>;
+
+    /// Exchanges an account-backend refresh token for a new session and the user's
+    /// current profile.
+    async fn refresh_account(
+        &self,
+        refresh_token: RefreshToken,
+    ) -> StdResult<AccountLogin, UserAuthenticationError>;
+
+    /// Ends the session that `access_token` belongs to on the account backend.
+    async fn sign_out_account(&self, access_token: String) -> StdResult<(), AccountAuthError>;
+
+    /// Returns a valid access token for the account backend, refreshing the session if
+    /// needed. This is the token to use for the backend's own APIs; it is unrelated to
+    /// [`Self::get_or_refresh_access_token`], which authenticates against warp-server.
+    async fn account_access_token(&self) -> Result<String>;
 }
 
 /// Implements the [`AuthClient`] trait on top of a base client and auth session.
@@ -248,6 +281,12 @@ impl AuthClient for AuthClientImpl {
         token: LoginToken,
         for_refresh: bool,
     ) -> StdResult<FetchUserResult, UserAuthenticationError> {
+        if let LoginToken::Supabase(_) = token {
+            // Account-backend sessions carry their own user profile; see `refresh_account`.
+            return Err(UserAuthenticationError::Unexpected(anyhow!(
+                "account sessions are not fetched from warp-server"
+            )));
+        }
         let new_credentials = self.auth_session.exchange_credentials(token).await?;
         let auth_token = new_credentials.bearer_token();
         let user_output = self
@@ -463,6 +502,41 @@ impl AuthClient for AuthClientImpl {
             self.base_client.get_public_api("agent/identities").await?;
         Ok(response.agents)
     }
+
+    async fn sign_in_with_password(
+        &self,
+        email: String,
+        password: String,
+    ) -> StdResult<AccountLogin, AccountAuthError> {
+        self.auth_session
+            .sign_in_with_password(&email, &password)
+            .await
+    }
+
+    async fn sign_up_with_password(
+        &self,
+        email: String,
+        password: String,
+    ) -> StdResult<SignUpOutcome, AccountAuthError> {
+        self.auth_session
+            .sign_up_with_password(&email, &password)
+            .await
+    }
+
+    async fn refresh_account(
+        &self,
+        refresh_token: RefreshToken,
+    ) -> StdResult<AccountLogin, UserAuthenticationError> {
+        self.auth_session.refresh_account(&refresh_token).await
+    }
+
+    async fn sign_out_account(&self, access_token: String) -> StdResult<(), AccountAuthError> {
+        self.auth_session.sign_out_account(&access_token).await
+    }
+
+    async fn account_access_token(&self) -> Result<String> {
+        self.auth_session.account_access_token().await
+    }
 }
 
 /// Error type when retrieving a user and validating it against Firebase.
@@ -532,6 +606,33 @@ impl From<FirebaseError> for UserAuthenticationError {
                 anyhow::Error::from(error)
                     .context("Failed to exchange refresh token with access token."),
             )
+        }
+    }
+}
+
+impl From<AccountAuthError> for UserAuthenticationError {
+    fn from(error: AccountAuthError) -> Self {
+        let session_ended = error.is_session_ended();
+        let account_unavailable = error.is_account_unavailable();
+        match error {
+            AccountAuthError::Rejected { code, message }
+                if session_ended || account_unavailable =>
+            {
+                // `FirebaseError` is the payload these variants were built around; here it
+                // only carries the account backend's code and message for logging.
+                let details = FirebaseError {
+                    code: 0,
+                    message: format!("{code}: {message}"),
+                };
+                if session_ended {
+                    UserAuthenticationError::DeniedAccessToken(details)
+                } else {
+                    UserAuthenticationError::UserAccountDisabled(details)
+                }
+            }
+            other => UserAuthenticationError::Unexpected(
+                anyhow::Error::from(other).context("Failed to refresh the account session."),
+            ),
         }
     }
 }

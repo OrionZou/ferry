@@ -487,9 +487,11 @@ impl<A: Action + Clone> std::fmt::Debug for MenuItemFields<A> {
 }
 
 impl<A: Action + Clone> MenuItemFields<A> {
+    /// Creates a menu item. `label` is shown translated into the current UI language when a
+    /// translation exists; labels that aren't UI strings (file names, user data) are unaffected.
     pub fn new<T: Into<String>>(label: T) -> Self {
         MenuItemFields {
-            element: MenuItemLabel::Text(label.into()),
+            element: MenuItemLabel::Text(i18n::tr(&label.into()).to_owned()),
             timestamp: None,
             on_select_action: None,
             key_shortcut_label: None,
@@ -519,7 +521,7 @@ impl<A: Action + Clone> MenuItemFields<A> {
 
     pub fn new_submenu<T: Into<String>>(label: T) -> Self {
         MenuItemFields {
-            element: MenuItemLabel::Text(label.into()),
+            element: MenuItemLabel::Text(i18n::tr(&label.into()).to_owned()),
             timestamp: None,
             on_select_action: None,
             key_shortcut_label: None,
@@ -653,7 +655,7 @@ impl<A: Action + Clone> MenuItemFields<A> {
     pub fn new_multiline<T: Into<String>>(label: T, max_lines: usize) -> Self {
         MenuItemFields {
             element: MenuItemLabel::MultilineText {
-                label: label.into(),
+                label: i18n::tr(&label.into()).to_owned(),
                 max_lines,
             },
             timestamp: None,

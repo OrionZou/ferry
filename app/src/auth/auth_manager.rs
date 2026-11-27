@@ -13,7 +13,6 @@ use warp_graphql::mutations::create_anonymous_user::{
     AnonymousUserType, CreateAnonymousUserResult,
 };
 use warp_server_auth::user::persistence::PersistedUser;
-use warpui::clipboard::ClipboardContent;
 use warpui::{Entity, ModelContext, SingletonEntity, UpdateModel};
 
 use super::auth_state::{AuthState, PersistAction};
@@ -30,8 +29,8 @@ use crate::persistence::ModelEvent;
 use crate::server::cloud_objects::update_manager::UpdateManager;
 use crate::server::graphql::get_user_facing_error_message;
 use crate::server::server_api::auth::{
-    AnonymousUserCreationError, AuthClient, FetchUserResult, MintCustomTokenError,
-    UserAuthenticationError,
+    AccountAuthError, AccountLogin, AnonymousUserCreationError, AuthClient, FetchUserResult,
+    MintCustomTokenError, SignUpOutcome, UserAuthenticationError,
 };
 use crate::server::server_api::{ServerApi, ServerApiProvider};
 use crate::server::telemetry::AnonymousUserSignupEntrypoint;
@@ -79,6 +78,16 @@ pub enum AuthManagerEvent {
         verification_url_complete: Option<String>,
         #[cfg_attr(target_family = "wasm", allow(unused))]
         user_code: String,
+    },
+    /// Signing in or creating an account with an email address and password failed.
+    /// `message` is ready to be shown to the user.
+    PasswordAuthFailed {
+        message: String,
+    },
+    /// An account was created, but its email address has to be confirmed before the user
+    /// can sign in.
+    SignUpConfirmationRequired {
+        email: String,
     },
 }
 
@@ -255,10 +264,124 @@ impl AuthManager {
         };
 
         let auth_client = self.auth_client.clone();
+        match token {
+            LoginToken::Supabase(refresh_token) => {
+                let _ = ctx.spawn(
+                    async move { auth_client.refresh_account(refresh_token).await },
+                    |me, result, ctx| match result {
+                        Ok(login) => me.on_account_login(login, true, ctx),
+                        Err(error) => me.on_user_fetched(Err(error), ctx),
+                    },
+                );
+            }
+            token @ (LoginToken::Firebase(_)
+            | LoginToken::ApiKey(_)
+            | LoginToken::SessionCookie) => {
+                let _ = ctx.spawn(
+                    async move { auth_client.fetch_user(token, true).await },
+                    Self::on_user_fetched,
+                );
+            }
+        }
+    }
+
+    /// Signs in to an account with an email address and password. Emits
+    /// [`AuthManagerEvent::AuthComplete`] or [`AuthManagerEvent::PasswordAuthFailed`].
+    pub fn sign_in_with_password(
+        &self,
+        email: String,
+        password: String,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        let auth_client = self.auth_client.clone();
         let _ = ctx.spawn(
-            async move { auth_client.fetch_user(token, true).await },
-            Self::on_user_fetched,
+            async move { auth_client.sign_in_with_password(email, password).await },
+            |me, result, ctx| match result {
+                Ok(login) => me.on_account_login(login, false, ctx),
+                Err(error) => Self::on_password_auth_failed(error, ctx),
+            },
         );
+    }
+
+    /// Creates an account with an email address and password. Emits
+    /// [`AuthManagerEvent::AuthComplete`] if the user is signed in right away,
+    /// [`AuthManagerEvent::SignUpConfirmationRequired`] if they have to confirm their email
+    /// address first, or [`AuthManagerEvent::PasswordAuthFailed`].
+    pub fn sign_up_with_password(
+        &self,
+        email: String,
+        password: String,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        let auth_client = self.auth_client.clone();
+        let email_for_event = email.clone();
+        let _ = ctx.spawn(
+            async move { auth_client.sign_up_with_password(email, password).await },
+            move |me, result, ctx| match result {
+                Ok(SignUpOutcome::SignedIn(login)) => me.on_account_login(*login, false, ctx),
+                Ok(SignUpOutcome::ConfirmationRequired) => {
+                    ctx.emit(AuthManagerEvent::SignUpConfirmationRequired {
+                        email: email_for_event,
+                    });
+                }
+                Err(error) => Self::on_password_auth_failed(error, ctx),
+            },
+        );
+    }
+
+    fn on_password_auth_failed(error: AccountAuthError, ctx: &mut ModelContext<Self>) {
+        log::warn!("Password authentication failed: {error:#}");
+        ctx.emit(AuthManagerEvent::PasswordAuthFailed {
+            message: password_auth_error_message(&error),
+        });
+    }
+
+    /// Applies a session with the account backend: the counterpart of [`Self::on_user_fetched`]
+    /// for accounts that do not live on warp-server. None of warp-server's per-user services
+    /// (teams, cloud objects, synced settings, usage) are started, since it does not know
+    /// these accounts.
+    fn on_account_login(
+        &mut self,
+        login: AccountLogin,
+        from_refresh: bool,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        let AccountLogin { user, tokens } = login;
+        self.set_and_persist(Some(user), Some(Credentials::Supabase(tokens)), ctx);
+        self.set_needs_reauth(false, ctx);
+
+        if !from_refresh {
+            GeneralSettings::handle(ctx).update(ctx, |settings, ctx| {
+                report_if_error!(settings.did_non_anonymous_user_log_in.set_value(true, ctx));
+            });
+
+            // The user may have changed, so shared sessions have to be joined again as them.
+            SharedSessionManager::handle(ctx).update(ctx, |manager, ctx| {
+                manager.stop_all_shared_sessions(ctx);
+                manager.rejoin_all_shared_sessions(ctx);
+            });
+        }
+
+        let global_resource_handles = GlobalResourceHandlesProvider::as_ref(ctx).get().clone();
+        // Reconstruct the database if logging out removed it.
+        persistence::reconstruct(&global_resource_handles.model_event_sender);
+        if let Some(model_event_sender) = &global_resource_handles.model_event_sender {
+            if let Err(e) = model_event_sender.send(ModelEvent::UpsertCurrentUserInformation {
+                user_information: PersistedCurrentUserInformation {
+                    email: self.auth_state.user_email().unwrap_or_default(),
+                },
+            }) {
+                log::error!("Error persisting user information to database: {e:?}");
+            };
+        }
+
+        ctx.emit(AuthManagerEvent::AuthComplete);
+    }
+
+    /// Writes the current credentials to secure storage again. Called after the account
+    /// session was refreshed in the background, which replaces its refresh token.
+    pub fn persist_refreshed_account_session(&self, ctx: &mut ModelContext<Self>) {
+        self.persist(ctx);
     }
 
     /// Authenticate asynchronously using the OAuth2 device authorization flow.
@@ -556,6 +679,21 @@ impl AuthManager {
         // completed before this logout, so it can't be replayed against the next session
         // in the same process.
         self.pending_auth_state = None;
+
+        // End the session on the account backend too, so that its refresh token stops
+        // working. This is best effort: the local state is cleared either way.
+        if let Some(Credentials::Supabase(tokens)) = self.auth_state.credentials() {
+            let auth_client = self.auth_client.clone();
+            let _ = ctx.spawn(
+                async move { auth_client.sign_out_account(tokens.id_token).await },
+                |_, result, _| {
+                    if let Err(error) = result {
+                        log::warn!("Failed to end the account session: {error:#}");
+                    }
+                },
+            );
+        }
+
         self.set_and_persist(None, None, ctx);
     }
 
@@ -738,33 +876,6 @@ impl AuthManager {
         );
     }
 
-    pub fn copy_anonymous_user_linking_url_to_clipboard(&self, ctx: &mut ModelContext<Self>) {
-        if !self.auth_state.is_user_anonymous().unwrap_or_default() {
-            return;
-        }
-        let auth_client = self.auth_client.clone();
-        let _ = ctx.spawn(
-            async move { auth_client.fetch_new_custom_token().await },
-            move |me, response, ctx| {
-                let custom_token = me.auth_client.on_custom_token_fetched(response);
-
-                match custom_token {
-                    Ok(custom_token) => {
-                        let login_options_url = me.login_options_url(&custom_token);
-                        ctx.clipboard().write(ClipboardContent {
-                            plain_text: login_options_url,
-                            paths: None,
-                            ..Default::default()
-                        });
-                    }
-                    Err(e) => {
-                        ctx.emit(AuthManagerEvent::MintCustomTokenFailed(e));
-                    }
-                };
-            },
-        );
-    }
-
     /// Generates a unique state parameter for the authentication flow.
     fn generate_auth_state(&mut self) -> String {
         let state = Uuid::new_v4().to_string();
@@ -869,6 +980,30 @@ impl AuthManager {
 
         self.persist(ctx);
     }
+}
+
+/// Describes a failed sign-in or sign-up to the user, in the UI language.
+fn password_auth_error_message(error: &AccountAuthError) -> String {
+    let AccountAuthError::Rejected { code, message } = error else {
+        return i18n::tr("Could not reach the account service. Check your network connection.")
+            .to_owned();
+    };
+    let known = match code.as_str() {
+        "invalid_credentials" => "Incorrect email or password.",
+        "email_not_confirmed" => {
+            "Please confirm your email address first. Check your inbox for the confirmation link."
+        }
+        "user_already_exists" | "email_exists" => "An account with this email already exists.",
+        "weak_password" => "This password is too weak. Use at least 6 characters.",
+        "email_address_invalid" | "validation_failed" => "Please enter a valid email address.",
+        "over_email_send_rate_limit" | "over_request_rate_limit" => {
+            "Too many attempts. Please try again later."
+        }
+        "signup_disabled" | "email_provider_disabled" => "Sign-ups are currently disabled.",
+        // The account service's own description, which is only available in English.
+        _ => return message.clone(),
+    };
+    i18n::tr(known).to_owned()
 }
 
 #[derive(Clone, Debug)]

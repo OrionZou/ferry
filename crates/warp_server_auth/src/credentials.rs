@@ -17,6 +17,10 @@ use super::user::FirebaseAuthTokens;
 pub enum Credentials {
     /// Firebase authentication with ID token and refresh token.
     Firebase(FirebaseAuthTokens),
+    /// A session with this build's own account backend (Supabase Auth): a short-lived access
+    /// token and a refresh token. The tokens have the same shape as Firebase's, but they are
+    /// only ever sent to the account backend, never to warp-server.
+    Supabase(FirebaseAuthTokens),
     /// API key for direct server authentication.
     ApiKey {
         key: String,
@@ -37,6 +41,20 @@ impl Credentials {
     pub fn as_firebase(&self) -> Option<&FirebaseAuthTokens> {
         match self {
             Credentials::Firebase(tokens) => Some(tokens),
+            Credentials::Supabase(_) => None,
+            Credentials::ApiKey { .. } => None,
+            Credentials::Bearer(_) => None,
+            Credentials::SessionCookie => None,
+            #[cfg(any(test, feature = "integration_tests", feature = "skip_login"))]
+            Credentials::Test => None,
+        }
+    }
+
+    /// Returns the account-backend session tokens if this is a Supabase credential.
+    pub fn as_supabase(&self) -> Option<&FirebaseAuthTokens> {
+        match self {
+            Credentials::Supabase(tokens) => Some(tokens),
+            Credentials::Firebase(_) => None,
             Credentials::ApiKey { .. } => None,
             Credentials::Bearer(_) => None,
             Credentials::SessionCookie => None,
@@ -50,6 +68,7 @@ impl Credentials {
         match self {
             Credentials::ApiKey { key, .. } => Some(key),
             Credentials::Firebase(_) => None,
+            Credentials::Supabase(_) => None,
             Credentials::Bearer(_) => None,
             Credentials::SessionCookie => None,
             #[cfg(any(test, feature = "integration_tests", feature = "skip_login"))]
@@ -62,6 +81,7 @@ impl Credentials {
         match self {
             Credentials::ApiKey { owner_type, .. } => *owner_type,
             Credentials::Firebase(_) => None,
+            Credentials::Supabase(_) => None,
             Credentials::Bearer(_) => None,
             Credentials::SessionCookie => None,
             #[cfg(any(test, feature = "integration_tests", feature = "skip_login"))]
@@ -69,10 +89,11 @@ impl Credentials {
         }
     }
 
-    /// Returns the Firebase refresh token if this is a Firebase credential.
+    /// Returns the refresh token if this credential has one.
     pub fn refresh_token(&self) -> Option<&str> {
         match self {
             Credentials::Firebase(tokens) => Some(&tokens.refresh_token),
+            Credentials::Supabase(tokens) => Some(&tokens.refresh_token),
             Credentials::ApiKey { .. } => None,
             Credentials::Bearer(_) => None,
             Credentials::SessionCookie => None,
@@ -85,6 +106,8 @@ impl Credentials {
     pub fn bearer_token(&self) -> AuthToken {
         match self {
             Credentials::Firebase(tokens) => AuthToken::Firebase(tokens.id_token.clone()),
+            // An account-backend token must never be attached to a warp-server request.
+            Credentials::Supabase(_) => AuthToken::NoAuth,
             Credentials::ApiKey { key, .. } => AuthToken::ApiKey(key.clone()),
             Credentials::Bearer(token) => AuthToken::Bearer(token.clone()),
             Credentials::SessionCookie => AuthToken::NoAuth,
@@ -97,9 +120,10 @@ impl Credentials {
     pub fn is_externally_managed(&self) -> bool {
         match self {
             Credentials::Bearer(_) => true,
-            Credentials::Firebase(_) | Credentials::ApiKey { .. } | Credentials::SessionCookie => {
-                false
-            }
+            Credentials::Firebase(_)
+            | Credentials::Supabase(_)
+            | Credentials::ApiKey { .. }
+            | Credentials::SessionCookie => false,
             #[cfg(any(test, feature = "integration_tests", feature = "skip_login"))]
             Credentials::Test => false,
         }
@@ -110,6 +134,9 @@ impl Credentials {
         match self {
             Credentials::Firebase(tokens) => Some(LoginToken::Firebase(FirebaseToken::Refresh(
                 RefreshToken::new(&tokens.refresh_token),
+            ))),
+            Credentials::Supabase(tokens) => Some(LoginToken::Supabase(RefreshToken::new(
+                &tokens.refresh_token,
             ))),
             Credentials::ApiKey { key, .. } => Some(LoginToken::ApiKey(key.clone())),
             Credentials::Bearer(_) => None,
@@ -170,6 +197,8 @@ impl AuthToken {
 pub enum LoginToken {
     /// A Firebase token to be exchanged for auth tokens.
     Firebase(FirebaseToken),
+    /// A refresh token for this build's own account backend (Supabase Auth).
+    Supabase(RefreshToken),
     /// An API key for direct server authentication.
     ApiKey(String),
     /// Authentication derived from an ambient browser session cookie.

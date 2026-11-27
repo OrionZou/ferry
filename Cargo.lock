@@ -6502,6 +6502,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "i18n"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "sys-locale",
+]
+
+[[package]]
 name = "iana-time-zone"
 version = "0.1.64"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12466,6 +12474,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "session_relay"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "async-io",
+ "base64 0.22.1",
+ "flate2",
+ "futures",
+ "http_client",
+ "instant",
+ "log",
+ "serde",
+ "serde_json",
+ "session-sharing-protocol",
+ "tokio",
+ "uuid",
+ "websocket",
+]
+
+[[package]]
 name = "settings"
 version = "0.0.0"
 dependencies = [
@@ -15065,6 +15094,7 @@ dependencies = [
  "http_client",
  "http_server",
  "hyper",
+ "i18n",
  "image",
  "indexmap 2.12.0",
  "infer",
@@ -15164,6 +15194,7 @@ dependencies = [
  "serde_yaml 0.8.26",
  "serial_test",
  "session-sharing-protocol",
+ "session_relay",
  "settings",
  "settings_value",
  "sha2 0.10.9",
@@ -15973,6 +16004,7 @@ dependencies = [
  "futures-lite 1.13.0",
  "futures-util",
  "gloo",
+ "i18n",
  "image",
  "infer",
  "instant",

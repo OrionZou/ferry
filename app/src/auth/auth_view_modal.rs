@@ -6,13 +6,11 @@ use pathfinder_geometry::vector::vec2f;
 use url::Url;
 use warp_core::errors::ErrorExt;
 use warp_core::features::FeatureFlag;
-use warp_core::{safe_anyhow, safe_error};
-use warpui::actions::StandardAction;
+use warp_core::safe_anyhow;
 use warpui::elements::{
     ChildAnchor, ChildView, Container, Fill, HighlightedHyperlink, MouseStateHandle,
     OffsetPositioning, ParentAnchor, ParentElement, ParentOffsetBounds, Stack,
 };
-use warpui::keymap::FixedBinding;
 use warpui::ui_components::components::{Coords, UiComponentStyles};
 use warpui::{
     AppContext, Element, Entity, FocusContext, SingletonEntity, TypedActionView, View, ViewContext,
@@ -20,7 +18,8 @@ use warpui::{
 };
 
 use super::auth_manager::{AuthManager, AuthManagerEvent};
-use super::auth_view_body::{AuthStep, AuthViewBodyEvent};
+use super::auth_view_body::AuthViewBodyEvent;
+pub use super::auth_view_body::PasswordFormMode;
 use super::credentials::RefreshToken;
 use super::login_failure_notification::{self, LoginFailureReason};
 use super::UserUid;
@@ -29,44 +28,11 @@ use crate::auth::auth_view_body::AuthViewBody;
 use crate::modal::Modal;
 use crate::root_view::unthemed_window_border;
 use crate::server::server_api::auth::UserAuthenticationError;
-use crate::util::bindings::CustomAction;
-
-pub fn init(app: &mut AppContext) {
-    use warpui::keymap::macros::*;
-
-    app.register_fixed_bindings([
-        // Bindings for paste require the StandardAction and CustomAction binding to work on all platforms.
-        FixedBinding::custom(
-            CustomAction::Paste,
-            AuthViewAction::PasteAuthUrl,
-            "Paste",
-            id!(AuthView::ui_name()),
-        ),
-        FixedBinding::standard(
-            StandardAction::Paste,
-            AuthViewAction::PasteAuthUrl,
-            id!(AuthView::ui_name()),
-        ),
-    ]);
-
-    // For linux and Windows, default paste binding is ctrl+shift+v for PTY reasons.
-    // This can be confusing for users in some cases (and we might want
-    // to solve it in a more general way later). In the meantime, we
-    // add a basic ctrl+v binding for the auth view, since there is no
-    // terminal to interact with yet.
-    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "windows"))]
-    app.register_fixed_bindings([FixedBinding::new(
-        "cmdorctrl-v",
-        AuthViewAction::PasteAuthUrl,
-        id!(AuthView::ui_name()),
-    )]);
-}
 
 #[derive(Clone, Debug)]
 pub enum AuthViewAction {
     /// Triggered when the user attempts to paste something while the auth view
     /// modal is visible.
-    PasteAuthUrl,
     DismissErrorNotification,
 }
 
@@ -155,11 +121,6 @@ impl AuthView {
             AuthViewBodyEvent::SignUpButtonClicked => {
                 me.dismiss_error_notification(ctx);
             }
-            AuthViewBodyEvent::AuthTokenEntered(token) => {
-                me.last_login_failure_reason = None;
-                me.handle_pasted_auth_url(token.clone(), ctx);
-                ctx.notify();
-            }
             AuthViewBodyEvent::LoginLaterClicked => {
                 me.handle_login_later(ctx);
             }
@@ -202,17 +163,9 @@ impl AuthView {
         );
     }
 
-    fn set_auth_step(&mut self, ctx: &mut ViewContext<Self>, step: AuthStep) {
-        self.update_auth_body(
-            ctx,
-            |body: &mut AuthViewBody, _: &mut ViewContext<'_, AuthViewBody>| {
-                body.set_auth_step(step)
-            },
-        );
-    }
-
-    pub fn skip_to_browser_open_step(&mut self, ctx: &mut ViewContext<Self>) {
-        self.set_auth_step(ctx, AuthStep::BrowserOpen);
+    /// Shows the email and password form, ready for the user to type.
+    pub fn show_password_form(&mut self, mode: PasswordFormMode, ctx: &mut ViewContext<Self>) {
+        self.update_auth_body(ctx, |body, ctx| body.show_password_form(mode, ctx));
     }
 
     fn focus(&self, ctx: &mut ViewContext<Self>) {
@@ -238,30 +191,6 @@ impl AuthView {
 
     /// Parses the given 'clipboard_content' string into a URL which is assumed to represent the
     /// OAuth redirect URL containing the user's refresh token after the user authenticated Warp.
-    fn handle_pasted_auth_url(&mut self, pasted_url: String, ctx: &mut ViewContext<Self>) {
-        self.set_auth_token_input_editable(false, ctx);
-        match AuthRedirectPayload::from_raw_url(pasted_url) {
-            Ok(redirect_payload) => {
-                AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| {
-                    auth_manager.initialize_user_from_auth_payload(redirect_payload, true, ctx);
-                });
-            }
-            Err(error) => {
-                safe_error!(
-                    safe: ("Failed to parse AuthRedirectPayload from redirect URL"),
-                    full: ("Failed to parse AuthRedirectPayload from redirect URL: {error:#}")
-                );
-                self.last_login_failure_reason =
-                    Some(LoginFailureReason::InvalidRedirectUrl { was_pasted: true });
-                self.set_auth_token_input_editable(true, ctx);
-            }
-        }
-    }
-
-    fn set_auth_token_input_editable(&mut self, is_editable: bool, ctx: &mut ViewContext<Self>) {
-        self.update_auth_body(ctx, |body, ctx| body.set_input_editable(is_editable, ctx))
-    }
-
     fn update_auth_body<S, F>(&mut self, ctx: &mut ViewContext<Self>, cb: F) -> S
     where
         F: FnOnce(&mut AuthViewBody, &mut ViewContext<'_, AuthViewBody>) -> S,
@@ -302,12 +231,9 @@ impl AuthView {
                     self.last_login_failure_reason =
                         Some(LoginFailureReason::FailedUserAuthentication);
                 }
-
-                self.set_auth_token_input_editable(true, ctx);
             }
             AuthManagerEvent::CreateAnonymousUserFailed => {
                 self.last_login_failure_reason = Some(LoginFailureReason::FailedUserAuthentication);
-                self.set_auth_token_input_editable(true, ctx);
             }
             AuthManagerEvent::MintCustomTokenFailed(_err) => {
                 self.last_login_failure_reason = Some(LoginFailureReason::FailedMintCustomToken);
@@ -383,12 +309,6 @@ impl TypedActionView for AuthView {
 
     fn handle_action(&mut self, action: &AuthViewAction, ctx: &mut ViewContext<Self>) {
         match action {
-            AuthViewAction::PasteAuthUrl => {
-                self.last_login_failure_reason = None;
-                self.update_auth_body(ctx, |body, ctx| body.handle_paste(ctx));
-
-                ctx.notify();
-            }
             AuthViewAction::DismissErrorNotification => {
                 self.dismiss_error_notification(ctx);
             }

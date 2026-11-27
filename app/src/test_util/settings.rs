@@ -35,7 +35,7 @@ pub fn initialize_settings_for_tests_with_mode(
         init_and_register_user_preferences, AISettings, AccessibilitySettings,
         AliasExpansionSettings, AppEditorSettings, BlockVisibilitySettings, ChangelogSettings,
         CloudPreferencesSettings, CodeSettings, DebugSettings, EmacsBindingsSettings, FontSettings,
-        GPUSettings, InputModeSettings, InputSettings, LocalControlSettings,
+        GPUSettings, InputModeSettings, InputSettings, LanguageSettings, LocalControlSettings,
         NativePreferenceSettings, PaneSettings, SameLinePromptBlockSettings, ScrollSettings,
         SelectionSettings, SshSettings, ThemeSettings, VimBannerSettings,
     };
@@ -74,6 +74,7 @@ pub fn initialize_settings_for_tests_with_mode(
     CommandSearchSettings::register(app);
     DebugSettings::register(app);
     AppIconSettings::register(app);
+    LanguageSettings::register(app);
     EmacsBindingsSettings::register(app);
 
     #[cfg(feature = "local_fs")]

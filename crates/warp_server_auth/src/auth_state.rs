@@ -14,7 +14,7 @@ use super::anonymous_id::get_or_create_anonymous_id;
 use super::credentials::Credentials;
 #[cfg(any(not(target_family = "wasm"), test, feature = "test-util"))]
 use super::user::UserMetadata;
-use super::user::persistence::PersistedUser;
+use super::user::persistence::{AuthProvider, PersistedUser};
 use super::user::{
     AnonymousUserType, FirebaseAuthTokens, PersonalObjectLimits, PrincipalType, User,
 };
@@ -187,26 +187,12 @@ impl AuthState {
         let credentials = self.credentials.read().clone();
 
         match (user, credentials) {
-            (Some(user), Some(Credentials::Firebase(firebase_tokens))) => {
-                let anonymous_user_type = user.anonymous_user_type();
-                let linked_at = user.linked_at();
-                let personal_object_limits = user.personal_object_limits();
-
-                #[allow(deprecated)]
-                let persisted = PersistedUser {
-                    auth_tokens: firebase_tokens,
-                    refresh_token: String::new(),
-                    local_id: user.local_id,
-                    metadata: user.metadata,
-                    is_onboarded: user.is_onboarded,
-                    needs_sso_link: user.needs_sso_link,
-                    anonymous_user_type,
-                    linked_at,
-                    personal_object_limits,
-                    is_on_work_domain: user.is_on_work_domain,
-                };
-                PersistAction::Persist(Box::new(persisted))
-            }
+            (Some(user), Some(Credentials::Firebase(tokens))) => PersistAction::Persist(Box::new(
+                Self::persisted_user(user, tokens, AuthProvider::Firebase),
+            )),
+            (Some(user), Some(Credentials::Supabase(tokens))) => PersistAction::Persist(Box::new(
+                Self::persisted_user(user, tokens, AuthProvider::Supabase),
+            )),
             // Remove persisted auth state if it is unset in-memory.
             (None, None) => PersistAction::Remove,
             // Do not persist if using API keys, session cookies, or test credentials.
@@ -218,6 +204,31 @@ impl AuthState {
             // Credentials without a user, or user without credentials - transient states
             // during initialization or refresh; no persistence action needed.
             (None, Some(_)) | (Some(_), None) => PersistAction::DoNothing,
+        }
+    }
+
+    fn persisted_user(
+        user: User,
+        auth_tokens: FirebaseAuthTokens,
+        provider: AuthProvider,
+    ) -> PersistedUser {
+        let anonymous_user_type = user.anonymous_user_type();
+        let linked_at = user.linked_at();
+        let personal_object_limits = user.personal_object_limits();
+
+        #[allow(deprecated)]
+        PersistedUser {
+            auth_tokens,
+            provider,
+            refresh_token: String::new(),
+            local_id: user.local_id,
+            metadata: user.metadata,
+            is_onboarded: user.is_onboarded,
+            needs_sso_link: user.needs_sso_link,
+            anonymous_user_type,
+            linked_at,
+            personal_object_limits,
+            is_on_work_domain: user.is_on_work_domain,
         }
     }
 
@@ -241,7 +252,10 @@ impl AuthState {
             log::warn!("Skipping credentials update due to empty refresh token");
             return;
         }
-        *self.credentials.write() = Some(Credentials::Firebase(persisted.auth_tokens));
+        *self.credentials.write() = Some(match persisted.provider {
+            AuthProvider::Firebase => Credentials::Firebase(persisted.auth_tokens),
+            AuthProvider::Supabase => Credentials::Supabase(persisted.auth_tokens),
+        });
     }
 
     /// Sets the user. This should only be called by the AuthManager, to ensure
@@ -330,6 +344,15 @@ impl AuthState {
             report_error!(anyhow!(
                 "Tried to update Firebase tokens without Firebase credentials"
             ));
+        }
+    }
+
+    /// Updates the account-backend session tokens within the current credentials.
+    /// Does nothing if the user has logged out or switched credentials in the meantime.
+    pub fn update_supabase_tokens(&self, new_auth_tokens: FirebaseAuthTokens) {
+        let mut write_lock = self.credentials.write();
+        if let Some(Credentials::Supabase(tokens)) = write_lock.as_mut() {
+            *tokens = new_auth_tokens;
         }
     }
 

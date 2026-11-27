@@ -239,10 +239,10 @@ pub enum SettingsViewEvent {
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SettingsSection {
     About,
-    #[default]
     Account,
     MCPServers,
     BillingAndUsage,
+    #[default]
     Appearance,
     Features,
     Keybindings,
@@ -1299,64 +1299,44 @@ impl SettingsView {
             SettingsPage::new(about_page_handle),
         ]);
 
-        // Build sidebar nav items. AI page is presented as an "Agents" umbrella
-        // with subpages; the actual AI SettingsPage is hidden from direct sidebar listing.
+        // Build sidebar nav items. Pages for teams, billing, cloud sync, and AI are not listed:
+        // this build has no AI features and none of Warp's hosted services.
         let mut nav_items = vec![
             SettingsNavItem::Page(SettingsSection::Account),
-            SettingsNavItem::Umbrella(SettingsUmbrella::new(
-                "Agents",
-                SettingsSection::ai_subpages().to_vec(),
-            )),
-            SettingsNavItem::Page(SettingsSection::BillingAndUsage),
-            SettingsNavItem::Umbrella(SettingsUmbrella::new(
-                "Code",
-                vec![
-                    SettingsSection::CodeIndexing,
-                    SettingsSection::EditorAndCodeReview,
-                ],
-            )),
-            SettingsNavItem::Umbrella(SettingsUmbrella::new(
-                "Cloud platform",
-                vec![
-                    SettingsSection::CloudEnvironments,
-                    SettingsSection::OzCloudAPIKeys,
-                ],
-            )),
-            SettingsNavItem::Page(SettingsSection::Teams),
             SettingsNavItem::Page(SettingsSection::Appearance),
             SettingsNavItem::Page(SettingsSection::Features),
             SettingsNavItem::Page(SettingsSection::Keybindings),
+            SettingsNavItem::Umbrella(SettingsUmbrella::new(
+                "Code",
+                vec![SettingsSection::EditorAndCodeReview],
+            )),
             SettingsNavItem::Page(SettingsSection::Warpify),
-            SettingsNavItem::Page(SettingsSection::Referrals),
-            SettingsNavItem::Page(SettingsSection::SharedBlocks),
-            SettingsNavItem::Page(SettingsSection::WarpDrive),
             SettingsNavItem::Page(SettingsSection::Privacy),
             SettingsNavItem::Page(SettingsSection::About),
         ];
 
         if FeatureFlag::WarpControlCli.is_enabled() {
-            let shared_blocks_index = nav_items
+            let privacy_index = nav_items
                 .iter()
-                .position(|item| {
-                    matches!(item, SettingsNavItem::Page(SettingsSection::SharedBlocks))
-                })
+                .position(|item| matches!(item, SettingsNavItem::Page(SettingsSection::Privacy)))
                 .unwrap_or(nav_items.len());
             nav_items.insert(
-                shared_blocks_index,
+                privacy_index,
                 SettingsNavItem::Page(SettingsSection::Scripting),
             );
         }
 
         // Resolve the initial page: map internal backing-page sections to their default subpage.
-        let initial_page = match page {
-            Some(SettingsSection::AI) => SettingsSection::WarpAgent,
-            Some(SettingsSection::Code) => SettingsSection::CodeIndexing,
-            Some(SettingsSection::Scripting) if !FeatureFlag::WarpControlCli.is_enabled() => {
-                SettingsSection::Account
-            }
-            Some(section) if section.is_subpage() => section,
-            other => other.unwrap_or_default(),
+        // Requests for a page that isn't listed in the sidebar fall back to the default page.
+        let is_listed = |section| {
+            nav_items.iter().any(|item| match item {
+                SettingsNavItem::Page(page) => *page == section,
+                SettingsNavItem::Umbrella(umbrella) => umbrella.contains(section),
+            })
         };
+        let initial_page = page
+            .filter(|section| is_listed(*section))
+            .unwrap_or_default();
 
         // Auto-expand the umbrella if the initial page is one of its subpages.
         if initial_page.is_subpage() {
@@ -1411,6 +1391,14 @@ impl SettingsView {
         self.settings_file_error = error;
         self.settings_error_banner_dismissed = banner_dismissed;
         ctx.notify();
+    }
+
+    /// Whether `section` has an entry in the sidebar, either as a page or as an umbrella subpage.
+    fn is_listed_in_nav(&self, section: SettingsSection) -> bool {
+        self.nav_items.iter().any(|item| match item {
+            SettingsNavItem::Page(page) => *page == section,
+            SettingsNavItem::Umbrella(umbrella) => umbrella.contains(section),
+        })
     }
 
     pub fn pane_configuration(&self) -> ModelHandle<PaneConfiguration> {
@@ -1996,6 +1984,10 @@ impl SettingsView {
         // For AI subpages, the backing page is the AI page. Check it exists.
         let page_section = section.parent_page_section();
         if self.settings_page(page_section).is_none() {
+            return;
+        }
+        // Pages that aren't listed in the sidebar can't be navigated to.
+        if !self.is_listed_in_nav(section) {
             return;
         }
         let previous_section = self.current_settings_page;

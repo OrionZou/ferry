@@ -1,0 +1,11 @@
+[package]
+name = "i18n"
+version = "0.0.0"
+edition = "2021"
+authors.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+sys-locale = "0.3"

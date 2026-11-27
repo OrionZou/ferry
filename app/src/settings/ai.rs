@@ -1654,13 +1654,21 @@ impl AISettings {
         contains_remote_blocks || contains_restored_remote_blocks
     }
 
+    /// Whether AI features exist in this build. They don't: every AI entry point is gated on
+    /// [`Self::is_any_ai_enabled`], which this forces off regardless of the user's settings.
+    ///
+    /// Unit tests keep AI on so that the tests of the AI code, which is still compiled in, keep
+    /// running until that code and its tests are deleted together.
+    const AI_AVAILABLE: bool = cfg!(test);
+
     pub fn is_any_ai_enabled(&self, app: &AppContext) -> bool {
         // Disable AI for anonymous and logged-out users.
         let is_anonymous_or_logged_out = AuthStateProvider::as_ref(app)
             .get()
             .is_anonymous_or_logged_out();
 
-        *self.is_any_ai_enabled
+        Self::AI_AVAILABLE
+            && *self.is_any_ai_enabled
             && !is_anonymous_or_logged_out
             && !self.is_ai_disabled_due_to_remote_session_org_policy(app)
     }

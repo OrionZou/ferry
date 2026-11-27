@@ -190,6 +190,7 @@ serde_urlencoded.workspace = true
 serde_with.workspace = true
 serde_yaml.workspace = true
 session-sharing-protocol.workspace = true
+session_relay.workspace = true
 settings.workspace = true
 settings_value = { workspace = true, features = ["derive"] }
 sha2.workspace = true
@@ -233,6 +234,7 @@ walkdir.workspace = true
 warp-workflows.workspace = true
 warp_assets.workspace = true
 warp_completer.workspace = true
+i18n.workspace = true
 warp_core.workspace = true
 warp_editor.workspace = true
 warp_graphql.workspace = true

@@ -41,7 +41,9 @@ impl ConnectedSelfHostedWorkersModel {
             | AuthManagerEvent::AttemptedLoginGatedFeature { .. }
             | AuthManagerEvent::LoginOverrideDetected(_)
             | AuthManagerEvent::MintCustomTokenFailed(_)
-            | AuthManagerEvent::ReceivedDeviceAuthorizationCode { .. } => {}
+            | AuthManagerEvent::ReceivedDeviceAuthorizationCode { .. }
+            | AuthManagerEvent::PasswordAuthFailed { .. }
+            | AuthManagerEvent::SignUpConfirmationRequired { .. } => {}
         });
 
         ctx.subscribe_to_model(&UserWorkspaces::handle(ctx), |me, _, event, ctx| {

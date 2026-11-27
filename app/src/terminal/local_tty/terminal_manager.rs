@@ -1705,23 +1705,6 @@ impl TerminalManager {
                     view.show_persistent_toast(reason_string, ToastFlavor::Error, ctx);
                 });
             }
-            NetworkEvent::Reconnecting => {
-                // TODO(roland): add some limiting in a time frame to avoid possible infinite retry in this case:
-                // Server disconnects
-                // ---- begin loop
-                // We reconnect here, and it's successful
-                // The server immediately replies with a retryable error, or terminates the connection unexpectedly
-                // We emit an event and attempt to reconnect immediately
-                // ---- end loop
-                terminal_view.update(ctx, |view, ctx| {
-                    view.on_shared_session_reconnection_status_changed(true, ctx)
-                });
-            }
-            NetworkEvent::ReconnectedSuccessfully => {
-                terminal_view.update(ctx, |view, ctx| {
-                    view.on_shared_session_reconnection_status_changed(false, ctx)
-                });
-            }
             NetworkEvent::FailedToReconnect => {
                 Self::shared_session_terminated(
                     &terminal_view,

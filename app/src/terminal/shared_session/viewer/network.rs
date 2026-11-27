@@ -8,10 +8,12 @@ use std::time::Duration;
 
 use anyhow::bail;
 use async_channel::Receiver;
+use futures::future::BoxFuture;
 use futures_util::stream::AbortHandle;
 use futures_util::{SinkExt, StreamExt};
 use instant::Instant;
 use parking_lot::FairMutex;
+use session_relay::transport::{view, Transport};
 use session_sharing_protocol::common::{
     ActivePrompt, ActivePromptUpdate, AddGuestsResponse, AgentAttachment, AgentPromptFailureReason,
     AgentPromptRequest, AgentPromptRequestId, CommandExecutionFailureReason, ControlAction,
@@ -28,7 +30,6 @@ use session_sharing_protocol::viewer::{
     ViewerRemovedReason,
 };
 use warp_core::features::FeatureFlag;
-use warp_server_client::iap::IapManager;
 use warpui::r#async::{SpawnedFutureHandle, Timer};
 use warpui::{
     Entity, ModelContext, ModelHandle, RequestState, RetryOption, SingletonEntity, WeakViewHandle,
@@ -38,17 +39,16 @@ use websocket::{Message, Sink, Stream, WebsocketMessage as _};
 use crate::auth::auth_state::AuthState;
 use crate::auth::{AuthStateProvider, UserUid};
 use crate::editor::{CrdtOperation, ReplicaId};
-use crate::server::server_api::auth::AuthClient;
-use crate::server::server_api::ServerApiProvider;
 use crate::server::telemetry::telemetry_context;
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::block::BlockId;
+use crate::terminal::shared_session::relay::{relay_access, RelayAccess};
 use crate::terminal::shared_session::shared_handlers::RemoteUpdateGuard;
 use crate::terminal::shared_session::viewer::event_loop::{
     EventLoop, SharedSessionInitialLoadMode,
 };
 use crate::terminal::shared_session::{
-    connect_endpoint, EventNumber, SharedSessionSource, SELECTION_THROTTLE_PERIOD,
+    EventNumber, SharedSessionSource, SELECTION_THROTTLE_PERIOD,
 };
 use crate::terminal::{TerminalModel, TerminalView};
 use crate::throttle::throttle;
@@ -272,35 +272,31 @@ impl Network {
         model
     }
 
-    async fn get_user_id(
-        auth_client: Arc<dyn AuthClient>,
-        auth_state: &AuthState,
-    ) -> anyhow::Result<UserID> {
-        let user_id = UserID {
+    fn user_id(auth_state: &AuthState) -> UserID {
+        // The account's token stays with the transport, which authenticates to the session's
+        // channels itself; the protocol's field for it is left empty.
+        UserID {
             anonymous_id: auth_state.anonymous_id(),
-            access_token: auth_client
-                .get_or_refresh_access_token()
-                .await
-                .ok()
-                .and_then(|token| token.bearer_token()),
-        };
-        anyhow::Ok(user_id)
+            access_token: None,
+        }
     }
 
+    /// Opens a transport to the session. Nothing happens on it until the returned driver is
+    /// spawned.
     async fn connect_websocket_and_get_user_id(
         session_id: SessionId,
-        auth_client: Arc<dyn AuthClient>,
+        access: Option<RelayAccess>,
         auth_state: Arc<AuthState>,
-        iap_headers: Vec<(&'static str, String)>,
-    ) -> anyhow::Result<((impl Sink, impl Stream), UserID)> {
-        let Some(join_endpoint) = connect_endpoint(format!("/sessions/join/{session_id}")) else {
-            bail!("This channel does not support session-sharing.");
+    ) -> anyhow::Result<((impl Sink, impl Stream), UserID, BoxFuture<'static, ()>)> {
+        let Some(access) = access else {
+            bail!("Viewing a shared session requires being signed in.");
         };
-        let user_id = Self::get_user_id(auth_client, &auth_state).await?;
-        let socket =
-            websocket::WebSocket::connect_with_headers(&join_endpoint, None::<&str>, iap_headers)
-                .await?;
-        anyhow::Ok(((socket.split().await), user_id))
+        let Transport {
+            sink,
+            stream,
+            driver,
+        } = view(access.backend, access.identity, session_id);
+        anyhow::Ok(((sink, stream), Self::user_id(&auth_state), driver))
     }
 
     fn on_websocket_connected(
@@ -362,23 +358,16 @@ impl Network {
         ws_proxy_rx: async_channel::Receiver<UpstreamMessage>,
         ctx: &mut ModelContext<Self>,
     ) {
-        let auth_client = ServerApiProvider::as_ref(ctx).get_auth_client();
+        let access = relay_access(ctx);
+        // Access to a session is granted to accounts, so viewing needs one.
+        let is_signed_in = access.is_some();
         let auth_state = AuthStateProvider::as_ref(ctx).get().clone();
-        let iap_headers: Vec<(&'static str, String)> = IapManager::as_ref(ctx)
-            .iap_state()
-            .and_then(|state| state.proxy_auth_header())
-            .into_iter()
-            .collect();
-        // Open a websocket to the server to join the session.
+        // Open a transport to the session.
         ctx.spawn(
-            Self::connect_websocket_and_get_user_id(
-                session_id,
-                auth_client,
-                auth_state.clone(),
-                iap_headers,
-            ),
+            Self::connect_websocket_and_get_user_id(session_id, access, auth_state.clone()),
             move |network, conn, ctx| match conn {
-                Ok(((sink, stream), user_id)) => {
+                Ok(((sink, stream), user_id, driver)) => {
+                    ctx.spawn(driver, |_, _, _| {});
                     let initialize_message = UpstreamMessage::Initialize(InitPayload {
                         viewer_id: network.id.clone(),
                         user_id,
@@ -403,11 +392,12 @@ impl Network {
                         "viewer Network::start_websocket: WS connect FAILED for \
                          session_id={session_id}: {e:#}; emitting FailedToJoin (no automatic retry)"
                     );
-                    IapManager::handle(ctx).update(ctx, |manager, ctx| {
-                        manager.check_ws_connect_error(&e, ctx);
-                    });
                     ctx.emit(NetworkEvent::FailedToJoin {
-                        reason: FailedToJoinReason::FailedToConnectToServer,
+                        reason: if is_signed_in {
+                            FailedToJoinReason::FailedToConnectToServer
+                        } else {
+                            FailedToJoinReason::NotSignedIn
+                        },
                     });
                 }
             },
@@ -433,29 +423,21 @@ impl Network {
             return;
         };
         let session_id = self.session_id;
-        let auth_client = ServerApiProvider::as_ref(ctx).get_auth_client();
+        let access = relay_access(ctx);
         let auth_state = AuthStateProvider::as_ref(ctx).get().clone();
-        let iap_state = IapManager::as_ref(ctx).iap_state();
         let abort_handle = ctx.spawn_with_retry_on_error(
             move || {
-                log::info!("Attempting to reconnect to session sharing server as viewer");
-                // Re-read the IAP header each attempt so a refresh that landed
-                // since the last try is picked up (staging only).
-                let iap_headers: Vec<(&'static str, String)> = iap_state
-                    .as_ref()
-                    .and_then(|state| state.proxy_auth_header())
-                    .into_iter()
-                    .collect();
+                log::info!("Attempting to reconnect to the shared session as viewer");
                 Self::connect_websocket_and_get_user_id(
                     session_id,
-                    auth_client.clone(),
+                    access.clone(),
                     auth_state.clone(),
-                    iap_headers,
                 )
             },
             RECONNECT_RETRY_STRATEGY,
             move |network, conn, ctx| match conn {
-                RequestState::RequestSucceeded(((sink, stream), user_id)) => {
+                RequestState::RequestSucceeded(((sink, stream), user_id, driver)) => {
+                    ctx.spawn(driver, |_, _, _| {});
                     log::info!("Successfully reconnected to server as viewer");
                     let last_received_event_no = event_loop.as_ref(ctx).last_received_event_no();
                     let latest_block_id = network.terminal_model.lock().block_list().active_block_id().clone();
@@ -481,9 +463,6 @@ impl Network {
                     network.on_websocket_connected(ws_proxy_rx, sink, stream, ctx)
                 }
                 RequestState::RequestFailedRetryPending(e) => {
-                    IapManager::handle(ctx).update(ctx, |manager, ctx| {
-                        manager.check_ws_connect_error(&e, ctx);
-                    });
                     log::warn!("Failed to reconnect to shared session as viewer, will retry: {e}");
                 }
                 RequestState::RequestFailed(e) => {
@@ -499,24 +478,10 @@ impl Network {
         self.stage = Stage::Reconnecting { abort_handle };
     }
 
-    /// Fetches the new user id and reconnectes to the websocket.
+    /// Reconnects to the session as the account that is signed in now.
     pub fn reauthenticate_viewer(&mut self, ctx: &mut ModelContext<Self>) {
-        let auth_client = ServerApiProvider::as_ref(ctx).get_auth_client();
-        let auth_state = AuthStateProvider::as_ref(ctx).get().clone();
-        ctx.spawn(
-            async move { Self::get_user_id(auth_client, &auth_state).await },
-            |network, res, ctx| match res {
-                Ok(user_id) => {
-                    let message = UpstreamMessage::Reauthenticated { user_id };
-                    network.send_message_to_server(message);
-                    log::info!("Viewer reconnecting: reauthentication completed");
-                    network.reconnect_websocket(ctx);
-                }
-                Err(e) => {
-                    log::warn!("Failed to reauthenticate viewer: {e}");
-                }
-            },
-        );
+        log::info!("Viewer reconnecting: the signed-in account changed");
+        self.reconnect_websocket(ctx);
     }
 
     fn process_websocket_message(&mut self, message: Message, ctx: &mut ModelContext<Self>) {
@@ -1026,6 +991,8 @@ pub enum FailedToJoinReason {
     WrongPassword,
     MaxNumberOfParticipantsReached,
     SessionNotAccessible,
+    /// Nobody is signed in to an account.
+    NotSignedIn,
 }
 
 impl FailedToJoinReason {
@@ -1042,6 +1009,7 @@ impl FailedToJoinReason {
                 "The maximum number of participants for this shared session has been reached."
             }
             FailedToJoinReason::SessionNotAccessible => "You don't have access to this link.",
+            FailedToJoinReason::NotSignedIn => "You must be logged in to view shared sessions.",
         }
     }
 }

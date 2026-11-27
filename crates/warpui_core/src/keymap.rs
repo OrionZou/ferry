@@ -164,7 +164,10 @@ impl BindingDescription {
     pub fn resolve(&self, ctx: &AppContext, context: DescriptionContext) -> Cow<'_, str> {
         match &self.dynamic_override {
             Some(f) => match f(ctx) {
-                Some(description) => Cow::Owned(titlecase(&description)),
+                Some(description) => {
+                    let description = titlecase(&description);
+                    Cow::Owned(i18n::tr(&description).to_owned())
+                }
                 None => Cow::Borrowed(self.in_context(context)),
             },
             None => Cow::Borrowed(self.in_context(context)),
@@ -201,7 +204,16 @@ impl BindingDescription {
     /// remains available for read paths that operate on
     /// already-materialized descriptions, or that genuinely cannot plumb
     /// a context through.
+    ///
+    /// The description is returned in the current UI language when a translation exists.
+    /// Descriptions are stored (and compared for equality) in English.
     pub fn in_context(&self, context: DescriptionContext) -> &str {
+        i18n::tr(self.source_in_context(context))
+    }
+
+    /// Returns the static description for the given context in English, regardless of the
+    /// current UI language. Use this to keep commands findable by their English names.
+    pub fn source_in_context(&self, context: DescriptionContext) -> &str {
         match (context, &self.custom) {
             (DescriptionContext::Custom(key), Some(map)) => map
                 .get(key)

@@ -13,6 +13,18 @@ fn default_as_true() -> bool {
     true
 }
 
+/// Which backend issued a persisted user's tokens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthProvider {
+    /// Warp's Firebase project. This is the default so that entries written before the
+    /// field existed keep their meaning.
+    #[default]
+    Firebase,
+    /// This build's own account backend (Supabase Auth).
+    Supabase,
+}
+
 /// The persisted representation of a user, serialized to/from the user's keychain.
 /// This struct must remain backwards compatible with the existing keychain JSON format.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -20,6 +32,9 @@ pub struct PersistedUser {
     /// Information about the user's authentication through Firebase.
     #[serde(rename = "id_token")]
     pub auth_tokens: FirebaseAuthTokens,
+    /// The backend that issued `auth_tokens`.
+    #[serde(default)]
+    pub provider: AuthProvider,
     /// DO NOT USE! This used to be one of the two places we stored the user's Firebase refresh
     /// token. Now, all callers should go through `auth_tokens` to access it.
     #[serde(default)]

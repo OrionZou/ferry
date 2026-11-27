@@ -11,7 +11,6 @@ use session_sharing_protocol::common::{
 use session_sharing_protocol::sharer::{
     DownstreamMessage, FailedToInitializeSessionReason, QuotaType, ReconnectToken, UpstreamMessage,
 };
-use warp_server_client::iap::IapManager;
 use warpui::{App, ModelHandle};
 use websocket::{Message, WebsocketMessage as _};
 
@@ -19,11 +18,7 @@ use super::{
     startup_max_attempts, Network, PtyBytesBatchStatus, Stage, StartupFailure, StartupRetryState,
     AMBIENT_CREATE_SESSION_MAX_ATTEMPTS,
 };
-use crate::auth::auth_manager::AuthManager;
-use crate::auth::AuthStateProvider;
 use crate::editor::ReplicaId;
-use crate::server::server_api::ServerApiProvider;
-use crate::server::telemetry::context_provider::AppTelemetryContextProvider;
 use crate::terminal::shared_session::{
     SharedSessionScrollbackType, SharedSessionSource, MAX_BYTES_SHAREABLE,
 };
@@ -624,110 +619,6 @@ fn test_messages_are_buffered_before_session_initialized() {
                 reconnect_token: ReconnectToken::new(),
                 sharer_id: ParticipantId::new(),
                 sharer_firebase_uid: "mock_firebase_uid".to_string(),
-            };
-            let serialized = downstream_message.to_json().unwrap();
-            network.process_websocket_message(Message::new(serialized), ctx);
-        });
-
-        // The message should be flushed to the server and the stage should be advanced.
-        // We should also re-send the active prompt.
-        assert_eq!(ws_proxy_rx.len(), 2);
-        let item = ws_proxy_rx.recv().await;
-        assert!(is_upstream_message_command_executed(&item.unwrap(), 0));
-        let item = ws_proxy_rx.recv().await;
-        matches!(item.unwrap(), UpstreamMessage::UpdateActivePrompt(_));
-
-        network.read(&app, |network, _| {
-            assert!(matches!(&network.stage, Stage::StartedSuccessfully { .. }));
-        });
-    });
-}
-
-#[test]
-fn test_messages_are_buffered_while_reconnecting() {
-    App::test((), |mut app| async move {
-        app.add_singleton_model(|_| ServerApiProvider::new_for_test());
-        // Disabled (`None`) IapManager so the reconnect path, which reads the
-        // singleton, doesn't panic; inert no-op in tests.
-        app.add_singleton_model(|ctx| {
-            IapManager::new(
-                None,
-                Box::new(|_| futures::FutureExt::boxed(futures::future::ready(None::<String>))),
-                ctx,
-            )
-        });
-        app.add_singleton_model(|_| AuthStateProvider::new_for_test());
-        app.add_singleton_model(AppTelemetryContextProvider::new_context_provider);
-        app.add_singleton_model(AuthManager::new_for_test);
-        let (network, _) = create_network(&mut app, false);
-        let ws_proxy_rx = network.read(&app, |network, _ctx| network.ws_proxy_rx.clone());
-
-        // The network should start in the BeforeStarted state with no events.
-        assert_eq!(ws_proxy_rx.len(), 0);
-        network.read(&app, |network, _| {
-            assert!(matches!(&network.stage, Stage::BeforeStarted { .. }));
-            assert_eq!(network.unacked_terminal_events.len(), 0);
-        });
-
-        // Simulate receiving the SessionInitialized message from the server.
-        network.update(&mut app, |network, ctx| {
-            let downstream_message = DownstreamMessage::SessionInitialized {
-                session_id: SessionId::new(),
-                session_secret: Default::default(),
-                reconnect_token: ReconnectToken::new(),
-                sharer_id: ParticipantId::new(),
-                sharer_firebase_uid: "mock_firebase_uid".to_string(),
-            };
-            let serialized = downstream_message.to_json().unwrap();
-            network.process_websocket_message(Message::new(serialized), ctx);
-        });
-
-        // We should have sent the latest prompt on connection.
-        assert_eq!(ws_proxy_rx.len(), 1);
-        let item = ws_proxy_rx.recv().await;
-        matches!(item.unwrap(), UpstreamMessage::UpdateActivePrompt(_));
-
-        // Simulate reconnecting to the server after server disconnects. Nothing we need to do in this test to disconnect first.
-        network.update(&mut app, |network, ctx| {
-            network.reconnect_websocket(ctx);
-        });
-
-        network.read(&app, |network, _| {
-            assert!(matches!(&network.stage, Stage::Reconnecting { .. }));
-        });
-
-        // Try to send a message to the server.
-        let event_type = OrderedTerminalEventType::CommandExecutionStarted {
-            participant_id: Default::default(),
-            ai_metadata: None,
-        };
-        let event = OrderedTerminalEvent {
-            event_no: 0,
-            event_type,
-        };
-        let message = UpstreamMessage::OrderedTerminalEvent(event);
-        network.update(&mut app, |network, _ctx| {
-            network.send_message_to_server(message)
-        });
-
-        // The message should not be sent to the server but should instead be stored.
-        assert_eq!(ws_proxy_rx.len(), 0);
-        network.read(&app, |network, _| {
-            assert!(matches!(&network.stage, Stage::Reconnecting { .. }));
-            assert_eq!(network.unacked_terminal_events.len(), 1);
-            assert!(is_upstream_message_command_executed(
-                &UpstreamMessage::OrderedTerminalEvent(
-                    network.unacked_terminal_events.get(&0).unwrap().clone()
-                ),
-                0
-            ));
-        });
-
-        // Simulate receiving the SessionReconnected message from the server.
-        network.update(&mut app, |network, ctx| {
-            let downstream_message = DownstreamMessage::SessionReconnected {
-                last_received_event_no: None,
-                participant_list: Default::default(),
             };
             let serialized = downstream_message.to_json().unwrap();
             network.process_websocket_message(Message::new(serialized), ctx);
