@@ -377,18 +377,8 @@ pub enum SharingDialogSource {
     PaneHeader,
     /// The per-pane command palette entry (includes keybindings).
     CommandPalette,
-    /// The Warp Drive index context menu.
-    DriveIndex,
     /// The sharing dialog was auto-opened from shared session creation.
     StartedSessionShare,
-    /// The user intented into Warp with an email address to invite.
-    InviteeRequest,
-    /// The user jumped from an inherited ACL to its definition on a parent object.
-    InheritedPermission,
-    /// The onboarding block shown after users create new personal objects.
-    OnboardingBlock,
-    /// The conversation list overflow menu.
-    ConversationList,
     /// The AI block context menu.
     AIBlockContextMenu,
 }
@@ -445,24 +435,11 @@ pub enum PaletteSource {
     TitleBarSearchBar,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub enum FileTreeSource {
-    /// Opened from the pane header toolbelt button.
-    PaneHeader,
-    Keybinding,
-    LeftPanelToolbelt,
-    ForceOpened,
-    /// Opened from the CLI agent view footer (e.g., Claude Code).
-    CLIAgentView,
-}
-
 #[cfg(feature = "local_fs")]
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CodePanelsFileOpenEntrypoint {
     CodeReview,
-    ProjectExplorer,
-    GlobalSearch,
 }
 
 /// The CLI agent being used (for telemetry purposes).
@@ -506,8 +483,8 @@ pub enum NotificationAgentVariant {
 impl From<NotificationSourceAgent> for NotificationAgentVariant {
     fn from(agent: NotificationSourceAgent) -> Self {
         match agent {
-            NotificationSourceAgent::Oz { .. } => Self::Oz,
-            NotificationSourceAgent::CLI { agent, .. } => Self::CLIAgent(agent.into()),
+            NotificationSourceAgent::Oz => Self::Oz,
+            NotificationSourceAgent::CLI { agent } => Self::CLIAgent(agent.into()),
         }
     }
 }
@@ -524,13 +501,6 @@ pub enum PluginChipTelemetryAction {
     InstallInstructions,
     /// User clicked the manual update instructions button.
     UpdateInstructions,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub enum WarpDriveSource {
-    Legacy,
-    LeftPanelToolbelt,
-    ForceOpened,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -561,7 +531,6 @@ pub enum CommandSearchResultType {
     TranslateUsingWarpAI,
     Notebook,
     EnvVarCollection,
-    ViewInWarpDrive,
     AIQuery,
     Project,
 }
@@ -1588,24 +1557,6 @@ pub enum TelemetryEvent {
     CommandSearchFilterChanged {
         new_filter: Option<QueryFilter>,
     },
-    GlobalSearchOpened,
-    GlobalSearchQueryStarted,
-    GlobalSearchQueryCompleted {
-        duration_ms: u64,
-        /// Number of distinct remote hosts searched via the remote server
-        /// daemon (0 for purely local searches).
-        remote_host_count: usize,
-        total_match_count: usize,
-        /// Whether the result set was capped (locally or by a remote
-        /// server-side cap).
-        capped: bool,
-        /// Whether the local search source failed while another source
-        /// completed.
-        local_source_failed: bool,
-        /// Number of remote host search sources that failed while another
-        /// source completed.
-        remote_source_failures: usize,
-    },
     AICommandSearchOpened {
         entrypoint: AICommandSearchEntrypoint,
     },
@@ -1758,10 +1709,6 @@ pub enum TelemetryEvent {
     },
     AnonymousUserHitCloudObjectLimit,
     NeedsReauth,
-    WarpDriveOpened {
-        source: WarpDriveSource,
-        is_code_mode_v2: bool,
-    },
     // Toggled the legacy Warp AI side panel.
     ToggleWarpAI {
         opened: bool,
@@ -1792,7 +1739,6 @@ pub enum TelemetryEvent {
     },
     DuplicateObject(TelemetryCloudObjectType),
     ExportObject(TelemetryCloudObjectType),
-    DriveSharingOnboardingBlockShown,
     CommandFileRun,
     PageUpDownInEditorPressed {
         // Key pressed when nothing is in the editor (no-op)
@@ -1877,35 +1823,9 @@ pub enum TelemetryEvent {
     ObjectLinkCopied {
         link: String,
     },
-    FileTreeToggled {
-        source: FileTreeSource,
-        is_code_mode_v2: bool,
-        /// The CLI agent type if opened from a CLI agent footer (e.g., Claude Code).
-        cli_agent: Option<CLIAgentType>,
-    },
-    /// User attached a file or directory as context from the file tree
-    FileTreeItemAttachedAsContext {
-        is_directory: bool,
-    },
     /// User added selected code as context from the code editor.
     CodeSelectionAddedAsContext {
         destination: CodeContextDestination,
-    },
-    /// User created a new file from the file tree
-    FileTreeItemCreated,
-    /// Conversation list view was opened
-    ConversationListViewOpened,
-    /// User opened a conversation from the conversation list
-    ConversationListItemOpened {
-        /// Whether the conversation is an ambient agent task (vs a local conversation)
-        is_ambient_agent: bool,
-    },
-    /// User deleted a conversation from the conversation list
-    ConversationListItemDeleted,
-    /// User copied a conversation link from the conversation list
-    ConversationListLinkCopied {
-        /// Whether the conversation is an ambient agent task (vs a local conversation)
-        is_ambient_agent: bool,
     },
     /// Created a blocklist AI block.
     AgentModeCreatedAIBlock {
@@ -2674,14 +2594,6 @@ pub enum TelemetryEvent {
         block_id: BlockId,
         user_took_over: bool,
     },
-    /// Emitted when the user toggles the Agent Management View.
-    AgentManagementViewToggled {
-        is_open: bool,
-    },
-    /// Emitted when the user opens a session from the Agent Management View.
-    AgentManagementViewOpenedSession,
-    /// Emitted when the user copies a session link from the Agent Management View.
-    AgentManagementViewCopiedSessionLink,
     /// Detected that Warp is running in an isolated sandbox.
     DetectedIsolationPlatform {
         platform: warp_isolation_platform::IsolationPlatformType,
@@ -3147,16 +3059,6 @@ impl TelemetryEvent {
                 cursor: cursor_display_type,
             } => Some(json!({"cursor": cursor_display_type})),
             TelemetryEvent::ObjectLinkCopied { link } => Some(json!({"link": link})),
-            TelemetryEvent::FileTreeToggled {
-                source,
-                is_code_mode_v2,
-                cli_agent,
-            } => Some(
-                json!({"source": source, "is_code_mode_v2": is_code_mode_v2, "cli_agent": cli_agent}),
-            ),
-            TelemetryEvent::FileTreeItemAttachedAsContext { is_directory } => {
-                Some(json!({"is_directory": is_directory}))
-            }
             TelemetryEvent::ToggleRestoreSession(enabled) => Some(json!({ "enabled": enabled })),
             TelemetryEvent::DatabaseStartUpError(error) => Some(json!(error)),
             TelemetryEvent::DatabaseReadError(error) => Some(json!(error)),
@@ -4236,34 +4138,13 @@ impl TelemetryEvent {
             )
             | TelemetryEvent::SettingsImportResetButtonClicked
             | TelemetryEvent::ITermMultipleHotkeys
-            | TelemetryEvent::DriveSharingOnboardingBlockShown
             | TelemetryEvent::SettingsImportInitiated
             | TelemetryEvent::GrepToolSucceeded
             | TelemetryEvent::FileGlobToolSucceeded
             | TelemetryEvent::UserMenuUpgradeClicked
             | TelemetryEvent::AIExecutionProfileCreated
             | TelemetryEvent::AIExecutionProfileDeleted
-            | TelemetryEvent::FileTreeItemCreated
-            | TelemetryEvent::ConversationListItemDeleted
-            | TelemetryEvent::ConversationListViewOpened
-            | TelemetryEvent::GlobalSearchOpened
-            | TelemetryEvent::GlobalSearchQueryStarted
             | TelemetryEvent::GetStartedSkipToTerminal => None,
-            TelemetryEvent::GlobalSearchQueryCompleted {
-                duration_ms,
-                remote_host_count,
-                total_match_count,
-                capped,
-                local_source_failed,
-                remote_source_failures,
-            } => Some(json!({
-                "duration_ms": duration_ms,
-                "remote_host_count": remote_host_count,
-                "total_match_count": total_match_count,
-                "capped": capped,
-                "local_source_failed": local_source_failed,
-                "remote_source_failures": remote_source_failures,
-            })),
             TelemetryEvent::SSHControlMasterError { has_remote_server } => Some(json!({
                 "has_remote_server": has_remote_server,
             })),
@@ -4434,12 +4315,6 @@ impl TelemetryEvent {
                     "unsupported_arch": unsupported_arch,
                 }))
             }
-            TelemetryEvent::ConversationListItemOpened { is_ambient_agent } => Some(json!({
-                "is_ambient_agent": is_ambient_agent,
-            })),
-            TelemetryEvent::ConversationListLinkCopied { is_ambient_agent } => Some(json!({
-                "is_ambient_agent": is_ambient_agent,
-            })),
             TelemetryEvent::AIExecutionProfileSettingUpdated {
                 setting_type,
                 setting_value,
@@ -4600,13 +4475,6 @@ impl TelemetryEvent {
                 "banner_toggle_flag_enabled": banner_toggle_flag_enabled,
                 "post_purchase_modal_flag_enabled": post_purchase_modal_flag_enabled,
             })),
-            TelemetryEvent::WarpDriveOpened {
-                source,
-                is_code_mode_v2,
-            } => Some(json!({
-                "source": source,
-                "is_code_mode_v2": is_code_mode_v2,
-            })),
             TelemetryEvent::AgentTipShown { tip } => Some(json!({
                 "tip": tip,
             })),
@@ -4660,11 +4528,6 @@ impl TelemetryEvent {
                 "block_id": block_id,
                 "user_took_over": user_took_over,
             })),
-            TelemetryEvent::AgentManagementViewToggled { is_open } => Some(json!({
-                "is_open": is_open,
-            })),
-            TelemetryEvent::AgentManagementViewOpenedSession => None,
-            TelemetryEvent::AgentManagementViewCopiedSessionLink => None,
             TelemetryEvent::DetectedIsolationPlatform { platform } => Some(json!({
                 "platform": platform,
             })),
@@ -4985,9 +4848,6 @@ impl TelemetryEvent {
             | TelemetryEvent::ResourceCenterTipsCompleted
             | TelemetryEvent::ResourceCenterTipsSkipped
             | TelemetryEvent::KeybindingsPageOpened
-            | TelemetryEvent::GlobalSearchOpened
-            | TelemetryEvent::GlobalSearchQueryStarted
-            | TelemetryEvent::GlobalSearchQueryCompleted { .. }
             | TelemetryEvent::CommandSearchOpened { .. }
             | TelemetryEvent::CommandSearchExited { .. }
             | TelemetryEvent::CommandSearchResultAccepted { .. }
@@ -5058,7 +4918,6 @@ impl TelemetryEvent {
             | TelemetryEvent::AnonymousUserAttemptLoginGatedFeature { .. }
             | TelemetryEvent::AnonymousUserHitCloudObjectLimit
             | TelemetryEvent::NeedsReauth
-            | TelemetryEvent::WarpDriveOpened { .. }
             | TelemetryEvent::ToggleWarpAI { .. }
             | TelemetryEvent::ToggleSecretRedaction { .. }
             | TelemetryEvent::CustomSecretRegexAdded
@@ -5071,7 +4930,6 @@ impl TelemetryEvent {
             | TelemetryEvent::PtyThroughput { .. }
             | TelemetryEvent::DuplicateObject(_)
             | TelemetryEvent::ExportObject(_)
-            | TelemetryEvent::DriveSharingOnboardingBlockShown
             | TelemetryEvent::CommandFileRun
             | TelemetryEvent::PageUpDownInEditorPressed { .. }
             | TelemetryEvent::StartedSharingCurrentSession { .. }
@@ -5100,7 +4958,6 @@ impl TelemetryEvent {
             | TelemetryEvent::PaneDragInitiated
             | TelemetryEvent::PaneDropped { .. }
             | TelemetryEvent::ObjectLinkCopied { .. }
-            | TelemetryEvent::FileTreeToggled { .. }
             | TelemetryEvent::AgentModeUserAttemptedQueryAtRequestLimit { .. }
             | TelemetryEvent::AgentModeClickedEntrypoint { .. }
             | TelemetryEvent::AgentModeAttachedBlockContext { .. }
@@ -5217,13 +5074,7 @@ impl TelemetryEvent {
             | TelemetryEvent::AgentModeSetupCreateEnvironmentAction { .. }
             | TelemetryEvent::CloneRepoPromptSubmitted { .. }
             | TelemetryEvent::GetStartedSkipToTerminal
-            | TelemetryEvent::FileTreeItemAttachedAsContext { .. }
             | TelemetryEvent::CodeSelectionAddedAsContext { .. }
-            | TelemetryEvent::FileTreeItemCreated
-            | TelemetryEvent::ConversationListViewOpened
-            | TelemetryEvent::ConversationListItemOpened { .. }
-            | TelemetryEvent::ConversationListItemDeleted
-            | TelemetryEvent::ConversationListLinkCopied { .. }
             | TelemetryEvent::AgentViewEntered { .. }
             | TelemetryEvent::AgentViewExited { .. }
             | TelemetryEvent::InlineConversationMenuOpened { .. }
@@ -5244,9 +5095,6 @@ impl TelemetryEvent {
             | TelemetryEvent::CLISubagentInputDismissed { .. }
             | TelemetryEvent::CLISubagentActionExecuted { .. }
             | TelemetryEvent::CLISubagentActionRejected { .. }
-            | TelemetryEvent::AgentManagementViewToggled { .. }
-            | TelemetryEvent::AgentManagementViewOpenedSession
-            | TelemetryEvent::AgentManagementViewCopiedSessionLink
             | TelemetryEvent::DetectedIsolationPlatform { .. }
             | TelemetryEvent::AgentTipShown { .. }
             | TelemetryEvent::AgentTipClicked { .. }
@@ -5355,16 +5203,7 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
                 EnablementState::Flag(FeatureFlag::FullSourceCodeEmbedding)
             }
             Self::ObjectLinkCopied => EnablementState::Always,
-            Self::FileTreeToggled => EnablementState::Flag(FeatureFlag::FileTree),
-            Self::FileTreeItemAttachedAsContext => EnablementState::Flag(FeatureFlag::FileTree),
             Self::CodeSelectionAddedAsContext => EnablementState::Flag(FeatureFlag::HoaCodeReview),
-            Self::FileTreeItemCreated => EnablementState::Flag(FeatureFlag::FileTree),
-            Self::ConversationListViewOpened
-            | Self::ConversationListItemOpened
-            | Self::ConversationListItemDeleted
-            | Self::ConversationListLinkCopied => {
-                EnablementState::Flag(FeatureFlag::AgentViewConversationListView)
-            }
             Self::AgentViewEntered
             | Self::AgentViewExited
             | Self::InlineConversationMenuOpened
@@ -5544,9 +5383,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::ResourceCenterTipsCompleted => EnablementState::Always,
             Self::ResourceCenterTipsSkipped => EnablementState::Always,
             Self::KeybindingsPageOpened => EnablementState::Always,
-            Self::GlobalSearchOpened => EnablementState::Always,
-            Self::GlobalSearchQueryStarted => EnablementState::Always,
-            Self::GlobalSearchQueryCompleted => EnablementState::Always,
             Self::CommandSearchOpened => EnablementState::Always,
             Self::CommandSearchExited => EnablementState::Always,
             Self::CommandSearchResultAccepted => EnablementState::Always,
@@ -5611,7 +5447,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::DismissVimKeybindingsBanner => EnablementState::Always,
             Self::InitiateReauth => EnablementState::Always,
             Self::NeedsReauth => EnablementState::Always,
-            Self::WarpDriveOpened => EnablementState::Always,
             Self::ToggleWarpAI => EnablementState::Always,
             Self::ToggleSecretRedaction => EnablementState::Always,
             Self::CustomSecretRegexAdded => EnablementState::Always,
@@ -5649,7 +5484,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::WebSessionOpenedOnDesktop => EnablementState::Always,
             Self::WebCloudObjectOpenedOnDesktop => EnablementState::Always,
             Self::ToggleShowBlockDividers => EnablementState::Flag(FeatureFlag::MinimalistUI),
-            Self::DriveSharingOnboardingBlockShown => EnablementState::Always,
             Self::SharedObjectLimitHitBannerViewPlansButtonClicked => EnablementState::Always,
             Self::ResourceUsageStats => EnablementState::Always,
             Self::ToggleGlobalAI => EnablementState::Always,
@@ -5802,11 +5636,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             | Self::CLISubagentInputDismissed { .. }
             | Self::CLISubagentActionExecuted { .. }
             | Self::CLISubagentActionRejected { .. } => EnablementState::Always,
-            Self::AgentManagementViewToggled { .. }
-            | Self::AgentManagementViewOpenedSession
-            | Self::AgentManagementViewCopiedSessionLink => {
-                EnablementState::Flag(FeatureFlag::AgentManagementView)
-            }
             Self::DetectedIsolationPlatform { .. } => EnablementState::Always,
             Self::AgentExitedShellProcess { .. } => EnablementState::Always,
             Self::CLIAgentToolbarVoiceInputUsed { .. } => EnablementState::Always,
@@ -5901,14 +5730,7 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::BootstrappingSlow => "Bootstrapping Slow",
             Self::BootstrappingSlowContents => "Bootstrap Slow Contents",
             Self::ObjectLinkCopied => "Object Link Copied",
-            Self::FileTreeToggled => "File Tree Toggled",
-            Self::FileTreeItemAttachedAsContext => "FileTree.AttachedAsContext",
             Self::CodeSelectionAddedAsContext => "CodeView.SelectionAddedAsContext",
-            Self::FileTreeItemCreated => "FileTree.ItemCreated",
-            Self::ConversationListViewOpened => "ConversationList.Opened",
-            Self::ConversationListItemOpened => "ConversationList.ItemOpened",
-            Self::ConversationListItemDeleted => "ConversationList.ItemDeleted",
-            Self::ConversationListLinkCopied => "ConversationList.LinkCopied",
             Self::AgentViewEntered => "AgentView.Entered",
             Self::AgentViewExited => "AgentView.Exited",
             Self::InlineConversationMenuOpened => "AgentView.InlineConversationMenuOpened",
@@ -6043,9 +5865,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::ResourceCenterTipsCompleted => "Resource Center Tips Completed",
             Self::ResourceCenterTipsSkipped => "Resource Center Tips Skipped",
             Self::KeybindingsPageOpened => "Resource Center Keybindings Page Opened",
-            Self::GlobalSearchOpened => "Global Search Opened",
-            Self::GlobalSearchQueryStarted => "Global Search Query Started",
-            Self::GlobalSearchQueryCompleted => "Global Search Query Completed",
             Self::CommandSearchOpened => "Command Search Opened",
             Self::CommandSearchExited => "Command Search Exited",
             Self::CommandSearchResultAccepted => "Command Search Result Accepted",
@@ -6114,7 +5933,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::EnableAliasExpansionFromBanner => "Enable Alias Expansion From Banner",
             Self::InitiateReauth => "Initiate Reauth",
             Self::NeedsReauth => "Needs Reauth",
-            Self::WarpDriveOpened => "Warp Drive Opened",
             Self::ToggleWarpAI => "Toggle Warp AI",
             Self::ToggleSecretRedaction => "Toggle Secret Redaction",
             Self::CustomSecretRegexAdded => "Custom Secret Regex Added",
@@ -6141,7 +5959,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::CopiedSharedSessionLink { .. } => "Copied Shared Session Link",
             Self::WebSessionOpenedOnDesktop { .. } => "Web session opened on desktop",
             Self::WebCloudObjectOpenedOnDesktop { .. } => "Warp Drive object opened on desktop",
-            Self::DriveSharingOnboardingBlockShown => "Warp Drive Sharing onboarding block shown",
             Self::UnsupportedShell => "Unsupported Shell",
             Self::SettingsImportInitiated => "Settings Import Initiated",
             Self::InviteTeammates => "Invited Teammates",
@@ -6376,11 +6193,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::CLISubagentInputDismissed { .. } => "CLI Subagent Input Dismissed",
             Self::CLISubagentActionExecuted { .. } => "CLI Subagent Action Executed",
             Self::CLISubagentActionRejected { .. } => "CLI Subagent Action Rejected",
-            Self::AgentManagementViewToggled { .. } => "Agent Management View Toggled",
-            Self::AgentManagementViewOpenedSession => "Agent Management View Opened Session",
-            Self::AgentManagementViewCopiedSessionLink => {
-                "Agent Management View Copied Session Link"
-            }
             Self::DetectedIsolationPlatform { .. } => "Isolation.DetectedIsolationPlatform",
             Self::AgentTipShown => "AgentTip Shown",
             Self::AgentTipClicked => "AgentTip Clicked",
@@ -6836,7 +6648,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             }
             Self::InitiateReauth => "Started the flow to re-authenticate the client",
             Self::NeedsReauth => "User needs to re-authenticate",
-            Self::WarpDriveOpened => "Opened Warp Drive panel",
             Self::ToggleWarpAI => {
                 "Toggled Warp AI--an AI assistant to help you debug errors, look up forgotten commands and more"
             }
@@ -6886,9 +6697,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             }
             Self::WebCloudObjectOpenedOnDesktop => {
                 "Warp Drive object on the web was opened on the desktop"
-            }
-            Self::DriveSharingOnboardingBlockShown => {
-                "Showed onboarding block for Warp Drive sharing"
             }
             Self::UnsupportedShell => "Booted Warp with a shell that isn't supported",
             Self::LogOut => "Logged out of the Warp client",
@@ -6978,28 +6786,8 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
                 "Selected from environment variables dropdown to parameterize workflow"
             }
             Self::ObjectLinkCopied => "The web link to an object has been copied.",
-            Self::FileTreeToggled => "Opened the file tree/project explorer",
-            Self::GlobalSearchOpened => "Opened the global search view",
-            Self::GlobalSearchQueryStarted => "Started a global search (warp_ripgrep) search",
-            Self::GlobalSearchQueryCompleted => {
-                "Completed a global search across local and remote sources"
-            }
-            Self::FileTreeItemAttachedAsContext => {
-                "Attached a file or directory as context from the file tree"
-            }
             Self::CodeSelectionAddedAsContext => {
                 "Added selected code as context from the code editor"
-            }
-            Self::FileTreeItemCreated => "Created a new file from the file tree",
-            Self::ConversationListViewOpened => {
-                "Opened the conversation list view in the left panel"
-            }
-            Self::ConversationListItemOpened => "Opened a conversation from the conversation list",
-            Self::ConversationListItemDeleted => {
-                "Deleted a conversation from the conversation list"
-            }
-            Self::ConversationListLinkCopied => {
-                "Copied a conversation link from the conversation list"
             }
             Self::AgentViewEntered => "User entered the Agent View",
             Self::AgentViewExited => "User exited the Agent View",
@@ -7205,15 +6993,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             }
             Self::CLISubagentActionRejected { .. } => {
                 "User rejected a blocked action from the CLI subagent"
-            }
-            Self::AgentManagementViewToggled { .. } => {
-                "User toggled the Agent Management View open or closed"
-            }
-            Self::AgentManagementViewOpenedSession => {
-                "User opened a session from the Agent Management View"
-            }
-            Self::AgentManagementViewCopiedSessionLink => {
-                "User copied a session link from the Agent Management View"
             }
             Self::DetectedIsolationPlatform { .. } => {
                 "Detected that Warp is running in an isolated sandbox"

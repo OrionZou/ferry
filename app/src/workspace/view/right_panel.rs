@@ -34,7 +34,6 @@ use crate::code_review::code_review_view::{
 };
 use crate::code_review::diff_state::DiffStateModel;
 use crate::code_review::telemetry_event::CodeReviewContextDestination;
-use crate::drive::panel::{MAX_SIDEBAR_WIDTH_RATIO, MIN_SIDEBAR_WIDTH};
 use crate::pane_group::pane::view::header::components::HEADER_EDGE_PADDING;
 use crate::pane_group::pane::view::header::PANE_HEADER_HEIGHT;
 use crate::pane_group::{
@@ -102,6 +101,9 @@ impl ReviewTerminalUnavailableReason {
         }
     }
 }
+
+const MIN_PANEL_WIDTH: f32 = 250.;
+const MAX_PANEL_WIDTH_RATIO: f32 = 0.75;
 
 #[derive(Debug)]
 struct ReviewTerminalStatus {
@@ -433,7 +435,6 @@ pub struct RightPanelView {
     code_review_state: Option<CodeReviewState>,
     #[cfg(feature = "local_fs")]
     code_review_session_env: Option<CodeReviewSessionEnv>,
-    is_agent_management_view_open: bool,
     panel_position: super::PanelPosition,
 }
 
@@ -528,14 +529,8 @@ impl RightPanelView {
             code_review_state,
             #[cfg(feature = "local_fs")]
             code_review_session_env: None,
-            is_agent_management_view_open: false,
             panel_position: super::PanelPosition::Right,
         }
-    }
-
-    pub fn set_agent_management_view_open(&mut self, is_open: bool, ctx: &mut ViewContext<Self>) {
-        self.is_agent_management_view_open = is_open;
-        ctx.notify();
     }
 
     pub fn set_panel_position(
@@ -1910,8 +1905,8 @@ impl View for RightPanelView {
                 ctx.notify();
             })
             .with_bounds_callback(Box::new(|window_size| {
-                let min_width = MIN_SIDEBAR_WIDTH;
-                let max_width = window_size.x() * MAX_SIDEBAR_WIDTH_RATIO;
+                let min_width = MIN_PANEL_WIDTH;
+                let max_width = window_size.x() * MAX_PANEL_WIDTH_RATIO;
                 (min_width, max_width.max(min_width))
             }))
             .finish()

@@ -235,9 +235,6 @@ impl AuthView {
             AuthManagerEvent::CreateAnonymousUserFailed => {
                 self.last_login_failure_reason = Some(LoginFailureReason::FailedUserAuthentication);
             }
-            AuthManagerEvent::MintCustomTokenFailed(_err) => {
-                self.last_login_failure_reason = Some(LoginFailureReason::FailedMintCustomToken);
-            }
             _ => {}
         }
         ctx.notify();

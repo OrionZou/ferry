@@ -61,8 +61,8 @@ use crate::changelog_model::ChangelogRequestType;
 use crate::cloud_object::model::persistence::CloudModel;
 use crate::cloud_object::{GenericStringObjectFormat, JsonObjectType, ObjectType};
 use crate::drive::export::ExportManager;
-use crate::drive::items::WarpDriveItemId;
-use crate::drive::{CloudObjectTypeAndId, OpenWarpDriveObjectArgs, OpenWarpDriveObjectSettings};
+use crate::drive::{OpenWarpDriveObjectArgs, OpenWarpDriveObjectSettings};
+use crate::env_vars::manager::EnvVarCollectionSource;
 use crate::experiments::{BlockOnboarding, Experiment};
 use crate::features::FeatureFlag;
 use crate::interval_timer::IntervalTimer;
@@ -621,7 +621,6 @@ pub fn create_transferred_window(
                 NewWorkspaceSource::TransferredTab {
                     tab_color: transferred_tab.color,
                     custom_title: transferred_tab.custom_title.clone(),
-                    left_panel_open: transferred_tab.left_panel_open,
                     vertical_tabs_panel_open: transferred_tab.vertical_tabs_panel_open,
                     right_panel_open: transferred_tab.right_panel_open,
                     is_right_panel_maximized: transferred_tab.is_right_panel_maximized,
@@ -1510,8 +1509,6 @@ pub enum NewWorkspaceSource {
         tab_color: Option<AnsiColorIdentifier>,
         /// Custom title from the source tab
         custom_title: Option<String>,
-        /// Whether the left panel was open in the source tab
-        left_panel_open: bool,
         /// Captured from the source window so detached tabs inherit the panel state.
         vertical_tabs_panel_open: bool,
         /// Whether the right panel was open in the source tab
@@ -2646,12 +2643,12 @@ impl RootView {
 
             match arg.object_type {
                 ObjectType::Notebook => {
-                    handle.update(ctx, |workspace, ctx| {
-                        let initialized_section_states =
-                            workspace.has_warp_drive_initialized_sections(ctx);
+                    handle.update(ctx, |_, ctx| {
+                        let initial_load_complete =
+                            UpdateManager::as_ref(ctx).initial_load_complete();
                         let notebook_id = SyncId::ServerId(arg.server_id);
                         let settings = arg.settings.clone();
-                        let _ = ctx.spawn(initialized_section_states, move |workspace, _, ctx| {
+                        let _ = ctx.spawn(initial_load_complete, move |workspace, _, ctx| {
                             workspace.open_notebook(
                                 &NotebookSource::Existing(notebook_id),
                                 &settings,
@@ -2662,12 +2659,12 @@ impl RootView {
                     });
                 }
                 ObjectType::Workflow => {
-                    handle.update(ctx, |workspace, ctx| {
-                        let initialized_section_states =
-                            workspace.has_warp_drive_initialized_sections(ctx);
+                    handle.update(ctx, |_, ctx| {
+                        let initial_load_complete =
+                            UpdateManager::as_ref(ctx).initial_load_complete();
                         let workflow_id = SyncId::ServerId(arg.server_id);
                         let settings = arg.settings.clone();
-                        let _ = ctx.spawn(initialized_section_states, move |workspace, _, ctx| {
+                        let _ = ctx.spawn(initial_load_complete, move |workspace, _, ctx| {
                             workspace.open_workflow_from_intent(workflow_id, &settings, ctx);
                         });
                     });
@@ -2680,34 +2677,16 @@ impl RootView {
                         return false;
                     }
 
-                    let item_id =
-                        WarpDriveItemId::Object(CloudObjectTypeAndId::from_generic_string_object(
-                            GenericStringObjectFormat::Json(JsonObjectType::EnvVarCollection),
-                            SyncId::ServerId(arg.server_id),
-                        ));
-
-                    handle.update(ctx, |workspace, ctx| {
-                        let initialized_section_states =
-                            workspace.has_warp_drive_initialized_sections(ctx);
-                        let _ = ctx.spawn(initialized_section_states, move |workspace, _, ctx| {
-                            workspace.view_in_and_focus_warp_drive(item_id, ctx);
-                        });
-                    });
-                }
-                ObjectType::Folder => {
-                    if cloud_model.get_by_uid(&arg.server_id.uid()).is_none() {
-                        display_object_missing_error_in_window(ctx.window_id(), ctx);
-                        return false;
-                    }
-
-                    let item_id = WarpDriveItemId::Object(CloudObjectTypeAndId::Folder(
-                        SyncId::ServerId(arg.server_id),
-                    ));
-                    handle.update(ctx, |workspace, ctx| {
-                        let initialized_section_states =
-                            workspace.has_warp_drive_initialized_sections(ctx);
-                        let _ = ctx.spawn(initialized_section_states, move |workspace, _, ctx| {
-                            workspace.view_in_and_focus_warp_drive(item_id, ctx);
+                    let env_var_collection_id = SyncId::ServerId(arg.server_id);
+                    handle.update(ctx, |_, ctx| {
+                        let initial_load_complete =
+                            UpdateManager::as_ref(ctx).initial_load_complete();
+                        let _ = ctx.spawn(initial_load_complete, move |workspace, _, ctx| {
+                            workspace.open_env_var_collection(
+                                &EnvVarCollectionSource::Existing(env_var_collection_id),
+                                false,
+                                ctx,
+                            );
                         });
                     });
                 }
@@ -2895,17 +2874,9 @@ impl RootView {
     /// Shows the user the settings view of their newly joined team
     /// within the app.
     pub fn handle_team_intent_link_action(&mut self, _: &(), ctx: &mut ViewContext<Self>) -> bool {
-        // Force-open warp drive.
-        let window_id = ctx.window_id();
-        if let AuthOnboardingState::Terminal(handle) = &self.auth_onboarding_state {
-            ctx.dispatch_typed_action_for_view(
-                window_id,
-                handle.id(),
-                &WorkspaceAction::OpenWarpDrive,
-            );
+        if matches!(self.auth_onboarding_state, AuthOnboardingState::Terminal(_)) {
+            let window_id = ctx.window_id();
             ctx.windows().show_window_and_focus_app(window_id);
-        } else {
-            log::error!("Auth not complete before trying to open warp drive");
         }
 
         // Use the team tester model to notify relevant subscribers to refresh their data.

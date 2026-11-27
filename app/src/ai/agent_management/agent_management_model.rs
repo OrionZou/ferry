@@ -1,8 +1,6 @@
-use std::collections::HashMap;
-
 use warp_core::features::FeatureFlag;
 use warp_core::send_telemetry_from_ctx;
-use warpui::{AppContext, Entity, EntityId, ModelContext, SingletonEntity, ViewHandle, WindowId};
+use warpui::{AppContext, Entity, EntityId, ModelContext, SingletonEntity, WindowId};
 
 use crate::ai::active_agent_views_model::{ActiveAgentViewsEvent, ActiveAgentViewsModel};
 use crate::ai::agent::conversation::{AIConversationId, ConversationStatus};
@@ -10,14 +8,12 @@ use crate::ai::agent_management::notifications::{
     NotificationCategory, NotificationId, NotificationItem, NotificationItems, NotificationOrigin,
     NotificationSourceAgent,
 };
-use crate::ai::artifacts::Artifact;
 use crate::ai::blocklist::{BlocklistAIHistoryEvent, ConversationStatusUpdate, QueuedQueryModel};
 use crate::server::telemetry::TelemetryEvent;
 use crate::settings::AISettings;
 use crate::terminal::cli_agent_sessions::{
     CLIAgentSessionStatus, CLIAgentSessionsModel, CLIAgentSessionsModelEvent,
 };
-use crate::terminal::{CLIAgent, TerminalView};
 use crate::workspace::util::is_terminal_view_in_same_tab;
 use crate::workspace::{Workspace, WorkspaceRegistry};
 use crate::BlocklistAIHistoryModel;
@@ -28,9 +24,6 @@ use crate::BlocklistAIHistoryModel;
 /// cli agent sessions.
 pub struct AgentNotificationsModel {
     notifications: NotificationItems,
-    /// Artifacts accumulated during the current turn for each conversation.
-    /// Drained into the notification when a terminal state fires, cleared on InProgress.
-    pub(crate) pending_artifacts: HashMap<AIConversationId, Vec<Artifact>>,
 }
 
 impl Entity for AgentNotificationsModel {
@@ -58,7 +51,6 @@ impl AgentNotificationsModel {
 
         Self {
             notifications: NotificationItems::default(),
-            pending_artifacts: HashMap::new(),
         }
     }
 
@@ -69,12 +61,6 @@ impl AgentNotificationsModel {
     pub(crate) fn mark_item_read(&mut self, id: NotificationId, ctx: &mut ModelContext<Self>) {
         if self.notifications.mark_item_read(id) {
             ctx.emit(AgentManagementEvent::NotificationUpdated);
-        }
-    }
-
-    pub(crate) fn mark_all_items_read(&mut self, ctx: &mut ModelContext<Self>) {
-        if self.notifications.mark_all_items_read() {
-            ctx.emit(AgentManagementEvent::AllNotificationsMarkedRead);
         }
     }
 
@@ -147,7 +133,7 @@ impl AgentNotificationsModel {
                 terminal_view_id,
                 agent,
                 status,
-                session_context,
+                ..
             } => match status {
                 // When the agent resumes its work we can assume that the previous notification is stale.
                 CLIAgentSessionStatus::InProgress => {
@@ -157,48 +143,20 @@ impl AgentNotificationsModel {
                     );
                 }
                 CLIAgentSessionStatus::Success => {
-                    let title = session_context
-                        .display_title()
-                        .unwrap_or_else(|| format!("{} completed", agent.display_name()));
-                    let message = match agent {
-                        CLIAgent::Codex => "Notification from Codex",
-                        _ => "Task completed.",
-                    };
-                    let metadata = TerminalViewMetadata::lookup(*terminal_view_id, ctx);
                     self.add_notification(
-                        title,
-                        message.to_owned(),
                         NotificationCategory::Complete,
-                        NotificationSourceAgent::CLI {
-                            agent: *agent,
-                            is_ambient: metadata.is_ambient,
-                        },
+                        NotificationSourceAgent::CLI { agent: *agent },
                         NotificationOrigin::CLISession(*terminal_view_id),
                         *terminal_view_id,
-                        vec![],
-                        metadata.branch,
                         ctx,
                     );
                 }
-                CLIAgentSessionStatus::Blocked { message } => {
-                    let title = session_context
-                        .display_title()
-                        .unwrap_or_else(|| format!("{} needs attention", agent.display_name()));
-                    let metadata = TerminalViewMetadata::lookup(*terminal_view_id, ctx);
+                CLIAgentSessionStatus::Blocked { .. } => {
                     self.add_notification(
-                        title,
-                        message
-                            .clone()
-                            .unwrap_or_else(|| "Waiting for input.".to_owned()),
                         NotificationCategory::Request,
-                        NotificationSourceAgent::CLI {
-                            agent: *agent,
-                            is_ambient: metadata.is_ambient,
-                        },
+                        NotificationSourceAgent::CLI { agent: *agent },
                         NotificationOrigin::CLISession(*terminal_view_id),
                         *terminal_view_id,
-                        vec![],
-                        metadata.branch,
                         ctx,
                     );
                 }
@@ -211,7 +169,7 @@ impl AgentNotificationsModel {
         event: &BlocklistAIHistoryEvent,
         ctx: &mut ModelContext<Self>,
     ) {
-        // When a conversation is deleted or removed, clean up its notification and pending artifacts.
+        // When a conversation is deleted or removed, clean up its notification.
         if let BlocklistAIHistoryEvent::DeletedConversation {
             conversation_id, ..
         }
@@ -220,27 +178,10 @@ impl AgentNotificationsModel {
         } = event
         {
             if FeatureFlag::HOANotifications.is_enabled() {
-                self.pending_artifacts.remove(conversation_id);
                 self.remove_notification_by_source(
                     NotificationOrigin::Conversation(*conversation_id),
                     ctx,
                 );
-            }
-            return;
-        }
-
-        // Accumulate artifacts as they arrive during the conversation.
-        if let BlocklistAIHistoryEvent::UpdatedConversationArtifacts {
-            conversation_id,
-            artifact,
-            ..
-        } = event
-        {
-            if FeatureFlag::HOANotifications.is_enabled() {
-                self.pending_artifacts
-                    .entry(*conversation_id)
-                    .or_default()
-                    .push(artifact.clone());
             }
             return;
         }
@@ -266,12 +207,10 @@ impl AgentNotificationsModel {
         }
 
         let status = updated_conversation.status().clone();
-        let latest_query = updated_conversation.latest_user_query();
         if FeatureFlag::HOANotifications.is_enabled() {
             self.handle_history_event_for_mailbox(
                 &status,
                 *conversation_id,
-                latest_query,
                 *terminal_view_id,
                 ctx,
             );
@@ -305,7 +244,6 @@ impl AgentNotificationsModel {
         &mut self,
         status: &ConversationStatus,
         conversation_id: AIConversationId,
-        latest_query: Option<String>,
         terminal_view_id: EntityId,
         ctx: &mut ModelContext<Self>,
     ) {
@@ -314,16 +252,11 @@ impl AgentNotificationsModel {
         // If the conversation view is no longer open, don't create notifications for it
         // (there's nothing to navigate to when clicking them).
         if !ActiveAgentViewsModel::as_ref(ctx).is_conversation_open(conversation_id, ctx) {
-            self.pending_artifacts.remove(&conversation_id);
             self.remove_notification_by_source(origin, ctx);
             return;
         }
 
-        let title = latest_query.unwrap_or_else(|| "Agent task".to_owned());
-        let metadata = TerminalViewMetadata::lookup(terminal_view_id, ctx);
-        let oz_agent = NotificationSourceAgent::Oz {
-            is_ambient: metadata.is_ambient,
-        };
+        let oz_agent = NotificationSourceAgent::Oz;
 
         match status {
             // When the agent resumes its work (or is automatically recovering from a
@@ -334,63 +267,42 @@ impl AgentNotificationsModel {
             ConversationStatus::Success => {
                 // Suppress the completion notification when a queued follow-up prompt will
                 // auto-send as soon as this conversation finishes. The conversation isn't
-                // really in a stopped state, so the notification would be noisy. Pending
-                // artifacts are left intact so they roll into the notification fired when the
-                // conversation eventually finishes with an empty queue.
+                // really in a stopped state, so the notification would be noisy.
                 if QueuedQueryModel::as_ref(ctx).has_autofireable_prompt(conversation_id) {
                     return;
                 }
-                let artifacts = self.flush_pending_artifacts(conversation_id);
                 self.add_notification(
-                    title,
-                    "Task completed.".to_owned(),
                     NotificationCategory::Complete,
                     oz_agent,
                     origin,
                     terminal_view_id,
-                    artifacts,
-                    metadata.branch,
                     ctx,
                 );
             }
             ConversationStatus::Cancelled => {
-                let artifacts = self.flush_pending_artifacts(conversation_id);
                 self.add_notification(
-                    title,
-                    "Task was cancelled.".to_owned(),
                     NotificationCategory::Complete,
                     oz_agent,
                     origin,
                     terminal_view_id,
-                    artifacts,
-                    metadata.branch,
                     ctx,
                 );
             }
-            ConversationStatus::Blocked { blocked_action } => {
+            ConversationStatus::Blocked { .. } => {
                 self.add_notification(
-                    title,
-                    blocked_action.clone(),
                     NotificationCategory::Request,
                     oz_agent,
                     origin,
                     terminal_view_id,
-                    vec![],
-                    metadata.branch,
                     ctx,
                 );
             }
             ConversationStatus::Error => {
-                let artifacts = self.flush_pending_artifacts(conversation_id);
                 self.add_notification(
-                    title,
-                    "Something went wrong.".to_owned(),
                     NotificationCategory::Error,
                     oz_agent,
                     origin,
                     terminal_view_id,
-                    artifacts,
-                    metadata.branch,
                     ctx,
                 );
             }
@@ -414,43 +326,18 @@ impl AgentNotificationsModel {
         }
     }
 
-    /// Drains and returns the pending artifacts for a conversation.
-    pub(crate) fn flush_pending_artifacts(
-        &mut self,
-        conversation_id: AIConversationId,
-    ) -> Vec<Artifact> {
-        self.pending_artifacts
-            .remove(&conversation_id)
-            .unwrap_or_default()
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn add_notification(
         &mut self,
-        title: String,
-        message: String,
         category: NotificationCategory,
         agent: NotificationSourceAgent,
         origin: NotificationOrigin,
         terminal_view_id: EntityId,
-        artifacts: Vec<Artifact>,
-        branch: Option<String>,
         ctx: &mut ModelContext<Self>,
     ) {
         let show_agent_notifications = *AISettings::as_ref(ctx).show_agent_notifications;
 
         let is_visible = is_terminal_view_visible(terminal_view_id, ctx);
-        let item = NotificationItem::new(
-            title,
-            message,
-            category,
-            agent,
-            origin,
-            is_visible,
-            terminal_view_id,
-            artifacts,
-            branch,
-        );
+        let item = NotificationItem::new(category, origin, is_visible, terminal_view_id);
         if show_agent_notifications {
             send_telemetry_from_ctx!(
                 TelemetryEvent::AgentNotificationShown {
@@ -460,9 +347,8 @@ impl AgentNotificationsModel {
             );
         }
 
-        let id = item.id;
         self.notifications.push(item);
-        ctx.emit(AgentManagementEvent::NotificationAdded { id });
+        ctx.emit(AgentManagementEvent::NotificationAdded);
     }
 }
 
@@ -476,11 +362,9 @@ pub enum AgentManagementEvent {
         conversation_id: AIConversationId,
     },
     /// A new notification was added to the persistent notification center.
-    NotificationAdded { id: NotificationId },
+    NotificationAdded,
     /// A notification's read state changed.
     NotificationUpdated,
-    /// All notifications were marked as read.
-    AllNotificationsMarkedRead,
 }
 
 impl ConversationStatus {
@@ -542,49 +426,6 @@ fn window_and_tab_idx_id_for_conversation(
                         })
                 })
         })
-}
-
-/// Per-notification metadata derived from a single [`TerminalView`] lookup. Both fields
-/// are read on the same emit path, so we resolve the view once and pass the projection
-/// down rather than walking the workspace tree for each.
-struct TerminalViewMetadata {
-    is_ambient: bool,
-    branch: Option<String>,
-}
-
-impl TerminalViewMetadata {
-    fn lookup(terminal_view_id: EntityId, app: &AppContext) -> Self {
-        let Some(terminal_view) = find_terminal_view_by_id(terminal_view_id, app) else {
-            return Self {
-                is_ambient: false,
-                branch: None,
-            };
-        };
-        let view = terminal_view.as_ref(app);
-        Self {
-            is_ambient: view.is_ambient_agent_session(app),
-            branch: view.current_git_branch(app),
-        }
-    }
-}
-
-fn find_terminal_view_by_id(
-    terminal_view_id: EntityId,
-    app: &AppContext,
-) -> Option<ViewHandle<TerminalView>> {
-    for (_, workspace_handle) in WorkspaceRegistry::as_ref(app).all_workspaces(app) {
-        for pane_group in workspace_handle.as_ref(app).tab_views() {
-            let pane_group = pane_group.as_ref(app);
-            for pane_id in pane_group.terminal_pane_ids() {
-                if let Some(terminal_view) = pane_group.terminal_view_from_pane_id(pane_id, app) {
-                    if terminal_view.id() == terminal_view_id {
-                        return Some(terminal_view);
-                    }
-                }
-            }
-        }
-    }
-    None
 }
 
 fn active_focused_terminal_id(app: &AppContext) -> Option<EntityId> {

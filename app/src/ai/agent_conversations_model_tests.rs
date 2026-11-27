@@ -2,9 +2,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use instant::Instant;
-use parking_lot::Mutex;
 use persistence::model::{AgentConversationData, ConversationUsageMetadata};
 use warp_cli::agent::Harness;
 use warp_core::features::FeatureFlag;
@@ -14,11 +13,9 @@ use super::entry::{
     AgentConversationEntryId, AgentConversationNavigationSubject, AgentConversationProvenance,
 };
 use super::{
-    record_earliest_rtc_task_refresh_timestamp, AgentConversationsModel,
-    AgentConversationsModelEvent, AgentManagementFilters, AgentRunDisplayStatus, ArtifactFilter,
-    ConversationMetadata, ConversationUpdateKind, EnvironmentFilter, HarnessFilter, OwnerFilter,
-    RtcTaskRefreshThrottleState, StatusFilter, TaskFetchError, TaskFetchState, MAX_PERSONAL_TASKS,
-    MAX_TEAM_TASKS,
+    AgentConversationsModel, AgentConversationsModelEvent, AgentManagementFilters,
+    AgentRunDisplayStatus, ArtifactFilter, ConversationMetadata, EnvironmentFilter, HarnessFilter,
+    OwnerFilter, StatusFilter, TaskFetchError, TaskFetchState,
 };
 use crate::ai::active_agent_views_model::ActiveAgentViewsModel;
 use crate::ai::agent::api::ServerConversationToken;
@@ -31,9 +28,7 @@ use crate::ai::ambient_agents::{
     AgentConfigSnapshot, AmbientAgentTask, AmbientAgentTaskId, AmbientAgentTaskState,
 };
 use crate::ai::artifacts::Artifact;
-use crate::ai::blocklist::history_model::{
-    BlocklistAIHistoryEvent, BlocklistAIHistoryModel, ConversationStatusUpdate,
-};
+use crate::ai::blocklist::history_model::{BlocklistAIHistoryEvent, BlocklistAIHistoryModel};
 use crate::ai::conversation_navigation::ConversationNavigationData;
 use crate::auth::AuthStateProvider;
 use crate::cloud_object::{Owner, Revision, ServerMetadata, ServerPermissions};
@@ -79,126 +74,22 @@ fn create_test_task(
     }
 }
 
-type CapturedConversationUpdate = Mutex<Option<ConversationUpdateKind>>;
-
-/// Test-only handler that mirrors the production view subscription: extracts the
-/// `ConversationUpdated` payload and stashes it on a shared cell that test cases assert
-/// against.
-fn handle_agent_conversation_model_event(
-    captured: &CapturedConversationUpdate,
-    event: &AgentConversationsModelEvent,
-) {
-    if let AgentConversationsModelEvent::ConversationUpdated { kind } = event {
-        *captured.lock() = Some(*kind);
-    }
-}
-
-/// Subscribes a [`handle_agent_conversation_model_event`] capture cell to `model` and
-/// returns the cell so individual cases can assert on the most recent emission without
-/// re-implementing the subscription bookkeeping.
+/// Subscribes to `model` and returns a flag that is set once a `ConversationUpdated` event
+/// has been emitted.
 fn subscribe_to_conversation_updated(
     app: &mut App,
     model: &ModelHandle<AgentConversationsModel>,
-) -> Arc<CapturedConversationUpdate> {
-    let captured = Arc::new(Mutex::new(None));
-    let captured_clone = captured.clone();
+) -> Arc<AtomicBool> {
+    let saw_conversation_updated = Arc::new(AtomicBool::new(false));
+    let saw_conversation_updated_clone = saw_conversation_updated.clone();
     app.update(|ctx| {
         ctx.subscribe_to_model(model, move |_, event, _| {
-            handle_agent_conversation_model_event(&captured_clone, event);
+            if matches!(event, AgentConversationsModelEvent::ConversationUpdated) {
+                saw_conversation_updated_clone.store(true, Ordering::SeqCst);
+            }
         });
     });
-    captured
-}
-
-#[test]
-fn test_restored_conversation_emits_restored_kind() {
-    App::test((), |mut app| async move {
-        let _interactive_management_guard =
-            FeatureFlag::InteractiveConversationManagementView.override_enabled(true);
-        let agent_model = app.add_singleton_model(|_| create_test_model());
-        let captured = subscribe_to_conversation_updated(&mut app, &agent_model);
-
-        agent_model.update(&mut app, |model, ctx| {
-            model.handle_history_event(
-                &BlocklistAIHistoryEvent::UpdatedConversationStatus {
-                    conversation_id: AIConversationId::new(),
-                    terminal_view_id: EntityId::new(),
-                    update: ConversationStatusUpdate::Restored,
-                    new_status: ConversationStatus::Success,
-                },
-                ctx,
-            );
-        });
-
-        let captured = *captured.lock();
-        assert_eq!(captured, Some(ConversationUpdateKind::Restored));
-    });
-}
-
-#[test]
-fn test_status_transition_emits_status_set_with_filter_buckets() {
-    App::test((), |mut app| async move {
-        let _interactive_management_guard =
-            FeatureFlag::InteractiveConversationManagementView.override_enabled(true);
-        let agent_model = app.add_singleton_model(|_| create_test_model());
-        let captured = subscribe_to_conversation_updated(&mut app, &agent_model);
-
-        agent_model.update(&mut app, |model, ctx| {
-            model.handle_history_event(
-                &BlocklistAIHistoryEvent::UpdatedConversationStatus {
-                    conversation_id: AIConversationId::new(),
-                    terminal_view_id: EntityId::new(),
-                    update: ConversationStatusUpdate::Changed {
-                        prev_status: ConversationStatus::InProgress,
-                    },
-                    new_status: ConversationStatus::Success,
-                },
-                ctx,
-            );
-        });
-
-        let captured = *captured.lock();
-        assert_eq!(
-            captured,
-            Some(ConversationUpdateKind::StatusSet {
-                prev_filter: StatusFilter::Working,
-                new_filter: StatusFilter::Done,
-            }),
-        );
-    });
-}
-
-#[test]
-fn test_same_bucket_re_emission_emits_status_set_with_equal_filters() {
-    App::test((), |mut app| async move {
-        let _interactive_management_guard =
-            FeatureFlag::InteractiveConversationManagementView.override_enabled(true);
-        let agent_model = app.add_singleton_model(|_| create_test_model());
-        let captured = subscribe_to_conversation_updated(&mut app, &agent_model);
-
-        agent_model.update(&mut app, |model, ctx| {
-            model.handle_history_event(
-                &BlocklistAIHistoryEvent::UpdatedConversationStatus {
-                    conversation_id: AIConversationId::new(),
-                    terminal_view_id: EntityId::new(),
-                    update: ConversationStatusUpdate::Changed {
-                        prev_status: ConversationStatus::InProgress,
-                    },
-                    new_status: ConversationStatus::InProgress,
-                },
-                ctx,
-            );
-        });
-
-        let captured = *captured.lock();
-        assert_eq!(
-            captured,
-            Some(ConversationUpdateKind::StatusSet {
-                prev_filter: StatusFilter::Working,
-                new_filter: StatusFilter::Working,
-            }),
-        );
-    });
+    saw_conversation_updated
 }
 
 #[test]
@@ -211,7 +102,7 @@ fn test_title_update_refreshes_shadowing_task_title() {
         app.add_singleton_model(|_| ActiveAgentViewsModel::new());
         let history_model = app.add_singleton_model(|_| BlocklistAIHistoryModel::new(vec![], &[]));
         let agent_model = app.add_singleton_model(|_| create_test_model());
-        let captured = subscribe_to_conversation_updated(&mut app, &agent_model);
+        let saw_conversation_updated = subscribe_to_conversation_updated(&mut app, &agent_model);
 
         let terminal_view_id = EntityId::new();
         let conversation_id = AIConversationId::new();
@@ -267,7 +158,7 @@ fn test_title_update_refreshes_shadowing_task_title() {
             );
         });
 
-        assert_eq!(*captured.lock(), Some(ConversationUpdateKind::TitleChanged));
+        assert!(saw_conversation_updated.load(Ordering::SeqCst));
         agent_model.read(&app, |model, ctx| {
             let task_id: AmbientAgentTaskId = task_id.parse().unwrap();
             assert_eq!(
@@ -655,46 +546,9 @@ fn create_test_model() -> AgentConversationsModel {
     AgentConversationsModel {
         tasks: HashMap::new(),
         conversations: HashMap::new(),
-        in_flight_poll_abort_handle: None,
-        next_poll_abort_handle: None,
-        active_data_consumers_per_window: HashMap::new(),
         has_finished_initial_load: false,
         task_fetch_state: Default::default(),
-        rtc_task_refresh_throttle_state: RtcTaskRefreshThrottleState::default(),
-        dirty_since: None,
     }
-}
-
-#[test]
-fn rtc_task_refresh_pending_timestamp_records_first_timestamp() {
-    let timestamp = Utc::now();
-    let mut pending_timestamp = None;
-
-    record_earliest_rtc_task_refresh_timestamp(&mut pending_timestamp, timestamp);
-
-    assert_eq!(pending_timestamp, Some(timestamp));
-}
-
-#[test]
-fn rtc_task_refresh_pending_timestamp_keeps_earliest_timestamp() {
-    let earliest_timestamp = Utc::now();
-    let later_timestamp = earliest_timestamp + Duration::seconds(3);
-    let mut pending_timestamp = Some(earliest_timestamp);
-
-    record_earliest_rtc_task_refresh_timestamp(&mut pending_timestamp, later_timestamp);
-
-    assert_eq!(pending_timestamp, Some(earliest_timestamp));
-}
-
-#[test]
-fn rtc_task_refresh_pending_timestamp_replaces_later_timestamp() {
-    let earliest_timestamp = Utc::now();
-    let later_timestamp = earliest_timestamp + Duration::seconds(3);
-    let mut pending_timestamp = Some(later_timestamp);
-
-    record_earliest_rtc_task_refresh_timestamp(&mut pending_timestamp, earliest_timestamp);
-
-    assert_eq!(pending_timestamp, Some(earliest_timestamp));
 }
 
 fn create_test_conversation_metadata(
@@ -1342,41 +1196,7 @@ fn test_resolve_open_action_opens_metadata_only_cloud_conversation_by_server_tok
 }
 
 #[test]
-fn test_resolve_copy_link_prefers_active_session_link() {
-    App::test((), |mut app| async move {
-        add_entry_projection_test_models(&mut app);
-
-        let now = Utc::now();
-        let session_link = "https://example.com/session/active";
-        let mut task = create_test_task(&make_uuid(8300), "user-a", now);
-        task.state = AmbientAgentTaskState::InProgress;
-        task.session_id = Some(make_uuid(8301));
-        task.session_link = Some(session_link.to_string());
-        task.conversation_id = Some("session-backed-token".to_string());
-        task.is_sandbox_running = true;
-        let task_id = task.task_id;
-
-        app.add_singleton_model(|_| {
-            let mut model = create_test_model();
-            model.tasks.insert(task_id, task);
-            model
-        });
-
-        app.update(|ctx| {
-            let link = AgentConversationsModel::resolve_copy_link(
-                AgentConversationNavigationSubject::Entry(AgentConversationEntryId::AmbientRun(
-                    task_id,
-                )),
-                ctx,
-            );
-
-            assert_eq!(link.as_deref(), Some(session_link));
-        });
-    });
-}
-
-#[test]
-fn test_resolve_copy_link_uses_cloud_conversation_link_for_inactive_task() {
+fn test_entry_can_copy_link_for_inactive_task_with_cloud_conversation() {
     App::test((), |mut app| async move {
         add_entry_projection_test_models(&mut app);
 
@@ -1392,18 +1212,6 @@ fn test_resolve_copy_link_uses_cloud_conversation_link_for_inactive_task() {
         });
 
         app.update(|ctx| {
-            let link = AgentConversationsModel::resolve_copy_link(
-                AgentConversationNavigationSubject::Entry(AgentConversationEntryId::AmbientRun(
-                    task_id,
-                )),
-                ctx,
-            );
-
-            assert_eq!(
-                link,
-                Some(ServerConversationToken::new(token.to_string()).conversation_link())
-            );
-
             let entry = AgentConversationsModel::as_ref(ctx)
                 .get_entry_by_id(&AgentConversationEntryId::AmbientRun(task_id), ctx)
                 .expect("task entry should exist");
@@ -1413,7 +1221,7 @@ fn test_resolve_copy_link_uses_cloud_conversation_link_for_inactive_task() {
 }
 
 #[test]
-fn test_resolve_copy_link_returns_none_for_local_only_unsynced_conversation() {
+fn test_entry_cannot_copy_link_for_local_only_unsynced_conversation() {
     App::test((), |mut app| async move {
         add_entry_projection_test_models(&mut app);
 
@@ -1428,15 +1236,6 @@ fn test_resolve_copy_link_returns_none_for_local_only_unsynced_conversation() {
         });
 
         app.update(|ctx| {
-            let link = AgentConversationsModel::resolve_copy_link(
-                AgentConversationNavigationSubject::Entry(AgentConversationEntryId::Conversation(
-                    conversation_id,
-                )),
-                ctx,
-            );
-
-            assert_eq!(link, None);
-
             let entry = AgentConversationsModel::as_ref(ctx)
                 .get_entry_by_id(
                     &AgentConversationEntryId::Conversation(conversation_id),
@@ -1449,7 +1248,7 @@ fn test_resolve_copy_link_returns_none_for_local_only_unsynced_conversation() {
 }
 
 #[test]
-fn test_server_token_assignment_updates_copy_link_resolution() {
+fn test_server_token_assignment_updates_copy_link_capability() {
     App::test((), |mut app| async move {
         let _interactive_management_guard =
             FeatureFlag::InteractiveConversationManagementView.override_enabled(true);
@@ -1491,26 +1290,16 @@ fn test_server_token_assignment_updates_copy_link_resolution() {
             );
             model
         });
-        let saw_conversation_updated = Arc::new(AtomicBool::new(false));
+        let saw_conversation_updated = subscribe_to_conversation_updated(&mut app, &agent_model);
 
         app.update(|ctx| {
-            let saw_conversation_updated = saw_conversation_updated.clone();
-            ctx.subscribe_to_model(&agent_model, move |_, event, _| {
-                if matches!(
-                    event,
-                    AgentConversationsModelEvent::ConversationUpdated { .. }
-                ) {
-                    saw_conversation_updated.store(true, Ordering::SeqCst);
-                }
-            });
-
-            let link = AgentConversationsModel::resolve_copy_link(
-                AgentConversationNavigationSubject::Entry(AgentConversationEntryId::Conversation(
-                    conversation_id,
-                )),
-                ctx,
-            );
-            assert_eq!(link, None);
+            let entry = AgentConversationsModel::as_ref(ctx)
+                .get_entry_by_id(
+                    &AgentConversationEntryId::Conversation(conversation_id),
+                    ctx,
+                )
+                .expect("conversation entry should exist");
+            assert!(!entry.capabilities.can_copy_link);
         });
 
         let token = "assigned-token-after-entry-build";
@@ -1531,15 +1320,16 @@ fn test_server_token_assignment_updates_copy_link_resolution() {
         app.update(|ctx| {
             assert!(saw_conversation_updated.load(Ordering::SeqCst));
 
-            let link = AgentConversationsModel::resolve_copy_link(
-                AgentConversationNavigationSubject::Entry(AgentConversationEntryId::Conversation(
-                    conversation_id,
-                )),
-                ctx,
-            );
+            let entry = AgentConversationsModel::as_ref(ctx)
+                .get_entry_by_id(
+                    &AgentConversationEntryId::Conversation(conversation_id),
+                    ctx,
+                )
+                .expect("conversation entry should exist");
+            assert!(entry.capabilities.can_copy_link);
             assert_eq!(
-                link,
-                Some(ServerConversationToken::new(token.to_string()).conversation_link())
+                entry.identity.server_conversation_token,
+                Some(ServerConversationToken::new(token.to_string()))
             );
         });
     });
@@ -1612,7 +1402,7 @@ fn test_resolve_open_action_reopens_ambient_session_after_terminal_unregister() 
 }
 
 #[test]
-fn test_resolve_copy_link_uses_attached_synced_conversation_for_task_without_token() {
+fn test_entry_can_copy_link_via_attached_synced_conversation_for_task_without_token() {
     App::test((), |mut app| async move {
         add_entry_projection_test_models(&mut app);
 
@@ -1660,18 +1450,6 @@ fn test_resolve_copy_link_uses_attached_synced_conversation_for_task_without_tok
         });
 
         app.update(|ctx| {
-            let link = AgentConversationsModel::resolve_copy_link(
-                AgentConversationNavigationSubject::Entry(AgentConversationEntryId::AmbientRun(
-                    task_id,
-                )),
-                ctx,
-            );
-
-            assert_eq!(
-                link,
-                Some(ServerConversationToken::new(token.to_string()).conversation_link())
-            );
-
             let entry = AgentConversationsModel::as_ref(ctx)
                 .get_entry_by_id(&AgentConversationEntryId::AmbientRun(task_id), ctx)
                 .expect("task entry should exist");
@@ -1679,156 +1457,6 @@ fn test_resolve_copy_link_uses_attached_synced_conversation_for_task_without_tok
             assert_eq!(entry.identity.local_conversation_id, Some(conversation_id));
         });
     });
-}
-
-#[test]
-fn test_eviction_protects_personal_from_team_overflow() {
-    // Add 50 old personal tasks + 600 new team tasks
-    // After eviction: all 50 personal remain, only 300 team remain
-    let current_user = "user-personal";
-    let team_user = "user-team";
-    let now = Utc::now();
-
-    let mut model = create_test_model();
-
-    // Add 50 old personal tasks
-    for i in 0..50 {
-        let task = create_test_task(&make_uuid(i), current_user, now - Duration::days(30));
-        model.tasks.insert(task.task_id, task);
-    }
-
-    // Add 600 new team tasks
-    for i in 50..650 {
-        let task = create_test_task(&make_uuid(i), team_user, now - Duration::hours(i as i64));
-        model.tasks.insert(task.task_id, task);
-    }
-
-    model.enforce_task_cap(current_user);
-
-    // Count personal vs team
-    let personal_count = model
-        .tasks
-        .values()
-        .filter(|t| t.creator.as_ref().is_some_and(|c| c.uid == current_user))
-        .count();
-    let team_count = model.tasks.len() - personal_count;
-
-    // All 50 personal tasks should remain
-    assert_eq!(personal_count, 50, "all personal tasks should remain");
-    // Team tasks should be capped at MAX_TEAM_TASKS
-    assert_eq!(team_count, MAX_TEAM_TASKS, "team tasks should be capped");
-}
-
-#[test]
-fn test_eviction_caps_each_group_independently() {
-    // Add 250 personal + 350 team
-    // After eviction: 200 personal + 300 team
-    let current_user = "user-personal";
-    let team_user = "user-team";
-    let now = Utc::now();
-
-    let mut model = create_test_model();
-
-    // Add 250 personal tasks
-    for i in 0..250 {
-        let task = create_test_task(&make_uuid(i), current_user, now - Duration::hours(i as i64));
-        model.tasks.insert(task.task_id, task);
-    }
-
-    // Add 350 team tasks
-    for i in 250..600 {
-        let task = create_test_task(&make_uuid(i), team_user, now - Duration::hours(i as i64));
-        model.tasks.insert(task.task_id, task);
-    }
-
-    model.enforce_task_cap(current_user);
-
-    // Count personal vs team
-    let personal_count = model
-        .tasks
-        .values()
-        .filter(|t| t.creator.as_ref().is_some_and(|c| c.uid == current_user))
-        .count();
-    let team_count = model.tasks.len() - personal_count;
-
-    // Personal capped at MAX_PERSONAL_TASKS
-    assert_eq!(
-        personal_count, MAX_PERSONAL_TASKS,
-        "personal tasks should be capped"
-    );
-    // Team capped at MAX_TEAM_TASKS
-    assert_eq!(team_count, MAX_TEAM_TASKS, "team tasks should be capped");
-}
-
-#[test]
-fn test_eviction_removes_oldest_within_group() {
-    let current_user = "user-personal";
-    let now = Utc::now();
-
-    let mut model = create_test_model();
-
-    // Add 250 personal tasks with different timestamps
-    // Newer tasks have lower index (i.e., index 0 is newest)
-    for i in 0..250 {
-        let task = create_test_task(&make_uuid(i), current_user, now - Duration::hours(i as i64));
-        model.tasks.insert(task.task_id, task);
-    }
-
-    // Add 350 team tasks (to trigger eviction)
-    let team_user = "user-team";
-    for i in 250..600 {
-        let task = create_test_task(&make_uuid(i), team_user, now - Duration::hours(i as i64));
-        model.tasks.insert(task.task_id, task);
-    }
-
-    model.enforce_task_cap(current_user);
-
-    // The 200 newest personal tasks should remain (indices 0-199)
-    for i in 0..MAX_PERSONAL_TASKS {
-        let task_id: AmbientAgentTaskId = make_uuid(i).parse().unwrap();
-        assert!(
-            model.tasks.contains_key(&task_id),
-            "newest personal task {i} should remain"
-        );
-    }
-
-    // The oldest personal tasks should be evicted (indices 200-249)
-    for i in MAX_PERSONAL_TASKS..250 {
-        let task_id: AmbientAgentTaskId = make_uuid(i).parse().unwrap();
-        assert!(
-            !model.tasks.contains_key(&task_id),
-            "oldest personal task {i} should be evicted"
-        );
-    }
-}
-
-#[test]
-fn test_eviction_noop_when_under_cap() {
-    let current_user = "user-personal";
-    let team_user = "user-team";
-    let now = Utc::now();
-
-    let mut model = create_test_model();
-
-    // Add 100 personal + 100 team (well under cap)
-    for i in 0..100 {
-        let task = create_test_task(&make_uuid(i), current_user, now - Duration::hours(i as i64));
-        model.tasks.insert(task.task_id, task);
-    }
-    for i in 100..200 {
-        let task = create_test_task(&make_uuid(i), team_user, now - Duration::hours(i as i64));
-        model.tasks.insert(task.task_id, task);
-    }
-
-    let original_count = model.tasks.len();
-    model.enforce_task_cap(current_user);
-
-    // No tasks should be evicted
-    assert_eq!(
-        model.tasks.len(),
-        original_count,
-        "no tasks should be evicted when under cap"
-    );
 }
 
 #[test]
@@ -2171,23 +1799,6 @@ fn test_harness_filter_matches_only_selected_harness() {
             );
         });
     });
-}
-
-#[test]
-fn test_harness_filter_is_filtering_and_reset() {
-    // Default is All → not filtering, and after toggling reset_all_but_owner returns to default.
-    let mut filters = AgentManagementFilters::default();
-    assert!(!filters.is_filtering());
-
-    filters.harness = HarnessFilter::Specific(Harness::Claude);
-    assert!(
-        filters.is_filtering(),
-        "harness != All should report filtering"
-    );
-
-    filters.reset_all_but_owner();
-    assert_eq!(filters.harness, HarnessFilter::default());
-    assert!(!filters.is_filtering());
 }
 
 #[test]

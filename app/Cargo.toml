@@ -543,7 +543,6 @@ default = [
     "ai_context_menu",
     "at_menu_outside_of_ai_mode",
     "agent_management_view",
-    "agent_management_details_view",
     "interactive_conversation_management_view",
     "shared_block_title_generation",
     "tab_close_button_on_left",
@@ -565,7 +564,6 @@ default = [
     "code_review_save_changes",
     "create_project_flow",
     "get_started_tab",
-    "file_tree",
     "vim_code_editor",
     "code_launch_modal",
     "allow_ignoring_input_suggestions",
@@ -605,7 +603,6 @@ default = [
     "agent_tips",
     "pluggable_notifications",
     "agent_onboarding",
-    "global_search",
     "cloud_conversations",
     "list_skills",
     "ask_user_question",
@@ -621,7 +618,6 @@ default = [
     "conversation_artifacts",
     "agent_view",
     "agent_view_block_context",
-    "agent_view_conversation_list_view",
     "inline_slash_commands",
     "inline_history_menu",
     "inline_model_selector",
@@ -702,7 +698,6 @@ default_adeberry_theme = []
 drag_tabs_to_windows = []
 embedded_code_review_comments = []
 agent_management_view = []
-agent_management_details_view = []
 interactive_conversation_management_view = []
 default_waterfall_mode = []
 enforce_revisions_to_cloud_objects = []
@@ -917,7 +912,6 @@ undo_closed_panes = []
 revert_diff_hunk = []
 code_review_save_changes = []
 remote_code_review = []
-file_tree = []
 code_launch_modal = []
 api_key_authentication = []
 api_key_management = []
@@ -939,7 +933,6 @@ web_fetch_ui = []
 fork_from_command = []
 context_window_usage_v2 = []
 context_window_usage_breakdown = []
-global_search = []
 file_and_diff_set_comments = []
 revert_to_checkpoints = []
 rewind_slash_command = []
@@ -959,7 +952,6 @@ cloud_mode = []
 cloud_mode_from_local_session = []
 cloud_mode_image_context = []
 force_classic_completions = []
-agent_view_conversation_list_view = ["agent_view"]
 inline_history_menu = ["agent_view"]
 inline_repo_menu = ["agent_view"]
 summarization_via_message_replacement = []

@@ -2,8 +2,8 @@ use thiserror::Error;
 #[cfg(test)]
 pub use warp_server_client::auth::MockAuthClient;
 pub use warp_server_client::auth::{
-    AccountAuthError, AccountLogin, AuthClient, FetchUserResult, MintCustomTokenError,
-    SignUpOutcome, SyncedUserSettings, UserAuthenticationError,
+    AccountAuthError, AccountLogin, AuthClient, FetchUserResult, SignUpOutcome, SyncedUserSettings,
+    UserAuthenticationError,
 };
 
 #[derive(Error, Debug)]

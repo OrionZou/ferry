@@ -369,9 +369,6 @@ impl CodeSettingsPageView {
                     as Box<dyn SettingsWidget<View = Self>>,
                 Box::new(CodeReviewPanelToggleWidget::default()),
                 Box::new(CodeReviewDiffStatsToggleWidget::default()),
-                Box::new(ProjectExplorerToggleWidget::default()),
-                Box::new(GlobalSearchToggleWidget::default()),
-                Box::new(ShowHiddenFilesToggleWidget::default()),
                 Box::new(FormatOnSaveToggleWidget::default()),
             ]);
             let categories = vec![
@@ -454,9 +451,6 @@ impl CodeSettingsPageView {
                                 as Box<dyn SettingsWidget<View = Self>>,
                             Box::new(CodeReviewPanelToggleWidget::default()),
                             Box::new(CodeReviewDiffStatsToggleWidget::default()),
-                            Box::new(ProjectExplorerToggleWidget::default()),
-                            Box::new(GlobalSearchToggleWidget::default()),
-                            Box::new(ShowHiddenFilesToggleWidget::default()),
                             Box::new(FormatOnSaveToggleWidget::default()),
                         ]);
                     }
@@ -505,9 +499,6 @@ impl CodeSettingsPageView {
                     as Box<dyn SettingsWidget<View = Self>>,
                 Box::new(CodeReviewPanelToggleWidget::default()),
                 Box::new(CodeReviewDiffStatsToggleWidget::default()),
-                Box::new(ProjectExplorerToggleWidget::default()),
-                Box::new(GlobalSearchToggleWidget::default()),
-                Box::new(ShowHiddenFilesToggleWidget::default()),
                 Box::new(FormatOnSaveToggleWidget::default()),
             ]);
             let categories = vec![
@@ -626,9 +617,6 @@ pub enum CodeSettingsPageAction {
     ToggleCodeReviewPanel,
     ToggleShowCodeReviewDiffStats,
     ToggleAutoOpenCodeReviewPane,
-    ToggleProjectExplorer,
-    ToggleGlobalSearch,
-    ToggleShowHiddenFiles,
     ToggleFormatOnSave,
     /// Install (if needed) and enable a suggested LSP server.
     InstallAndEnableLspServer {
@@ -818,24 +806,6 @@ impl TypedActionView for CodeSettingsPageView {
                 });
                 ctx.notify();
             }
-            CodeSettingsPageAction::ToggleProjectExplorer => {
-                CodeSettings::handle(ctx).update(ctx, |settings, ctx| {
-                    report_if_error!(settings.show_project_explorer.toggle_and_save_value(ctx));
-                });
-                ctx.notify();
-            }
-            CodeSettingsPageAction::ToggleGlobalSearch => {
-                CodeSettings::handle(ctx).update(ctx, |settings, ctx| {
-                    report_if_error!(settings.show_global_search.toggle_and_save_value(ctx));
-                });
-                ctx.notify();
-            }
-            CodeSettingsPageAction::ToggleShowHiddenFiles => {
-                CodeSettings::handle(ctx).update(ctx, |settings, ctx| {
-                    report_if_error!(settings.show_hidden_files.toggle_and_save_value(ctx));
-                });
-                ctx.notify();
-            }
             CodeSettingsPageAction::ToggleFormatOnSave => {
                 CodeSettings::handle(ctx).update(ctx, |settings, ctx| {
                     report_if_error!(settings.format_on_save.toggle_and_save_value(ctx));
@@ -979,30 +949,6 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
                     )),
                     context,
                     flags::SHOW_CODE_REVIEW_DIFF_STATS_FLAG,
-                ),
-                ToggleSettingActionPair::new(
-                    "project explorer",
-                    builder(SettingsAction::Code(
-                        CodeSettingsPageAction::ToggleProjectExplorer,
-                    )),
-                    context,
-                    flags::SHOW_PROJECT_EXPLORER,
-                ),
-                ToggleSettingActionPair::new(
-                    "global file search",
-                    builder(SettingsAction::Code(
-                        CodeSettingsPageAction::ToggleGlobalSearch,
-                    )),
-                    context,
-                    flags::SHOW_GLOBAL_SEARCH,
-                ),
-                ToggleSettingActionPair::new(
-                    "show hidden files in project explorer",
-                    builder(SettingsAction::Code(
-                        CodeSettingsPageAction::ToggleShowHiddenFiles,
-                    )),
-                    context,
-                    flags::SHOW_HIDDEN_FILES,
                 ),
             ],
             app,
@@ -2788,131 +2734,6 @@ impl SettingsWidget for CodeReviewDiffStatsToggleWidget {
                 })
                 .finish(),
             Some("Show lines added and removed counts on the code review button.".into()),
-        )
-    }
-}
-
-#[derive(Default)]
-struct ProjectExplorerToggleWidget {
-    switch_state: SwitchStateHandle,
-}
-
-impl SettingsWidget for ProjectExplorerToggleWidget {
-    type View = CodeSettingsPageView;
-
-    fn search_terms(&self) -> &str {
-        "project explorer file tree left panel tools"
-    }
-
-    fn render(
-        &self,
-        _view: &Self::View,
-        appearance: &Appearance,
-        app: &AppContext,
-    ) -> Box<dyn Element> {
-        let code_settings = CodeSettings::as_ref(app);
-
-        render_body_item::<CodeSettingsPageAction>(
-            "Project explorer".into(),
-            None,
-            LocalOnlyIconState::Hidden,
-            ToggleState::Enabled,
-            appearance,
-            appearance
-                .ui_builder()
-                .switch(self.switch_state.clone())
-                .check(*code_settings.show_project_explorer)
-                .build()
-                .on_click(move |ctx, _, _| {
-                    ctx.dispatch_typed_action(CodeSettingsPageAction::ToggleProjectExplorer);
-                })
-                .finish(),
-            Some(
-                "Adds an IDE-style project explorer / file tree to the left side tools panel."
-                    .into(),
-            ),
-        )
-    }
-}
-
-#[derive(Default)]
-struct GlobalSearchToggleWidget {
-    switch_state: SwitchStateHandle,
-}
-
-impl SettingsWidget for GlobalSearchToggleWidget {
-    type View = CodeSettingsPageView;
-
-    fn search_terms(&self) -> &str {
-        "global search file search left panel tools"
-    }
-
-    fn render(
-        &self,
-        _view: &Self::View,
-        appearance: &Appearance,
-        app: &AppContext,
-    ) -> Box<dyn Element> {
-        let code_settings = CodeSettings::as_ref(app);
-
-        render_body_item::<CodeSettingsPageAction>(
-            "Global file search".into(),
-            None,
-            LocalOnlyIconState::Hidden,
-            ToggleState::Enabled,
-            appearance,
-            appearance
-                .ui_builder()
-                .switch(self.switch_state.clone())
-                .check(*code_settings.show_global_search)
-                .build()
-                .on_click(move |ctx, _, _| {
-                    ctx.dispatch_typed_action(CodeSettingsPageAction::ToggleGlobalSearch);
-                })
-                .finish(),
-            Some("Adds global file search to the left side tools panel.".into()),
-        )
-    }
-}
-
-#[derive(Default)]
-struct ShowHiddenFilesToggleWidget {
-    switch_state: SwitchStateHandle,
-}
-
-impl SettingsWidget for ShowHiddenFilesToggleWidget {
-    type View = CodeSettingsPageView;
-
-    fn search_terms(&self) -> &str {
-        "show hidden files dotfiles project explorer file tree"
-    }
-
-    fn render(
-        &self,
-        _view: &Self::View,
-        appearance: &Appearance,
-        app: &AppContext,
-    ) -> Box<dyn Element> {
-        let code_settings = CodeSettings::as_ref(app);
-
-        render_body_item::<CodeSettingsPageAction>(
-            "Show hidden files in project explorer".into(),
-            None,
-            LocalOnlyIconState::Hidden,
-            ToggleState::Enabled,
-            appearance,
-            appearance
-                .ui_builder()
-                .switch(self.switch_state.clone())
-                .check(*code_settings.show_hidden_files)
-                .build()
-                .on_click(move |ctx, _, _| {
-                    ctx.dispatch_typed_action(CodeSettingsPageAction::ToggleShowHiddenFiles);
-                })
-                .finish(),
-            Some(
-                "Show dotfiles and hidden files (starting with .) in the project explorer.".into(),
-            ),
         )
     }
 }

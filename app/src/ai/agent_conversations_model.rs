@@ -4,13 +4,10 @@ pub mod entry;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use clap::ValueEnum;
 pub use entry::{
     AgentConversationEntry, AgentConversationEntryId, AgentConversationNavigationSubject,
-    AgentConversationProvenance,
 };
-use futures::stream::AbortHandle;
 use instant::Instant;
 use itertools::Itertools;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -21,12 +18,7 @@ use warp_core::report_error;
 use warp_core::ui::theme::color::internal_colors;
 use warp_core::ui::theme::WarpTheme;
 use warpui::color::ColorU;
-use warpui::r#async::Timer;
-use warpui::windowing::{StateEvent, WindowManager};
-use warpui::{
-    duration_with_jitter, AppContext, Entity, EntityId, ModelContext, ModelHandle, RequestState,
-    SingletonEntity, WindowId,
-};
+use warpui::{AppContext, Entity, ModelContext, ModelHandle, RequestState, SingletonEntity};
 
 use crate::ai::active_agent_views_model::ActiveAgentViewsModel;
 use crate::ai::agent::api::ServerConversationToken;
@@ -36,19 +28,13 @@ use crate::ai::ambient_agents::{
     AmbientAgentTaskState,
 };
 use crate::ai::artifacts::Artifact;
-use crate::ai::blocklist::{
-    BlocklistAIHistoryEvent, BlocklistAIHistoryModel, ConversationStatusUpdate,
-};
-use crate::ai::cloud_environments::CloudAmbientAgentEnvironment;
+use crate::ai::blocklist::{BlocklistAIHistoryEvent, BlocklistAIHistoryModel};
 use crate::ai::conversation_navigation::ConversationNavigationData;
 use crate::auth::auth_manager::{AuthManager, AuthManagerEvent};
 use crate::auth::AuthStateProvider;
-use crate::cloud_object::CloudObjectLookup as _;
-use crate::network::{NetworkStatus, NetworkStatusEvent, NetworkStatusKind};
 use crate::server::cloud_objects::update_manager::{UpdateManager, UpdateManagerEvent};
-use crate::server::ids::{ServerId, SyncId};
 use crate::server::retry_strategies::{
-    is_transient_http_error, OUT_OF_BAND_REQUEST_RETRY_STRATEGY, PERIODIC_POLL_RETRY_STRATEGY,
+    is_transient_http_error, OUT_OF_BAND_REQUEST_RETRY_STRATEGY,
 };
 use crate::server::server_api::ai::TaskListFilter;
 use crate::server::server_api::presigned_upload::HttpStatusError;
@@ -57,8 +43,6 @@ use crate::settings::AISettings;
 use crate::ui_components::icons::Icon;
 use crate::workspace::{RestoreConversationLayout, WorkspaceAction};
 
-const POLLING_INTERVAL: Duration = Duration::from_secs(30);
-const RTC_TASK_REFRESH_THROTTLE: Duration = Duration::from_secs(5);
 const INITIAL_TASK_AMOUNT: i32 = 100;
 
 /// How long to skip refetching a task that just failed with a transient error
@@ -122,41 +106,6 @@ enum TaskFetchState {
     TransientlyFailed { at: Instant, error: TaskFetchError },
 }
 
-/// Tracks the cooldown window for RTC-triggered task-list refreshes. Pending events keep
-/// the earliest timestamp in the burst because `updated_after` is a lower bound; using the
-/// latest timestamp could skip tasks that changed earlier in the same window.
-#[derive(Default)]
-enum RtcTaskRefreshThrottleState {
-    #[default]
-    Idle,
-    CoolingDown {
-        pending_timestamp: Option<DateTime<Utc>>,
-        timer_abort_handle: AbortHandle,
-    },
-}
-
-fn record_earliest_rtc_task_refresh_timestamp(
-    pending_timestamp: &mut Option<DateTime<Utc>>,
-    timestamp: DateTime<Utc>,
-) {
-    match pending_timestamp {
-        Some(existing_timestamp) if timestamp < *existing_timestamp => {
-            *existing_timestamp = timestamp;
-        }
-        None => {
-            *pending_timestamp = Some(timestamp);
-        }
-        Some(_) => {}
-    }
-}
-
-/// Protected eviction: we'll always keep at least 200 personal tasks in the model.
-/// This is so that whenever we evict stale tasks, we do not evict relevant, recent personal tasks
-/// (e.g. if I load in 500 team Slack tasks from today, we should _not_ evict my personal conversation
-/// from yesterday).
-const MAX_PERSONAL_TASKS: usize = 200;
-const MAX_TEAM_TASKS: usize = 300;
-
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum SessionStatus {
     Available,
@@ -171,25 +120,6 @@ pub enum StatusFilter {
     Working,
     Done,
     Failed,
-}
-
-impl StatusFilter {
-    /// Returns `true` if a status transition from `prev_bucket` to `new_bucket` flips
-    /// whether an item is included by this filter. `All` matches every bucket so it
-    /// is never crossed; the other variants are crossed when exactly one of the buckets
-    /// equals this filter.
-    pub(crate) fn is_membership_crossed(
-        self,
-        prev_bucket: StatusFilter,
-        new_bucket: StatusFilter,
-    ) -> bool {
-        match self {
-            StatusFilter::All => false,
-            StatusFilter::Working | StatusFilter::Done | StatusFilter::Failed => {
-                (prev_bucket == self) != (new_bucket == self)
-            }
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -281,28 +211,6 @@ pub struct AgentManagementFilters {
     pub environment: EnvironmentFilter,
     #[serde(default)]
     pub harness: HarnessFilter,
-}
-
-impl AgentManagementFilters {
-    pub fn reset_all_but_owner(&mut self) {
-        self.status = StatusFilter::default();
-        self.source = SourceFilter::default();
-        self.created_on = CreatedOnFilter::default();
-        self.creator = CreatorFilter::default();
-        self.artifact = ArtifactFilter::default();
-        self.environment = EnvironmentFilter::default();
-        self.harness = HarnessFilter::default();
-    }
-
-    pub fn is_filtering(&self) -> bool {
-        self.status != StatusFilter::default()
-            || self.source != SourceFilter::default()
-            || self.created_on != CreatedOnFilter::default()
-            || self.creator != CreatorFilter::default() && self.owners != OwnerFilter::PersonalOnly
-            || self.artifact != ArtifactFilter::default()
-            || self.environment != EnvironmentFilter::default()
-            || self.harness != HarnessFilter::default()
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -541,60 +449,30 @@ pub(crate) fn artifacts_match_filter(
 }
 
 /// This model serves as a unified interface for reading both local and ambient agent conversations
-/// (i.e. conversations & tasks). The model is responsible for polling for new tasks and updating
-/// its local state accordingly.
-///
-/// This model backs both the agent management view and the conversation list view.
+/// (i.e. conversations & tasks). The model is responsible for loading tasks and keeping its
+/// local state up to date.
 pub struct AgentConversationsModel {
     /// A map of task IDs to agent tasks.
     tasks: HashMap<AmbientAgentTaskId, AmbientAgentTask>,
     /// A map of conversation IDs to local conversations.
     conversations: HashMap<AIConversationId, ConversationMetadata>,
-    /// Handle to abort the in-flight polling request.
-    in_flight_poll_abort_handle: Option<AbortHandle>,
-    /// Handle to abort the timer for initiating the next poll.
-    next_poll_abort_handle: Option<AbortHandle>,
-    /// Set of view IDs actively consuming this model's data per window.
-    /// When a window has at least one consumer, we poll for new tasks while that window is active.
-    active_data_consumers_per_window: HashMap<WindowId, HashSet<EntityId>>,
     /// Whether we have finished the initial task load
     has_finished_initial_load: bool,
     /// Per-task fetch state for `get_or_async_fetch_task_data`. See [`TaskFetchState`] for
     /// the meaning of each variant. Tasks that have been successfully fetched live in `tasks`
     /// and are absent from this map.
     task_fetch_state: HashMap<AmbientAgentTaskId, TaskFetchState>,
-    rtc_task_refresh_throttle_state: RtcTaskRefreshThrottleState,
-    /// Earliest RTC timestamp received while no list surface was open.
-    /// On next `register_view_open`, triggers a single `fetch_tasks_updated_after`.
-    dirty_since: Option<DateTime<Utc>>,
 }
 
 pub enum AgentConversationsModelEvent {
     /// Initial load of tasks completed.
     ConversationsLoaded,
-    /// New tasks were received during polling (view should diff against its local state).
-    NewTasksReceived,
     /// Existing task data may have been updated (e.g., state changes).
     TasksUpdated,
     /// Conversation status data was updated
-    ConversationUpdated { kind: ConversationUpdateKind },
+    ConversationUpdated,
     /// Conversation artifacts were updated (plans, PRs, etc.)
-    ConversationArtifactsUpdated { conversation_id: AIConversationId },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ConversationUpdateKind {
-    /// The conversation was re-loaded into a terminal view.
-    Restored,
-    /// The conversation's status was set.
-    StatusSet {
-        prev_filter: StatusFilter,
-        new_filter: StatusFilter,
-    },
-    /// Conversation metadata or capabilities changed.
-    MetadataChanged,
-    /// Conversation title changed.
-    TitleChanged,
+    ConversationArtifactsUpdated,
 }
 
 impl Entity for AgentConversationsModel {
@@ -610,21 +488,10 @@ impl AgentConversationsModel {
             return Self {
                 tasks: HashMap::new(),
                 conversations: HashMap::new(),
-                in_flight_poll_abort_handle: None,
-                next_poll_abort_handle: None,
-                active_data_consumers_per_window: HashMap::new(),
                 has_finished_initial_load: true,
                 task_fetch_state: HashMap::new(),
-                rtc_task_refresh_throttle_state: RtcTaskRefreshThrottleState::default(),
-                dirty_since: None,
             };
         }
-
-        // Subscribe to network status and window manager to inform whether we should poll for new task data
-        let network_status = NetworkStatus::handle(ctx);
-        ctx.subscribe_to_model(&network_status, Self::handle_network_status_changed);
-        let window_manager = WindowManager::handle(ctx);
-        ctx.subscribe_to_model(&window_manager, Self::handle_window_state_changed);
 
         // Subscribe to auth events to retry initial sync when user becomes available
         let auth_manager = AuthManager::handle(ctx);
@@ -649,13 +516,8 @@ impl AgentConversationsModel {
         let mut model = Self {
             tasks: HashMap::new(),
             conversations: HashMap::new(),
-            in_flight_poll_abort_handle: None,
-            next_poll_abort_handle: None,
-            active_data_consumers_per_window: HashMap::new(),
             has_finished_initial_load: false,
             task_fetch_state: HashMap::new(),
-            rtc_task_refresh_throttle_state: RtcTaskRefreshThrottleState::default(),
-            dirty_since: None,
         };
 
         // Only sync local conversations if we're not in CLI mode. Server-side data
@@ -667,44 +529,6 @@ impl AgentConversationsModel {
             model.has_finished_initial_load = true;
         }
         model
-    }
-
-    pub fn is_loading(&self) -> bool {
-        !self.has_finished_initial_load
-    }
-
-    fn handle_network_status_changed(
-        &mut self,
-        _: ModelHandle<NetworkStatus>,
-        event: &NetworkStatusEvent,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        match event {
-            NetworkStatusEvent::NetworkStatusChanged { new_status } => match new_status {
-                NetworkStatusKind::Online => {
-                    self.update_polling_state(ctx);
-                }
-                NetworkStatusKind::Offline => {
-                    self.abort_existing_poll();
-                }
-            },
-        }
-    }
-
-    fn handle_window_state_changed(
-        &mut self,
-        _: ModelHandle<WindowManager>,
-        event: &StateEvent,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        match event {
-            StateEvent::ValueChanged { current, previous } => {
-                // If the active window changed, check if we need to start/stop polling
-                if current.active_window != previous.active_window {
-                    self.update_polling_state(ctx);
-                }
-            }
-        }
     }
 
     fn handle_auth_manager_event(
@@ -729,127 +553,17 @@ impl AgentConversationsModel {
         event: &UpdateManagerEvent,
         ctx: &mut ModelContext<Self>,
     ) {
-        let UpdateManagerEvent::AmbientTaskUpdated { task_id, timestamp } = event else {
+        let UpdateManagerEvent::AmbientTaskUpdated { task_id } = event else {
             return;
         };
 
-        let has_list_consumers = self
-            .active_data_consumers_per_window
-            .values()
-            .any(|views| !views.is_empty());
-        if has_list_consumers {
-            // (a) If management view or conversation list is open, throttled list-fetch.
-            self.handle_rtc_for_list_views(*timestamp, ctx);
-        } else {
-            let has_open_tab = ActiveAgentViewsModel::as_ref(ctx)
-                .get_terminal_view_id_for_ambient_task(*task_id)
-                .is_some();
-            if has_open_tab {
-                // (b) If this task has an open tab (any window), force a re-fetch.
-                self.async_fetch_task(task_id, ctx);
-            } else {
-                // (c) No list surface open: record earliest timestamp for flush on next view open.
-                record_earliest_rtc_task_refresh_timestamp(&mut self.dirty_since, *timestamp);
-            }
+        let has_open_tab = ActiveAgentViewsModel::as_ref(ctx)
+            .get_terminal_view_id_for_ambient_task(*task_id)
+            .is_some();
+        if has_open_tab {
+            // If this task has an open tab (any window), force a re-fetch.
+            self.async_fetch_task(task_id, ctx);
         }
-    }
-
-    // Handle RTC invalidations for list views, respecting the refresh throttling.
-    fn handle_rtc_for_list_views(
-        &mut self,
-        timestamp: DateTime<Utc>,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        match std::mem::take(&mut self.rtc_task_refresh_throttle_state) {
-            RtcTaskRefreshThrottleState::Idle => {
-                self.fetch_tasks_updated_after(timestamp, ctx);
-                self.start_rtc_task_refresh_throttle_timer(ctx);
-            }
-            RtcTaskRefreshThrottleState::CoolingDown {
-                mut pending_timestamp,
-                timer_abort_handle,
-            } => {
-                record_earliest_rtc_task_refresh_timestamp(&mut pending_timestamp, timestamp);
-                self.rtc_task_refresh_throttle_state = RtcTaskRefreshThrottleState::CoolingDown {
-                    pending_timestamp,
-                    timer_abort_handle,
-                };
-            }
-        }
-    }
-
-    fn start_rtc_task_refresh_throttle_timer(&mut self, ctx: &mut ModelContext<Self>) {
-        let future_handle = ctx.spawn(
-            async move {
-                Timer::after(RTC_TASK_REFRESH_THROTTLE).await;
-            },
-            |model, _, ctx| {
-                let pending_timestamp =
-                    match std::mem::take(&mut model.rtc_task_refresh_throttle_state) {
-                        RtcTaskRefreshThrottleState::Idle => None,
-                        RtcTaskRefreshThrottleState::CoolingDown {
-                            pending_timestamp, ..
-                        } => pending_timestamp,
-                    };
-
-                if let Some(timestamp) = pending_timestamp {
-                    model.fetch_tasks_updated_after(timestamp, ctx);
-                    model.start_rtc_task_refresh_throttle_timer(ctx);
-                }
-            },
-        );
-        self.rtc_task_refresh_throttle_state = RtcTaskRefreshThrottleState::CoolingDown {
-            pending_timestamp: None,
-            timer_abort_handle: future_handle.abort_handle(),
-        };
-    }
-
-    fn abort_rtc_task_refresh_throttle(&mut self) {
-        if let RtcTaskRefreshThrottleState::CoolingDown {
-            timer_abort_handle, ..
-        } = std::mem::take(&mut self.rtc_task_refresh_throttle_state)
-        {
-            timer_abort_handle.abort();
-        }
-    }
-
-    /// Fetch tasks updated after the given timestamp (minus 1 second buffer since server uses `>` not `>=`).
-    fn fetch_tasks_updated_after(
-        &mut self,
-        timestamp: DateTime<Utc>,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        let ai_client = ServerApiProvider::as_ref(ctx).get_ai_client();
-
-        // Subtract 1 second to give buffer for clock differences with server
-        let updated_after = timestamp - chrono::Duration::seconds(1);
-        // Reset `dirty_since` now that we are doing a fetch.
-        self.dirty_since = None;
-
-        ctx.spawn_with_retry_on_error(
-            move || {
-                let ai_client = ai_client.clone();
-                async move {
-                    ai_client
-                        .list_ambient_agent_tasks(
-                            INITIAL_TASK_AMOUNT,
-                            TaskListFilter {
-                                updated_after: Some(updated_after),
-                                ..Default::default()
-                            },
-                        )
-                        .await
-                }
-            },
-            OUT_OF_BAND_REQUEST_RETRY_STRATEGY,
-            |model, result, ctx| {
-                if let RequestState::RequestSucceeded(tasks) = result {
-                    model.update_model_with_new_tasks(tasks, ctx);
-                } else if let RequestState::RequestFailed(e) = result {
-                    report_error!(e);
-                }
-            },
-        );
     }
 
     /// Sync all conversations to the AgentConversationsModel.
@@ -1002,181 +716,13 @@ impl AgentConversationsModel {
                     // Sync conversations to refresh local cache
                     model.sync_conversations(ctx);
 
-                    model.update_polling_state(ctx);
                     ctx.emit(AgentConversationsModelEvent::ConversationsLoaded);
                 } else if let RequestState::RequestFailed(e) = result {
                     model.has_finished_initial_load = true;
-                    model.update_polling_state(ctx);
                     report_error!(e);
                 }
             },
         );
-    }
-
-    /// Called when a view that consumes this model's data becomes visible.
-    /// Uses view_id to make registration idempotent.
-    pub fn register_view_open(
-        &mut self,
-        window_id: WindowId,
-        view_id: EntityId,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        self.active_data_consumers_per_window
-            .entry(window_id)
-            .or_default()
-            .insert(view_id);
-        self.update_polling_state(ctx);
-
-        // Flush dirty tasks accumulated while no list surface was open.
-        if let Some(dirty_since) = self.dirty_since.take() {
-            self.fetch_tasks_updated_after(dirty_since, ctx);
-        }
-    }
-
-    /// Called when a view that consumes this model's data becomes hidden.
-    /// Uses view_id to make unregistration idempotent.
-    pub fn register_view_closed(
-        &mut self,
-        window_id: WindowId,
-        view_id: EntityId,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        if let Some(views) = self.active_data_consumers_per_window.get_mut(&window_id) {
-            views.remove(&view_id);
-            if views.is_empty() {
-                self.active_data_consumers_per_window.remove(&window_id);
-            }
-        }
-        self.update_polling_state(ctx);
-    }
-
-    /// Updates the polling state based on whether the active window has the view open.
-    fn update_polling_state(&mut self, ctx: &mut ModelContext<Self>) {
-        let should_poll = self.should_be_polling(ctx);
-
-        if should_poll && self.next_poll_abort_handle.is_none() {
-            self.poll_for_tasks(ctx);
-        } else if !should_poll {
-            self.abort_existing_poll();
-        }
-    }
-
-    /// Returns true if we should be polling: online, not loading, and active window has the view open.
-    fn should_be_polling(&self, ctx: &ModelContext<Self>) -> bool {
-        if !self.has_finished_initial_load {
-            return false;
-        }
-
-        // Don't poll if we're using RTC
-        if FeatureFlag::AmbientAgentsRTC.is_enabled() {
-            return false;
-        }
-
-        let is_online = NetworkStatus::as_ref(ctx).is_online();
-
-        if !is_online {
-            return false;
-        }
-
-        let active_window = WindowManager::as_ref(ctx).active_window();
-
-        match active_window {
-            Some(window_id) => self
-                .active_data_consumers_per_window
-                .get(&window_id)
-                .is_some_and(|views| !views.is_empty()),
-            None => false,
-        }
-    }
-
-    /// Abort the current in-flight poll (does NOT abort initial sync)
-    fn abort_existing_poll(&mut self) {
-        if let Some(handle) = self.next_poll_abort_handle.take() {
-            handle.abort();
-        }
-        if let Some(handle) = self.in_flight_poll_abort_handle.take() {
-            handle.abort();
-        }
-    }
-
-    fn schedule_next_poll(&mut self, ctx: &mut ModelContext<Self>) {
-        let future_handle = ctx.spawn(
-            async move {
-                Timer::after(duration_with_jitter(POLLING_INTERVAL, 0.2)).await;
-            },
-            |model, _, ctx| {
-                model.poll_for_tasks(ctx);
-            },
-        );
-        self.next_poll_abort_handle = Some(future_handle.abort_handle());
-    }
-
-    fn poll_for_tasks(&mut self, ctx: &mut ModelContext<Self>) {
-        self.abort_existing_poll();
-        if !self.should_be_polling(ctx) {
-            return;
-        }
-
-        let ai_client = ServerApiProvider::as_ref(ctx).get_ai_client();
-
-        let future = ctx.spawn_with_retry_on_error(
-            move || {
-                let ai_client = ai_client.clone();
-                async move {
-                    ai_client
-                        .list_ambient_agent_tasks(100, TaskListFilter::default())
-                        .await
-                }
-            },
-            PERIODIC_POLL_RETRY_STRATEGY,
-            |model, result, ctx| {
-                let should_poll_again = !result.has_pending_retries();
-
-                if let RequestState::RequestSucceeded(tasks) = result {
-                    model.update_model_with_new_tasks(tasks, ctx);
-                }
-
-                if should_poll_again {
-                    model.schedule_next_poll(ctx);
-                }
-            },
-        );
-
-        self.in_flight_poll_abort_handle = Some(future.abort_handle());
-    }
-
-    // Update the model with new tasks retrieved from the server.
-    fn update_model_with_new_tasks(
-        &mut self,
-        tasks: Vec<AmbientAgentTask>,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        let mut has_new_tasks = false;
-        let mut has_updated_tasks = false;
-
-        for task in tasks {
-            let task_id = task.task_id;
-            match self.tasks.get(&task_id) {
-                Some(existing_task) => {
-                    if existing_task != &task {
-                        has_updated_tasks = true
-                    }
-                }
-                None => has_new_tasks = true,
-            };
-            self.tasks.insert(task_id, task);
-        }
-
-        if has_new_tasks {
-            ctx.emit(AgentConversationsModelEvent::NewTasksReceived);
-        } else if has_updated_tasks {
-            ctx.emit(AgentConversationsModelEvent::TasksUpdated);
-        }
-    }
-
-    /// Returns true if we have tasks or local conversations in this view
-    pub fn has_items(&self) -> bool {
-        !self.tasks.is_empty() || !self.conversations.is_empty()
     }
 
     /// Returns an iterator over all ambient agent tasks.
@@ -1312,22 +858,6 @@ impl AgentConversationsModel {
         }
     }
 
-    pub fn resolve_copy_link(
-        subject: AgentConversationNavigationSubject,
-        app: &AppContext,
-    ) -> Option<String> {
-        let model = Self::as_ref(app);
-        match subject {
-            AgentConversationNavigationSubject::Entry(id) => model
-                .get_entry_by_id(&id, app)
-                .and_then(|entry| model.resolve_entry_copy_link(&entry)),
-            AgentConversationNavigationSubject::ServerToken(server_token) => model
-                .entry_for_server_token(&server_token, app)
-                .and_then(|entry| model.resolve_entry_copy_link(&entry))
-                .or_else(|| Some(server_token.conversation_link())),
-        }
-    }
-
     fn resolve_entry_open_action(
         &self,
         entry: &AgentConversationEntry,
@@ -1423,28 +953,6 @@ impl AgentConversationsModel {
             })
     }
 
-    fn resolve_entry_copy_link(&self, entry: &AgentConversationEntry) -> Option<String> {
-        if let Some(task_id) = entry.identity.ambient_agent_task_id {
-            if let Some(session_link) = self.tasks.get(&task_id).and_then(|task| {
-                task.has_active_execution()
-                    .then(|| {
-                        task.active_run_execution()
-                            .session_link
-                            .map(ToString::to_string)
-                    })
-                    .flatten()
-            }) {
-                return Some(session_link);
-            }
-        }
-
-        entry
-            .identity
-            .server_conversation_token
-            .as_ref()
-            .map(ServerConversationToken::conversation_link)
-    }
-
     fn entry_for_server_token(
         &self,
         server_token: &ServerConversationToken,
@@ -1505,23 +1013,8 @@ impl AgentConversationsModel {
             }
 
             // Status changes - just trigger re-render since status is looked up at render time
-            BlocklistAIHistoryEvent::UpdatedConversationStatus {
-                update, new_status, ..
-            } => {
-                let kind = match update {
-                    ConversationStatusUpdate::Restored => ConversationUpdateKind::Restored,
-                    ConversationStatusUpdate::Changed { prev_status } => {
-                        ConversationUpdateKind::StatusSet {
-                            prev_filter: AgentRunDisplayStatus::from_conversation_status(
-                                prev_status,
-                            )
-                            .status_filter(),
-                            new_filter: AgentRunDisplayStatus::from_conversation_status(new_status)
-                                .status_filter(),
-                        }
-                    }
-                };
-                ctx.emit(AgentConversationsModelEvent::ConversationUpdated { kind });
+            BlocklistAIHistoryEvent::UpdatedConversationStatus { .. } => {
+                ctx.emit(AgentConversationsModelEvent::ConversationUpdated);
             }
 
             // Artifact changes - sync live artifacts into the cached task and notify.
@@ -1544,9 +1037,7 @@ impl AgentConversationsModel {
                         ctx.emit(AgentConversationsModelEvent::TasksUpdated);
                     }
                 }
-                ctx.emit(AgentConversationsModelEvent::ConversationArtifactsUpdated {
-                    conversation_id: *conversation_id,
-                });
+                ctx.emit(AgentConversationsModelEvent::ConversationArtifactsUpdated);
             }
             BlocklistAIHistoryEvent::UpdatedConversationTitle {
                 conversation_id,
@@ -1562,9 +1053,7 @@ impl AgentConversationsModel {
                     }
                 }
 
-                ctx.emit(AgentConversationsModelEvent::ConversationUpdated {
-                    kind: ConversationUpdateKind::TitleChanged,
-                });
+                ctx.emit(AgentConversationsModelEvent::ConversationUpdated);
             }
 
             // Task/exchange-level changes that don't affect conversation navigation.
@@ -1585,9 +1074,7 @@ impl AgentConversationsModel {
             | BlocklistAIHistoryEvent::UpdatedConversationMetadata { .. } => {}
 
             BlocklistAIHistoryEvent::ConversationServerTokenAssigned { .. } => {
-                ctx.emit(AgentConversationsModelEvent::ConversationUpdated {
-                    kind: ConversationUpdateKind::MetadataChanged,
-                });
+                ctx.emit(AgentConversationsModelEvent::ConversationUpdated);
             }
         }
     }
@@ -1713,231 +1200,12 @@ impl AgentConversationsModel {
         );
     }
 
-    /// Returns all (name, uid) pairs for creators of tasks in the model.
-    ///
-    /// We use this function to populate the available creator filter list
-    /// based on the tasks we have.
-    pub fn get_all_creators(&self, app: &AppContext) -> Vec<(String, String)> {
-        let mut creators: Vec<(String, String)> = self
-            .tasks
-            .values()
-            .filter_map(|task| {
-                let name = entry::task_creator_name(task, app)?;
-                let uid = entry::task_creator_uid(task)?;
-                Some((name, uid))
-            })
-            .collect();
-
-        // Include the current user since they may have local conversations
-        let auth_state = AuthStateProvider::as_ref(app).get();
-        if let (Some(name), Some(uid)) = (auth_state.display_name(), auth_state.user_id()) {
-            creators.push((name, uid.to_string()));
-        }
-
-        creators.sort_by(|a, b| a.0.cmp(&b.0));
-        creators.dedup_by(|a, b| a.0 == b.0);
-
-        creators
-    }
-
-    /// Returns a mapping of environment IDs to display names.
-    ///
-    /// When multiple environments share the same name, each is disambiguated
-    /// as "<name> (<id>)".
-    pub fn get_all_environment_ids_and_names(&self, ctx: &AppContext) -> HashMap<String, String> {
-        let mut envs = HashMap::<String, String>::new();
-
-        for task in self.tasks.values() {
-            let Some(environment_id) = task
-                .agent_config_snapshot
-                .as_ref()
-                .and_then(|s| s.environment_id.as_deref())
-            else {
-                continue;
-            };
-
-            let Some(server_id) = ServerId::try_from(environment_id).ok() else {
-                continue;
-            };
-            let sync_id = SyncId::ServerId(server_id);
-            let Some(env) = CloudAmbientAgentEnvironment::get_by_id(&sync_id, ctx) else {
-                continue;
-            };
-            let env_model = &env.model().string_model;
-            envs.insert(environment_id.to_string(), env_model.name.clone());
-        }
-
-        // Disambiguate duplicate names by appending the environment ID.
-        let mut name_counts = HashMap::<String, usize>::new();
-        for name in envs.values() {
-            *name_counts.entry(name.clone()).or_default() += 1;
-        }
-        for (id, name) in &mut envs {
-            if name_counts.get(name.as_str()).copied().unwrap_or(0) > 1 {
-                *name = format!("{name} ({id})");
-            }
-        }
-
-        envs
-    }
-
-    /// Converts AgentManagementFilters to TaskListFilter for server API calls.
-    pub fn build_task_list_filter(
-        &self,
-        filters: &AgentManagementFilters,
-        current_user_uid: &str,
-    ) -> TaskListFilter {
-        let states = match filters.status {
-            StatusFilter::All => None,
-            StatusFilter::Working => Some(vec![
-                AmbientAgentTaskState::Queued,
-                AmbientAgentTaskState::Pending,
-                AmbientAgentTaskState::Claimed,
-                AmbientAgentTaskState::InProgress,
-            ]),
-            StatusFilter::Done => Some(vec![
-                AmbientAgentTaskState::Succeeded,
-                AmbientAgentTaskState::InProgress,
-            ]),
-            StatusFilter::Failed => Some(vec![
-                AmbientAgentTaskState::InProgress,
-                AmbientAgentTaskState::Failed,
-                AmbientAgentTaskState::Error,
-                AmbientAgentTaskState::Blocked,
-                AmbientAgentTaskState::Cancelled,
-                AmbientAgentTaskState::Unknown,
-            ]),
-        };
-
-        let source = match &filters.source {
-            SourceFilter::All => None,
-            SourceFilter::Specific(s) => Some(s.clone()),
-        };
-
-        let now = Utc::now();
-        let created_after = match filters.created_on {
-            CreatedOnFilter::All => None,
-            CreatedOnFilter::Last24Hours => Some(now - chrono::Duration::hours(24)),
-            CreatedOnFilter::Past3Days => Some(now - chrono::Duration::days(3)),
-            CreatedOnFilter::LastWeek => Some(now - chrono::Duration::days(7)),
-        };
-
-        let creator_uid = match filters.owners {
-            OwnerFilter::PersonalOnly => Some(current_user_uid.to_string()),
-            OwnerFilter::All => match &filters.creator {
-                CreatorFilter::All => None,
-                CreatorFilter::Specific { uid, .. } => Some(uid.clone()),
-            },
-        };
-
-        let environment_id = match &filters.environment {
-            EnvironmentFilter::All | EnvironmentFilter::NoEnvironment => None,
-            EnvironmentFilter::Specific(id) => Some(id.clone()),
-        };
-
-        TaskListFilter {
-            creator_uid,
-            states,
-            source,
-            created_after,
-            environment_id,
-            ..TaskListFilter::default()
-        }
-    }
-
-    /// Fetches tasks matching the given filters from the server, merges them into the model,
-    /// and enforces the task cap. Called when user changes filters in AgentManagementView.
-    pub fn fetch_tasks_for_filters(
-        &mut self,
-        filters: &AgentManagementFilters,
-        current_user_uid: &str,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        let ai_client = ServerApiProvider::handle(ctx).as_ref(ctx).get_ai_client();
-        let task_filter = self.build_task_list_filter(filters, current_user_uid);
-        let current_user_uid = current_user_uid.to_string();
-
-        ctx.spawn_with_retry_on_error(
-            move || {
-                let ai_client = ai_client.clone();
-                let task_filter = task_filter.clone();
-                async move {
-                    ai_client
-                        .list_ambient_agent_tasks(INITIAL_TASK_AMOUNT, task_filter)
-                        .await
-                }
-            },
-            OUT_OF_BAND_REQUEST_RETRY_STRATEGY,
-            move |model, result, ctx| {
-                if let RequestState::RequestSucceeded(tasks) = result {
-                    // Merge results into model
-                    let mut has_new_tasks = false;
-                    let mut has_updated_tasks = false;
-
-                    for task in tasks {
-                        let task_id = task.task_id;
-                        match model.tasks.get(&task_id) {
-                            Some(existing_task) => {
-                                if existing_task != &task {
-                                    has_updated_tasks = true;
-                                }
-                            }
-                            None => has_new_tasks = true,
-                        };
-                        model.tasks.insert(task_id, task);
-                    }
-
-                    // Enforce task cap
-                    model.enforce_task_cap(&current_user_uid);
-
-                    // Emit appropriate event
-                    if has_new_tasks {
-                        ctx.emit(AgentConversationsModelEvent::NewTasksReceived);
-                    } else if has_updated_tasks {
-                        ctx.emit(AgentConversationsModelEvent::TasksUpdated);
-                    }
-                } else if let RequestState::RequestFailed(e) = result {
-                    report_error!(e);
-                }
-            },
-        );
-    }
-
-    /// Enforces cap on tasks stored in the model so it doesn't grow without bound.
-    /// We always keep at least 200 personal tasks around so an influx of team tasks
-    /// doesn't result in evicting personal task data.
-    fn enforce_task_cap(&mut self, current_user_uid: &str) {
-        let total_cap = MAX_PERSONAL_TASKS + MAX_TEAM_TASKS;
-        if self.tasks.len() <= total_cap {
-            return;
-        }
-
-        let (mut personal, mut team): (Vec<_>, Vec<_>) =
-            self.tasks.drain().partition(|(_, task)| {
-                task.creator
-                    .as_ref()
-                    .is_some_and(|c| c.uid == current_user_uid)
-            });
-
-        // Sort each by updated_at (newest first), truncate
-        personal.sort_by(|a, b| b.1.updated_at.cmp(&a.1.updated_at));
-        team.sort_by(|a, b| b.1.updated_at.cmp(&a.1.updated_at));
-        personal.truncate(MAX_PERSONAL_TASKS);
-        team.truncate(MAX_TEAM_TASKS);
-
-        self.tasks = personal.into_iter().chain(team).collect();
-    }
-
     /// Clears all stored conversation and task data in memory.
     /// This is used when logging out to ensure no conversation history persists across users.
     pub(crate) fn reset(&mut self) {
         self.tasks.clear();
         self.conversations.clear();
-        self.abort_existing_poll();
-        self.abort_rtc_task_refresh_throttle();
-        self.active_data_consumers_per_window.clear();
         self.task_fetch_state.clear();
-        self.dirty_since = None;
         // Reset the initial load flag so that we can retry the initial sync with the new logged in user
         self.has_finished_initial_load = false;
     }

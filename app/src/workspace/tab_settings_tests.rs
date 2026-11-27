@@ -1,3 +1,4 @@
+use serde_json::json;
 use settings::Setting;
 use warpui::{App, SingletonEntity};
 
@@ -95,17 +96,72 @@ fn header_toolbar_chip_selection_default_contains_code_review() {
 #[test]
 fn header_toolbar_chip_selection_custom_without_code_review_reports_absent() {
     let config = HeaderToolbarChipSelection::Custom {
-        left: vec![
-            HeaderToolbarItemKind::TabsPanel,
-            HeaderToolbarItemKind::ToolsPanel,
-        ],
-        right: vec![HeaderToolbarItemKind::NotificationsMailbox],
+        left: vec![HeaderToolbarItemKind::TabsPanel],
+        right: vec![],
     };
     assert!(!config.contains_item(&HeaderToolbarItemKind::CodeReview));
     assert!(config.contains_item(&HeaderToolbarItemKind::TabsPanel));
-    assert!(config.contains_item(&HeaderToolbarItemKind::ToolsPanel));
-    assert!(config.contains_item(&HeaderToolbarItemKind::NotificationsMailbox));
-    assert!(!config.contains_item(&HeaderToolbarItemKind::AgentManagement));
+}
+
+#[test]
+fn header_toolbar_chip_selection_file_value_round_trips() {
+    let config = HeaderToolbarChipSelection::Custom {
+        left: vec![HeaderToolbarItemKind::TabsPanel],
+        right: vec![HeaderToolbarItemKind::CodeReview],
+    };
+    let file_value = config.to_file_value();
+    assert_eq!(
+        file_value,
+        json!({"custom": {"left": ["tabs_panel"], "right": ["code_review"]}})
+    );
+    assert_eq!(
+        HeaderToolbarChipSelection::from_file_value(&file_value),
+        Some(config)
+    );
+
+    let default_value = HeaderToolbarChipSelection::Default.to_file_value();
+    assert_eq!(default_value, json!("default"));
+    assert_eq!(
+        HeaderToolbarChipSelection::from_file_value(&default_value),
+        Some(HeaderToolbarChipSelection::Default)
+    );
+}
+
+/// Toolbar configurations saved by older builds may still list the removed tools panel,
+/// agent management and notifications items. They are dropped; the rest of the saved
+/// configuration is kept.
+#[test]
+fn header_toolbar_chip_selection_drops_removed_items_from_settings_file() {
+    let saved = json!({
+        "custom": {
+            "left": ["tools_panel", "tabs_panel", "agent_management"],
+            "right": ["notifications_mailbox", "code_review"],
+        }
+    });
+    assert_eq!(
+        HeaderToolbarChipSelection::from_file_value(&saved),
+        Some(HeaderToolbarChipSelection::Custom {
+            left: vec![HeaderToolbarItemKind::TabsPanel],
+            right: vec![HeaderToolbarItemKind::CodeReview],
+        })
+    );
+}
+
+#[test]
+fn header_toolbar_chip_selection_drops_removed_items_from_serialized_json() {
+    let saved = json!({
+        "Custom": {
+            "left": ["ToolsPanel", "AgentManagement", "CodeReview"],
+            "right": ["NotificationsMailbox", "TabsPanel"],
+        }
+    });
+    assert_eq!(
+        serde_json::from_value::<HeaderToolbarChipSelection>(saved).unwrap(),
+        HeaderToolbarChipSelection::Custom {
+            left: vec![HeaderToolbarItemKind::CodeReview],
+            right: vec![HeaderToolbarItemKind::TabsPanel],
+        }
+    );
 }
 
 #[test]

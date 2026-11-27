@@ -8,18 +8,14 @@ use crate::app_state::WindowSnapshot;
 pub const DEFAULT_UNIVERSAL_SEARCH_WIDTH: f32 = 700.;
 pub const DEFAULT_WARP_AI_WIDTH: f32 = 410.;
 pub const DEFAULT_VOLTRON_WIDTH: f32 = 700.;
-pub const DEFAULT_WARP_DRIVE_INDEX_WIDTH: f32 = 300.;
 pub const DEFAULT_SETTINGS_PANEL_WIDTH: f32 = 194.;
-pub const DEFAULT_LEFT_PANEL_WIDTH: f32 = 240.;
 pub const DEFAULT_RIGHT_PANEL_WIDTH: f32 = 480.;
 /// A naming system for the ResizableStateHandles
 pub enum ModalType {
     UniversalSearchWidth,
     WarpAIWidth,
     VoltronWidth,
-    WarpDriveIndexWidth,
     SettingsPanelWidth,
-    LeftPanelWidth,
     RightPanelWidth,
 }
 
@@ -29,19 +25,13 @@ pub struct ModalSizes {
     pub universal_search_width: ResizableStateHandle,
     pub warp_ai_width: ResizableStateHandle,
     pub voltron_width: ResizableStateHandle,
-    pub warp_drive_index_width: ResizableStateHandle,
     pub settings_panel_width: ResizableStateHandle,
-    pub left_panel_width: ResizableStateHandle,
     pub right_panel_width: ResizableStateHandle,
 }
 
 impl ModalSizes {
     /// Constructs a ModalSizes struct using a loaded-in WindowSnapshot
-    pub fn from_restored(
-        window_snapshot: &WindowSnapshot,
-        left_panel_size: f32,
-        right_panel_size: f32,
-    ) -> Self {
+    pub fn from_restored(window_snapshot: &WindowSnapshot, right_panel_size: f32) -> Self {
         let universal_search_width = window_snapshot
             .universal_search_width
             .unwrap_or(DEFAULT_UNIVERSAL_SEARCH_WIDTH);
@@ -51,11 +41,7 @@ impl ModalSizes {
         let voltron_width = window_snapshot
             .voltron_width
             .unwrap_or(DEFAULT_VOLTRON_WIDTH);
-        let warp_drive_index_width = window_snapshot
-            .warp_drive_index_width
-            .unwrap_or(DEFAULT_WARP_DRIVE_INDEX_WIDTH);
         let settings_panel_width = DEFAULT_SETTINGS_PANEL_WIDTH;
-        let left_panel_width = window_snapshot.left_panel_width.unwrap_or(left_panel_size);
         let right_panel_width = window_snapshot
             .right_panel_width
             .unwrap_or(right_panel_size);
@@ -64,21 +50,17 @@ impl ModalSizes {
             universal_search_width: resizable_state_handle(universal_search_width),
             warp_ai_width: resizable_state_handle(warp_ai_width),
             voltron_width: resizable_state_handle(voltron_width),
-            warp_drive_index_width: resizable_state_handle(warp_drive_index_width),
             settings_panel_width: resizable_state_handle(settings_panel_width),
-            left_panel_width: resizable_state_handle(left_panel_width),
             right_panel_width: resizable_state_handle(right_panel_width),
         }
     }
 
-    pub fn default_with_panel_defaults(left_default: f32, right_default: f32) -> Self {
+    pub fn default_with_right_panel_default(right_default: f32) -> Self {
         ModalSizes {
             universal_search_width: resizable_state_handle(DEFAULT_UNIVERSAL_SEARCH_WIDTH),
             warp_ai_width: resizable_state_handle(DEFAULT_WARP_AI_WIDTH),
             voltron_width: resizable_state_handle(DEFAULT_VOLTRON_WIDTH),
-            warp_drive_index_width: resizable_state_handle(DEFAULT_WARP_DRIVE_INDEX_WIDTH),
             settings_panel_width: resizable_state_handle(DEFAULT_SETTINGS_PANEL_WIDTH),
-            left_panel_width: resizable_state_handle(left_default),
             right_panel_width: resizable_state_handle(right_default),
         }
     }
@@ -89,9 +71,7 @@ impl ModalSizes {
             ModalType::UniversalSearchWidth => self.universal_search_width.clone(),
             ModalType::WarpAIWidth => self.warp_ai_width.clone(),
             ModalType::VoltronWidth => self.voltron_width.clone(),
-            ModalType::WarpDriveIndexWidth => self.warp_drive_index_width.clone(),
             ModalType::SettingsPanelWidth => self.settings_panel_width.clone(),
-            ModalType::LeftPanelWidth => self.left_panel_width.clone(),
             ModalType::RightPanelWidth => self.right_panel_width.clone(),
         }
     }
@@ -104,9 +84,7 @@ impl Default for ModalSizes {
             universal_search_width: resizable_state_handle(DEFAULT_UNIVERSAL_SEARCH_WIDTH),
             warp_ai_width: resizable_state_handle(DEFAULT_WARP_AI_WIDTH),
             voltron_width: resizable_state_handle(DEFAULT_VOLTRON_WIDTH),
-            warp_drive_index_width: resizable_state_handle(DEFAULT_WARP_DRIVE_INDEX_WIDTH),
             settings_panel_width: resizable_state_handle(DEFAULT_SETTINGS_PANEL_WIDTH),
-            left_panel_width: resizable_state_handle(DEFAULT_LEFT_PANEL_WIDTH),
             right_panel_width: resizable_state_handle(DEFAULT_RIGHT_PANEL_WIDTH),
         }
     }

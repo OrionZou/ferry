@@ -1,14 +1,10 @@
 pub mod cloud_action_confirmation_dialog;
-mod cloud_object_naming_dialog;
 pub mod cloud_object_styling;
 pub mod drive_helpers;
-pub mod empty_trash_confirmation_dialog;
 pub mod export;
 pub mod folders;
 pub mod import;
-pub(crate) mod index;
 pub mod items;
-pub mod panel;
 pub mod settings;
 pub mod sharing;
 pub mod workflows;
@@ -17,8 +13,6 @@ use std::cmp::Ordering;
 use std::fmt;
 
 pub use cloud_objects::drive::CloudObjectTypeAndId;
-pub use index::DriveIndexVariant;
-pub use panel::{DrivePanel, DrivePanelEvent};
 use serde::{Deserialize, Serialize};
 use warp_core::user_preferences::GetUserPreferences as _;
 use warpui::AppContext;
@@ -28,6 +22,12 @@ use crate::cloud_object::{CloudObject, ObjectType};
 use crate::server::ids::ServerId;
 use crate::ui_components::icons::Icon;
 use crate::workflows::CloudWorkflow;
+
+#[derive(Copy, Clone, PartialEq)]
+pub enum DriveIndexVariant {
+    MainIndex,
+    Trash,
+}
 
 type SortByComparator<'a> = dyn FnMut(&&dyn CloudObject, &&dyn CloudObject) -> Ordering + 'a;
 

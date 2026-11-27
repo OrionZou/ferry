@@ -311,7 +311,6 @@ impl AuthViewBody {
             | AuthManagerEvent::NeedsReauth
             | AuthManagerEvent::AttemptedLoginGatedFeature { .. }
             | AuthManagerEvent::LoginOverrideDetected(_)
-            | AuthManagerEvent::MintCustomTokenFailed(_)
             | AuthManagerEvent::ReceivedDeviceAuthorizationCode { .. } => return,
         }
         ctx.notify();

@@ -280,7 +280,6 @@ fn test_terminal_window_snapshot(vertical_tabs_panel_open: bool) -> WindowSnapsh
             }),
             default_directory_color: None,
             selected_color: SelectedTabColor::default(),
-            left_panel: None,
             right_panel: None,
             group_id: None,
             pinned: false,
@@ -292,12 +291,8 @@ fn test_terminal_window_snapshot(vertical_tabs_panel_open: bool) -> WindowSnapsh
         universal_search_width: None,
         warp_ai_width: None,
         voltron_width: None,
-        warp_drive_index_width: None,
-        left_panel_open: false,
         vertical_tabs_panel_open,
-        left_panel_width: None,
         right_panel_width: None,
-        agent_management_filters: None,
         tab_groups: vec![],
     }
 }
@@ -366,7 +361,6 @@ fn test_sqlite_round_trips_custom_vertical_tabs_title() {
                 }),
                 default_directory_color: None,
                 selected_color: SelectedTabColor::default(),
-                left_panel: None,
                 right_panel: None,
                 group_id: None,
                 pinned: false,
@@ -378,12 +372,8 @@ fn test_sqlite_round_trips_custom_vertical_tabs_title() {
             universal_search_width: None,
             warp_ai_width: None,
             voltron_width: None,
-            warp_drive_index_width: None,
-            left_panel_open: false,
             vertical_tabs_panel_open: false,
-            left_panel_width: None,
             right_panel_width: None,
-            agent_management_filters: None,
             tab_groups: vec![],
         }],
         active_window_index: Some(0),
@@ -443,7 +433,6 @@ fn test_sqlite_round_trips_code_pane_with_multiple_tabs() {
                 }),
                 default_directory_color: None,
                 selected_color: SelectedTabColor::default(),
-                left_panel: None,
                 right_panel: None,
                 group_id: None,
                 pinned: false,
@@ -455,12 +444,8 @@ fn test_sqlite_round_trips_code_pane_with_multiple_tabs() {
             universal_search_width: None,
             warp_ai_width: None,
             voltron_width: None,
-            warp_drive_index_width: None,
-            left_panel_open: false,
             vertical_tabs_panel_open: false,
-            left_panel_width: None,
             right_panel_width: None,
-            agent_management_filters: None,
             tab_groups: vec![],
         }],
         active_window_index: Some(0),
@@ -528,7 +513,6 @@ fn test_sqlite_round_trips_tab_groups() {
         }),
         default_directory_color: None,
         selected_color: SelectedTabColor::default(),
-        left_panel: None,
         right_panel: None,
         group_id: Some(group_id),
         pinned: false,
@@ -556,7 +540,6 @@ fn test_sqlite_round_trips_tab_groups() {
         }),
         default_directory_color: None,
         selected_color: SelectedTabColor::default(),
-        left_panel: None,
         right_panel: None,
         group_id: None,
         pinned: false,
@@ -572,12 +555,8 @@ fn test_sqlite_round_trips_tab_groups() {
             universal_search_width: None,
             warp_ai_width: None,
             voltron_width: None,
-            warp_drive_index_width: None,
-            left_panel_open: false,
             vertical_tabs_panel_open: false,
-            left_panel_width: None,
             right_panel_width: None,
-            agent_management_filters: None,
             tab_groups: vec![TabGroupSnapshot {
                 id: group_id,
                 name: Some("Backend".to_string()),
@@ -650,7 +629,6 @@ fn test_sqlite_round_trips_pinned_state() {
         }),
         default_directory_color: None,
         selected_color: SelectedTabColor::default(),
-        left_panel: None,
         right_panel: None,
         group_id: None,
         pinned: true,
@@ -678,7 +656,6 @@ fn test_sqlite_round_trips_pinned_state() {
         }),
         default_directory_color: None,
         selected_color: SelectedTabColor::default(),
-        left_panel: None,
         right_panel: None,
         group_id: Some(unpinned_group_id),
         pinned: false,
@@ -706,7 +683,6 @@ fn test_sqlite_round_trips_pinned_state() {
         }),
         default_directory_color: None,
         selected_color: SelectedTabColor::default(),
-        left_panel: None,
         right_panel: None,
         group_id: Some(pinned_group_id),
         pinned: false,
@@ -722,12 +698,8 @@ fn test_sqlite_round_trips_pinned_state() {
             universal_search_width: None,
             warp_ai_width: None,
             voltron_width: None,
-            warp_drive_index_width: None,
-            left_panel_open: false,
             vertical_tabs_panel_open: false,
-            left_panel_width: None,
             right_panel_width: None,
-            agent_management_filters: None,
             tab_groups: vec![
                 TabGroupSnapshot {
                     id: pinned_group_id,
@@ -938,4 +910,46 @@ fn test_sqlite_drops_too_small_bounds_on_read() {
         restored.windows[0].bounds.is_none(),
         "tiny persisted bounds must be discarded on read so users recover from a corrupt DB"
     );
+}
+
+// Older builds persisted tools (left) panel state and agent management filters. Those
+// columns are no longer read or written, but rows that still contain them must load.
+#[test]
+fn test_sqlite_ignores_left_panel_and_agent_management_state_from_older_builds() {
+    let tempdir = tempfile::tempdir().expect("tempdir should be created");
+    let database_path = tempdir.path().join("warp.sqlite");
+    let mut conn = setup_database(&database_path).expect("database should initialize");
+
+    let app_state = AppState {
+        windows: vec![test_terminal_window_snapshot(true)],
+        active_window_index: Some(0),
+        block_lists: Default::default(),
+        running_mcp_servers: Default::default(),
+    };
+    save_app_state(&mut conn, &app_state).expect("app state should save");
+
+    conn.batch_execute(
+        r#"UPDATE windows
+           SET left_panel_open = 1,
+               warp_drive_index_width = 320.0,
+               agent_management_filters = '{"filters":{"owners":"Everyone","status":"All"}}';
+           INSERT INTO panels (tab_id, left_panel, right_panel)
+           SELECT id,
+                  '{"left_panel_displayed_tab":"WarpDrive","pane_group_id":"1","width":300}',
+                  NULL
+           FROM tabs;"#,
+    )
+    .expect("writing state from an older build should succeed");
+
+    let restored = read_sqlite_data(&mut conn, None)
+        .expect("app state should load")
+        .app_state;
+
+    assert_eq!(restored.windows.len(), 1);
+    assert_eq!(restored.windows[0].tabs.len(), 1);
+    assert!(restored.windows[0].vertical_tabs_panel_open);
+    assert!(restored.windows[0].tabs[0].right_panel.is_none());
+
+    // Saving again must not fail on the leftover columns either.
+    save_app_state(&mut conn, &restored).expect("app state should save again");
 }

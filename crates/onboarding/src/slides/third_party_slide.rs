@@ -201,7 +201,6 @@ impl ThirdPartySlide {
                         enabled: false,
                     });
                 }),
-                chips: vec![],
             },
         );
 
@@ -249,7 +248,6 @@ impl ThirdPartySlide {
                         enabled: false,
                     });
                 }),
-                chips: vec![],
             },
         );
 

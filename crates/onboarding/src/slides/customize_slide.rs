@@ -16,7 +16,7 @@ use warpui_core::{
     ViewContext,
 };
 
-use super::toggle_card::{render_toggle_card, ChipSpec, ToggleCardSpec};
+use super::toggle_card::{render_toggle_card, ToggleCardSpec};
 use super::OnboardingSlide;
 use crate::model::{OnboardingStateEvent, OnboardingStateModel, UICustomizationSettings};
 use crate::slides::{bottom_nav, layout, slide_content};
@@ -27,26 +27,13 @@ use crate::OnboardingIntention;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SettingCard {
     TabStyling,
-    ToolsPanel,
     CodeReview,
-}
-
-/// Sub-settings within the tools panel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToolsPanelSubSetting {
-    ConversationHistory,
-    ProjectExplorer,
-    GlobalSearch,
-    WarpDrive,
 }
 
 #[derive(Debug, Clone)]
 pub enum CustomizeSlideAction {
     SelectSettingCard { card_index: usize },
     SetTabStylingVertical { vertical: bool },
-    SetToolsPanelEnabled { enabled: bool },
-    ToggleToolsSubSetting { setting: ToolsPanelSubSetting },
-    HoverToolsChip { setting: ToolsPanelSubSetting },
     SetCodeReviewEnabled { enabled: bool },
     BackClicked,
     NextClicked,
@@ -55,25 +42,14 @@ pub enum CustomizeSlideAction {
 pub struct CustomizeUISlide {
     onboarding_state: ModelHandle<OnboardingStateModel>,
     selected_setting: Option<SettingCard>,
-    /// The last-hovered tools panel chip; persists until a different chip is hovered
-    /// or a different card is selected.
-    hovered_chip: Option<ToolsPanelSubSetting>,
     // Mouse states for setting cards
     tab_styling_mouse_state: MouseStateHandle,
-    tools_panel_mouse_state: MouseStateHandle,
     code_review_mouse_state: MouseStateHandle,
     // Mouse states for segmented control options (2 per card)
     tab_seg_left_mouse: MouseStateHandle,
     tab_seg_right_mouse: MouseStateHandle,
-    tools_seg_left_mouse: MouseStateHandle,
-    tools_seg_right_mouse: MouseStateHandle,
     code_seg_left_mouse: MouseStateHandle,
     code_seg_right_mouse: MouseStateHandle,
-    // Mouse states for tools panel chip buttons
-    chip_conversation_mouse: MouseStateHandle,
-    chip_file_explorer_mouse: MouseStateHandle,
-    chip_global_search_mouse: MouseStateHandle,
-    chip_warp_drive_mouse: MouseStateHandle,
     // Buttons
     back_button: button::Button,
     next_button: button::Button,
@@ -88,7 +64,6 @@ impl CustomizeUISlide {
         ctx.subscribe_to_model(&onboarding_state, |me, _model, event, ctx| {
             if matches!(event, OnboardingStateEvent::IntentionChanged) {
                 me.selected_setting = None;
-                me.hovered_chip = None;
                 ctx.notify();
             }
         });
@@ -96,20 +71,12 @@ impl CustomizeUISlide {
         Self {
             onboarding_state,
             selected_setting: None,
-            hovered_chip: None,
             tab_styling_mouse_state: MouseStateHandle::default(),
-            tools_panel_mouse_state: MouseStateHandle::default(),
             code_review_mouse_state: MouseStateHandle::default(),
             tab_seg_left_mouse: MouseStateHandle::default(),
             tab_seg_right_mouse: MouseStateHandle::default(),
-            tools_seg_left_mouse: MouseStateHandle::default(),
-            tools_seg_right_mouse: MouseStateHandle::default(),
             code_seg_left_mouse: MouseStateHandle::default(),
             code_seg_right_mouse: MouseStateHandle::default(),
-            chip_conversation_mouse: MouseStateHandle::default(),
-            chip_file_explorer_mouse: MouseStateHandle::default(),
-            chip_global_search_mouse: MouseStateHandle::default(),
-            chip_warp_drive_mouse: MouseStateHandle::default(),
             back_button: button::Button::default(),
             next_button: button::Button::default(),
             scroll_state: ClippedScrollStateHandle::new(),
@@ -127,7 +94,6 @@ impl CustomizeUISlide {
     fn render_content(
         &self,
         appearance: &Appearance,
-        intention: OnboardingIntention,
         ui: &UICustomizationSettings,
         app: &AppContext,
     ) -> Box<dyn Element> {
@@ -136,7 +102,7 @@ impl CustomizeUISlide {
         slide_content::onboarding_slide_content(
             vec![
                 Align::new(self.render_header(appearance)).left().finish(),
-                self.render_setting_cards(appearance, intention, ui),
+                self.render_setting_cards(appearance, ui),
             ],
             bottom_nav,
             self.scroll_state.clone(),
@@ -188,11 +154,9 @@ impl CustomizeUISlide {
     fn render_setting_cards(
         &self,
         appearance: &Appearance,
-        intention: OnboardingIntention,
         ui: &UICustomizationSettings,
     ) -> Box<dyn Element> {
         let tab_card = self.render_tab_styling_card(appearance, ui);
-        let tools_card = self.render_tools_panel_card(appearance, intention, ui);
         let code_card = self.render_code_review_card(appearance, ui);
 
         Container::new(
@@ -201,7 +165,6 @@ impl CustomizeUISlide {
                 .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
                 .with_spacing(12.)
                 .with_child(tab_card)
-                .with_child(tools_card)
                 .with_child(code_card)
                 .finish(),
         )
@@ -242,125 +205,6 @@ impl CustomizeUISlide {
                         vertical: false,
                     });
                 }),
-                chips: vec![],
-            },
-        )
-    }
-    fn render_tools_panel_card(
-        &self,
-        appearance: &Appearance,
-        intention: OnboardingIntention,
-        ui: &UICustomizationSettings,
-    ) -> Box<dyn Element> {
-        let is_selected = self.selected_setting == Some(SettingCard::ToolsPanel);
-        let is_agent = matches!(intention, OnboardingIntention::AgentDrivenDevelopment);
-
-        let mut chips = vec![];
-
-        if ui.tools_panel_enabled(&intention) {
-            chips.push(ChipSpec {
-                label: "File explorer",
-                is_enabled: ui.show_project_explorer,
-                mouse_state: self.chip_file_explorer_mouse.clone(),
-                on_click: Box::new(|ctx, _, _| {
-                    ctx.dispatch_typed_action(CustomizeSlideAction::ToggleToolsSubSetting {
-                        setting: ToolsPanelSubSetting::ProjectExplorer,
-                    });
-                }),
-                on_hover: Some(Box::new(|is_hovered, ctx, _, _| {
-                    if is_hovered {
-                        ctx.dispatch_typed_action(CustomizeSlideAction::HoverToolsChip {
-                            setting: ToolsPanelSubSetting::ProjectExplorer,
-                        });
-                    }
-                })),
-            });
-
-            // Conversation history chip is only shown for the agent intention.
-            if is_agent {
-                chips.push(ChipSpec {
-                    label: "Conversation history",
-                    is_enabled: ui.show_conversation_history,
-                    mouse_state: self.chip_conversation_mouse.clone(),
-                    on_click: Box::new(|ctx, _, _| {
-                        ctx.dispatch_typed_action(CustomizeSlideAction::ToggleToolsSubSetting {
-                            setting: ToolsPanelSubSetting::ConversationHistory,
-                        });
-                    }),
-                    on_hover: Some(Box::new(|is_hovered, ctx, _, _| {
-                        if is_hovered {
-                            ctx.dispatch_typed_action(CustomizeSlideAction::HoverToolsChip {
-                                setting: ToolsPanelSubSetting::ConversationHistory,
-                            });
-                        }
-                    })),
-                });
-            }
-
-            chips.push(ChipSpec {
-                label: "Global file search",
-                is_enabled: ui.show_global_search,
-                mouse_state: self.chip_global_search_mouse.clone(),
-                on_click: Box::new(|ctx, _, _| {
-                    ctx.dispatch_typed_action(CustomizeSlideAction::ToggleToolsSubSetting {
-                        setting: ToolsPanelSubSetting::GlobalSearch,
-                    });
-                }),
-                on_hover: Some(Box::new(|is_hovered, ctx, _, _| {
-                    if is_hovered {
-                        ctx.dispatch_typed_action(CustomizeSlideAction::HoverToolsChip {
-                            setting: ToolsPanelSubSetting::GlobalSearch,
-                        });
-                    }
-                })),
-            });
-
-            chips.push(ChipSpec {
-                label: "Warp Drive",
-                is_enabled: ui.show_warp_drive,
-                mouse_state: self.chip_warp_drive_mouse.clone(),
-                on_click: Box::new(|ctx, _, _| {
-                    ctx.dispatch_typed_action(CustomizeSlideAction::ToggleToolsSubSetting {
-                        setting: ToolsPanelSubSetting::WarpDrive,
-                    });
-                }),
-                on_hover: Some(Box::new(|is_hovered, ctx, _, _| {
-                    if is_hovered {
-                        ctx.dispatch_typed_action(CustomizeSlideAction::HoverToolsChip {
-                            setting: ToolsPanelSubSetting::WarpDrive,
-                        });
-                    }
-                })),
-            });
-        }
-
-        render_toggle_card(
-            appearance,
-            ToggleCardSpec {
-                title: "Tools panel",
-                is_expanded: is_selected,
-                is_left_selected: ui.tools_panel_enabled(&intention),
-                left_label: "Enabled",
-                right_label: "Disabled",
-                card_mouse_state: self.tools_panel_mouse_state.clone(),
-                on_expand: Box::new(|ctx, _, _| {
-                    ctx.dispatch_typed_action(CustomizeSlideAction::SelectSettingCard {
-                        card_index: 1,
-                    });
-                }),
-                left_mouse: self.tools_seg_left_mouse.clone(),
-                right_mouse: self.tools_seg_right_mouse.clone(),
-                on_left: Box::new(|ctx, _, _| {
-                    ctx.dispatch_typed_action(CustomizeSlideAction::SetToolsPanelEnabled {
-                        enabled: true,
-                    });
-                }),
-                on_right: Box::new(|ctx, _, _| {
-                    ctx.dispatch_typed_action(CustomizeSlideAction::SetToolsPanelEnabled {
-                        enabled: false,
-                    });
-                }),
-                chips,
             },
         )
     }
@@ -383,7 +227,7 @@ impl CustomizeUISlide {
                 card_mouse_state: self.code_review_mouse_state.clone(),
                 on_expand: Box::new(|ctx, _, _| {
                     ctx.dispatch_typed_action(CustomizeSlideAction::SelectSettingCard {
-                        card_index: 2,
+                        card_index: 1,
                     });
                 }),
                 left_mouse: self.code_seg_left_mouse.clone(),
@@ -398,7 +242,6 @@ impl CustomizeUISlide {
                         enabled: false,
                     });
                 }),
-                chips: vec![],
             },
         )
     }
@@ -455,18 +298,8 @@ impl CustomizeUISlide {
         "async/png/onboarding/welcome_agent.png",
         "async/png/onboarding/welcome_terminal.png",
         // Agent intention
-        "async/png/onboarding/agent_intention/customize_vertical_tabs.png",
-        "async/png/onboarding/agent_intention/customize_horizontal_tabs.png",
         "async/png/onboarding/agent_intention/customize_tools_disabled_vertical.png",
         "async/png/onboarding/agent_intention/customize_tools_disabled_horizontal.png",
-        "async/png/onboarding/agent_intention/customize_conversation_vertical.png",
-        "async/png/onboarding/agent_intention/customize_conversation_horizontal.png",
-        "async/png/onboarding/agent_intention/customize_fileexplorer_vertical.png",
-        "async/png/onboarding/agent_intention/customize_fileexplorer_horizontal.png",
-        "async/png/onboarding/agent_intention/customize_filesearch_vertical.png",
-        "async/png/onboarding/agent_intention/customize_filesearch_horizontal.png",
-        "async/png/onboarding/agent_intention/customize_warpdrive_vertical.png",
-        "async/png/onboarding/agent_intention/customize_warpdrive_horizontal.png",
         "async/png/onboarding/agent_intention/customize_codereview_enabled_vertical.png",
         "async/png/onboarding/agent_intention/customize_codereview_enabled_horizontal.png",
         "async/png/onboarding/agent_intention/customize_codereview_disabled_vertical.png",
@@ -474,12 +307,6 @@ impl CustomizeUISlide {
         // Terminal intention
         "async/png/onboarding/terminal_intention/terminal_customize_vertical_tabs.png",
         "async/png/onboarding/terminal_intention/terminal_customize_horizontal_tabs.png",
-        "async/png/onboarding/terminal_intention/terminal_customize_fileexplorer_vertical.png",
-        "async/png/onboarding/terminal_intention/terminal_customize_fileexplorer_horizontal.png",
-        "async/png/onboarding/terminal_intention/terminal_customize_filesearch_vertical.png",
-        "async/png/onboarding/terminal_intention/terminal_customize_filesearch_horizontal.png",
-        "async/png/onboarding/terminal_intention/terminal_customize_warpdrive_vertical.png",
-        "async/png/onboarding/terminal_intention/terminal_customize_warpdrive_horizontal.png",
         "async/png/onboarding/terminal_intention/terminal_codereview_enabled.png",
         "async/png/onboarding/terminal_intention/terminal_codereview_disabled.png",
     ];
@@ -488,7 +315,6 @@ impl CustomizeUISlide {
     /// When `OpenWarpNewSettingsModes` is enabled, assets depend on the tab layout setting.
     fn visual_image_path(
         selected_setting: Option<SettingCard>,
-        hovered_chip: Option<ToolsPanelSubSetting>,
         intention: OnboardingIntention,
         ui: &UICustomizationSettings,
     ) -> &'static str {
@@ -501,67 +327,20 @@ impl CustomizeUISlide {
                 }
                 OnboardingIntention::Terminal => "async/png/onboarding/welcome_terminal.png",
             },
-            Some(SettingCard::TabStyling) => {
-                if is_agent {
-                    if !ui.tools_panel_enabled(&intention) {
-                        if vertical {
-                            "async/png/onboarding/agent_intention/customize_tools_disabled_vertical.png"
-                        } else {
-                            "async/png/onboarding/agent_intention/customize_tools_disabled_horizontal.png"
-                        }
-                    } else if vertical {
-                        "async/png/onboarding/agent_intention/customize_vertical_tabs.png"
-                    } else {
-                        "async/png/onboarding/agent_intention/customize_horizontal_tabs.png"
-                    }
-                } else if vertical {
+            Some(SettingCard::TabStyling) => match (is_agent, vertical) {
+                (true, true) => {
+                    "async/png/onboarding/agent_intention/customize_tools_disabled_vertical.png"
+                }
+                (true, false) => {
+                    "async/png/onboarding/agent_intention/customize_tools_disabled_horizontal.png"
+                }
+                (false, true) => {
                     "async/png/onboarding/terminal_intention/terminal_customize_vertical_tabs.png"
-                } else {
+                }
+                (false, false) => {
                     "async/png/onboarding/terminal_intention/terminal_customize_horizontal_tabs.png"
                 }
-            }
-            Some(SettingCard::ToolsPanel) => {
-                if !ui.tools_panel_enabled(&intention) {
-                    // Terminal: tools disabled uses the same image as tab layout.
-                    if is_agent {
-                        if vertical {
-                            "async/png/onboarding/agent_intention/customize_tools_disabled_vertical.png"
-                        } else {
-                            "async/png/onboarding/agent_intention/customize_tools_disabled_horizontal.png"
-                        }
-                    } else if vertical {
-                        "async/png/onboarding/terminal_intention/terminal_customize_vertical_tabs.png"
-                    } else {
-                        "async/png/onboarding/terminal_intention/terminal_customize_horizontal_tabs.png"
-                    }
-                } else {
-                    // Default chip: file explorer for both intents (matches the new tools panel order).
-                    let default_chip = ToolsPanelSubSetting::ProjectExplorer;
-                    let chip = hovered_chip.unwrap_or(default_chip);
-                    if is_agent {
-                        match (chip, vertical) {
-                            (ToolsPanelSubSetting::ConversationHistory, true) => "async/png/onboarding/agent_intention/customize_conversation_vertical.png",
-                            (ToolsPanelSubSetting::ConversationHistory, false) => "async/png/onboarding/agent_intention/customize_conversation_horizontal.png",
-                            (ToolsPanelSubSetting::ProjectExplorer, true) => "async/png/onboarding/agent_intention/customize_fileexplorer_vertical.png",
-                            (ToolsPanelSubSetting::ProjectExplorer, false) => "async/png/onboarding/agent_intention/customize_fileexplorer_horizontal.png",
-                            (ToolsPanelSubSetting::GlobalSearch, true) => "async/png/onboarding/agent_intention/customize_filesearch_vertical.png",
-                            (ToolsPanelSubSetting::GlobalSearch, false) => "async/png/onboarding/agent_intention/customize_filesearch_horizontal.png",
-                            (ToolsPanelSubSetting::WarpDrive, true) => "async/png/onboarding/agent_intention/customize_warpdrive_vertical.png",
-                            (ToolsPanelSubSetting::WarpDrive, false) => "async/png/onboarding/agent_intention/customize_warpdrive_horizontal.png",
-                        }
-                    } else {
-                        // Terminal: no conversation chip; ConversationHistory falls through to file explorer.
-                        match (chip, vertical) {
-                            (ToolsPanelSubSetting::ConversationHistory | ToolsPanelSubSetting::ProjectExplorer, true) => "async/png/onboarding/terminal_intention/terminal_customize_fileexplorer_vertical.png",
-                            (ToolsPanelSubSetting::ConversationHistory | ToolsPanelSubSetting::ProjectExplorer, false) => "async/png/onboarding/terminal_intention/terminal_customize_fileexplorer_horizontal.png",
-                            (ToolsPanelSubSetting::GlobalSearch, true) => "async/png/onboarding/terminal_intention/terminal_customize_filesearch_vertical.png",
-                            (ToolsPanelSubSetting::GlobalSearch, false) => "async/png/onboarding/terminal_intention/terminal_customize_filesearch_horizontal.png",
-                            (ToolsPanelSubSetting::WarpDrive, true) => "async/png/onboarding/terminal_intention/terminal_customize_warpdrive_vertical.png",
-                            (ToolsPanelSubSetting::WarpDrive, false) => "async/png/onboarding/terminal_intention/terminal_customize_warpdrive_horizontal.png",
-                        }
-                    }
-                }
-            }
+            },
             Some(SettingCard::CodeReview) => {
                 if is_agent {
                     match (ui.show_code_review_button, vertical) {
@@ -588,12 +367,11 @@ impl CustomizeUISlide {
         let theme = appearance.theme();
 
         if FeatureFlag::OpenWarpNewSettingsModes.is_enabled() {
-            let path =
-                Self::visual_image_path(self.selected_setting, self.hovered_chip, intention, ui);
+            let path = Self::visual_image_path(self.selected_setting, intention, ui);
             let fg_layout = match self.selected_setting {
                 None => layout::FOREGROUND_LAYOUT_DEFAULT,
                 Some(SettingCard::CodeReview) => layout::FOREGROUND_LAYOUT_CODE_REVIEW,
-                _ => layout::FOREGROUND_LAYOUT_WIDE,
+                Some(SettingCard::TabStyling) => layout::FOREGROUND_LAYOUT_WIDE,
             };
             layout::onboarding_right_panel_with_bg(path, fg_layout)
         } else {
@@ -638,7 +416,7 @@ impl View for CustomizeUISlide {
         let ui = self.model_ui_customization(app);
 
         layout::static_left(
-            || self.render_content(appearance, intention, &ui, app),
+            || self.render_content(appearance, &ui, app),
             || self.render_visual(appearance, intention, &ui),
         )
     }
@@ -648,14 +426,11 @@ impl CustomizeUISlide {
     fn select_setting_card(&mut self, card_index: usize, ctx: &mut ViewContext<Self>) {
         let card = match card_index {
             0 => SettingCard::TabStyling,
-            1 => SettingCard::ToolsPanel,
-            2 => SettingCard::CodeReview,
+            1 => SettingCard::CodeReview,
             _ => return,
         };
         // Only select — don't toggle. Clicking a different card replaces the selection.
         self.selected_setting = Some(card);
-        // Reset chip hover when switching cards.
-        self.hovered_chip = None;
         ctx.notify();
     }
 
@@ -670,8 +445,7 @@ impl OnboardingSlide for CustomizeUISlide {
     fn on_up(&mut self, ctx: &mut ViewContext<Self>) {
         // Move setting selection up
         self.selected_setting = match self.selected_setting {
-            Some(SettingCard::ToolsPanel) => Some(SettingCard::TabStyling),
-            Some(SettingCard::CodeReview) => Some(SettingCard::ToolsPanel),
+            Some(SettingCard::CodeReview) => Some(SettingCard::TabStyling),
             _ => self.selected_setting,
         };
         ctx.notify();
@@ -679,8 +453,7 @@ impl OnboardingSlide for CustomizeUISlide {
 
     fn on_down(&mut self, ctx: &mut ViewContext<Self>) {
         self.selected_setting = match self.selected_setting {
-            Some(SettingCard::TabStyling) => Some(SettingCard::ToolsPanel),
-            Some(SettingCard::ToolsPanel) => Some(SettingCard::CodeReview),
+            Some(SettingCard::TabStyling) => Some(SettingCard::CodeReview),
             None => Some(SettingCard::TabStyling),
             other => other,
         };
@@ -692,12 +465,6 @@ impl OnboardingSlide for CustomizeUISlide {
             Some(SettingCard::TabStyling) => {
                 self.onboarding_state.update(ctx, |model, ctx| {
                     model.set_use_vertical_tabs(true, ctx);
-                });
-                ctx.notify();
-            }
-            Some(SettingCard::ToolsPanel) => {
-                self.onboarding_state.update(ctx, |model, ctx| {
-                    model.set_tools_panel_enabled(true, ctx);
                 });
                 ctx.notify();
             }
@@ -716,13 +483,6 @@ impl OnboardingSlide for CustomizeUISlide {
             Some(SettingCard::TabStyling) => {
                 self.onboarding_state.update(ctx, |model, ctx| {
                     model.set_use_vertical_tabs(false, ctx);
-                });
-                ctx.notify();
-            }
-            Some(SettingCard::ToolsPanel) => {
-                self.hovered_chip = None;
-                self.onboarding_state.update(ctx, |model, ctx| {
-                    model.set_tools_panel_enabled(false, ctx);
                 });
                 ctx.notify();
             }
@@ -754,43 +514,6 @@ impl TypedActionView for CustomizeUISlide {
                 self.onboarding_state.update(ctx, |model, ctx| {
                     model.set_use_vertical_tabs(value, ctx);
                 });
-                ctx.notify();
-            }
-            CustomizeSlideAction::SetToolsPanelEnabled { enabled } => {
-                let value = *enabled;
-                if !value {
-                    self.hovered_chip = None;
-                }
-                self.onboarding_state.update(ctx, |model, ctx| {
-                    model.set_tools_panel_enabled(value, ctx);
-                });
-                ctx.notify();
-            }
-            CustomizeSlideAction::HoverToolsChip { setting } => {
-                self.hovered_chip = Some(*setting);
-                ctx.notify();
-            }
-            CustomizeSlideAction::ToggleToolsSubSetting { setting } => {
-                let setting = *setting;
-                self.onboarding_state
-                    .update(ctx, |model, ctx| match setting {
-                        ToolsPanelSubSetting::ConversationHistory => {
-                            let current = model.ui_customization().show_conversation_history;
-                            model.set_show_conversation_history(!current, ctx);
-                        }
-                        ToolsPanelSubSetting::ProjectExplorer => {
-                            let current = model.ui_customization().show_project_explorer;
-                            model.set_show_project_explorer(!current, ctx);
-                        }
-                        ToolsPanelSubSetting::GlobalSearch => {
-                            let current = model.ui_customization().show_global_search;
-                            model.set_show_global_search(!current, ctx);
-                        }
-                        ToolsPanelSubSetting::WarpDrive => {
-                            let current = model.ui_customization().show_warp_drive;
-                            model.set_show_warp_drive(!current, ctx);
-                        }
-                    });
                 ctx.notify();
             }
             CustomizeSlideAction::SetCodeReviewEnabled { enabled } => {

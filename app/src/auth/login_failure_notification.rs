@@ -15,7 +15,6 @@ const LOGIN_TROUBLESHOOTING_DOCS_URL: &str =
 pub enum LoginFailureReason {
     InvalidRedirectUrl { was_pasted: bool },
     FailedUserAuthentication,
-    FailedMintCustomToken,
     InvalidStateParameter,
     MissingStateParameter,
 }
@@ -49,11 +48,6 @@ impl LoginFailureReason {
             LoginFailureReason::FailedUserAuthentication => {
                 with_troubleshooting_text(vec![FormattedTextFragment::plain_text(
                     "Request to log in failed.",
-                )])
-            }
-            LoginFailureReason::FailedMintCustomToken => {
-                with_troubleshooting_text(vec![FormattedTextFragment::plain_text(
-                    "Request to sign up failed.",
                 )])
             }
             LoginFailureReason::InvalidStateParameter | LoginFailureReason::MissingStateParameter => {

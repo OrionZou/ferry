@@ -1516,18 +1516,6 @@ define_settings_group!(AISettings, settings: [
         description: "Whether agent-executed commands are included in command history.",
     }
 
-    // Controls whether the conversation history view appears in the tools panel.
-    show_conversation_history: ShowConversationHistory {
-        type: bool,
-        default: true,
-        supported_platforms: SupportedPlatforms::ALL,
-        sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
-        private: false,
-        toml_path: "agents.warp_agent.other.show_conversation_history",
-        description: "Whether conversation history appears in the tools panel.",
-    }
-
-
     // Controls whether agent notifications (mailbox button, toasts, notification items) are shown.
     show_agent_notifications: ShowAgentNotifications {
         type: bool,

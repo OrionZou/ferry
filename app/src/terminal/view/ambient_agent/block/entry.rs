@@ -65,10 +65,9 @@ impl AmbientAgentEntryBlock {
         let agent_conversations_model = AgentConversationsModel::handle(ctx);
         ctx.subscribe_to_model(&agent_conversations_model, |_, _, event, ctx| match event {
             AgentConversationsModelEvent::ConversationsLoaded
-            | AgentConversationsModelEvent::NewTasksReceived
             | AgentConversationsModelEvent::TasksUpdated
-            | AgentConversationsModelEvent::ConversationUpdated { .. } => ctx.notify(),
-            AgentConversationsModelEvent::ConversationArtifactsUpdated { .. } => {}
+            | AgentConversationsModelEvent::ConversationUpdated => ctx.notify(),
+            AgentConversationsModelEvent::ConversationArtifactsUpdated => {}
         });
 
         Self {

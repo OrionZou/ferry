@@ -54,7 +54,6 @@ pub enum AgentToolbarItemKind {
     ContextWindowUsage,
 
     // CLI agent only
-    FileExplorer,
     RichInput,
 
     // Both
@@ -85,9 +84,7 @@ impl AgentToolbarItemKind {
             | Self::ContextWindowUsage
             | Self::FastForwardToggle
             | Self::HandoffToCloud => ToolbarAvailability::AgentViewOnly,
-            Self::FileExplorer | Self::RichInput | Self::Settings => {
-                ToolbarAvailability::CLIAgentOnly
-            }
+            Self::RichInput | Self::Settings => ToolbarAvailability::CLIAgentOnly,
         }
     }
 
@@ -100,7 +97,7 @@ impl AgentToolbarItemKind {
         is_cloud_mode: bool,
     ) -> bool {
         match self {
-            Self::Settings | Self::ShareSession | Self::FileExplorer => !status.is_viewer(),
+            Self::Settings | Self::ShareSession => !status.is_viewer(),
             Self::FileAttach => !status.is_viewer() || is_cloud_mode,
             Self::FastForwardToggle => !status.is_viewer() || status.is_executor(),
             // Handoff is host-initiated; viewers cannot hand off another user's conversation.
@@ -122,7 +119,6 @@ impl AgentToolbarItemKind {
             Self::VoiceInput => "Voice Input",
             Self::FileAttach => "Attach File",
             Self::ContextWindowUsage => "Context Usage",
-            Self::FileExplorer => "File Explorer",
             Self::RichInput => "Rich Input",
             Self::ShareSession => "/remote-control",
             Self::Settings => "Settings",
@@ -139,7 +135,6 @@ impl AgentToolbarItemKind {
             Self::VoiceInput => Some(Icon::Microphone),
             Self::FileAttach => Some(Icon::Plus),
             Self::ContextWindowUsage => Some(Icon::ConversationContext0),
-            Self::FileExplorer => Some(Icon::FileCopy),
             Self::RichInput => Some(Icon::TextInput),
             Self::ShareSession => Some(Icon::Phone01),
             Self::Settings => Some(Icon::Settings),
@@ -164,7 +159,6 @@ impl AgentToolbarItemKind {
             | Self::FastForwardToggle
             | Self::HandoffToCloud
             | Self::ShareSession
-            | Self::FileExplorer
             | Self::RichInput
             | Self::Settings => false,
         }
@@ -271,7 +265,6 @@ impl AgentToolbarItemKind {
         {
             items.push(Self::ShareSession);
         }
-        items.push(Self::FileExplorer);
         if FeatureFlag::CLIAgentRichInput.is_enabled() {
             items.push(Self::RichInput);
         }
@@ -294,7 +287,6 @@ impl AgentToolbarItemKind {
             .map(Self::ContextChip)
             .collect();
         items.extend([
-            Self::FileExplorer,
             Self::RichInput,
             Self::FileAttach,
             Self::VoiceInput,

@@ -405,10 +405,6 @@ pub enum SurfaceCommand {
     #[command(subcommand)]
     Keybindings(SurfaceOpenCommand),
 
-    /// Open or toggle Warp Drive.
-    #[command(subcommand)]
-    WarpDrive(SurfaceOpenToggleCommand),
-
     /// Toggle the resource center.
     #[command(subcommand)]
     ResourceCenter(SurfaceToggleCommand),
@@ -421,22 +417,6 @@ pub enum SurfaceCommand {
     #[command(subcommand)]
     CodeReview(SurfaceOpenToggleCommand),
 
-    /// Open the project explorer.
-    #[command(subcommand)]
-    ProjectExplorer(SurfaceOpenCommand),
-
-    /// Open global search.
-    #[command(subcommand)]
-    GlobalSearch(SurfaceOpenCommand),
-
-    /// Open the conversation list.
-    #[command(subcommand)]
-    ConversationList(SurfaceOpenCommand),
-
-    /// Toggle the left panel.
-    #[command(subcommand)]
-    LeftPanel(SurfaceToggleCommand),
-
     /// Toggle the right panel.
     #[command(subcommand)]
     RightPanel(SurfaceToggleCommand),
@@ -444,10 +424,6 @@ pub enum SurfaceCommand {
     /// Open or toggle vertical tabs.
     #[command(subcommand)]
     VerticalTabs(SurfaceOpenToggleCommand),
-
-    /// Open agent management.
-    #[command(subcommand)]
-    AgentManagement(SurfaceOpenCommand),
 }
 
 #[derive(Debug, Clone, Subcommand)]

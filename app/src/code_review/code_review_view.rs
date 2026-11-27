@@ -2928,10 +2928,7 @@ impl CodeReviewView {
             }) => Self::render_wsl_state(appearance, open_repo_button()),
             None
             | Some(GitSessionState {
-                enablement:
-                    CodingPanelEnablementState::Enabled
-                    | CodingPanelEnablementState::PendingRemoteSession
-                    | CodingPanelEnablementState::Disabled,
+                enablement: CodingPanelEnablementState::Enabled,
             }) => Self::render_not_repo_state(appearance, open_repo_button()),
         }
     }

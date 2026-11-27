@@ -20,8 +20,6 @@ integration_tests! {
     test_unescaped_prompt_bootstraps,
     test_unnecessary_resizes,
     test_removing_tabs_out_of_order,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_suggestions_menu_positioning,
     test_open_and_close_theme_creator_modal,
     #[ignore = "Affected by agent_view feature flag UI changes"]
     test_click_on_prompt_to_focus_input,
@@ -189,8 +187,6 @@ integration_tests! {
     #[ignore]
     test_ask_warp_ai_keybinding_for_selected_block,
 
-    test_create_folder_from_command_palette,
-
     test_tab_behavior_setting,
 
     test_private_public_settings_routing_with_flag_enabled,
@@ -316,21 +312,6 @@ integration_tests! {
     test_rule_update,
     test_rule_pane_opening,
     test_undo_close_stack_timeout_cleanup,
-
-    test_file_tree_opens_files_in_warp,
-    test_file_tree_open_in_new_pane,
-    test_file_tree_open_in_new_tab,
-    test_file_tree_keyboard_navigation,
-    test_file_tree_non_openable_files,
-    test_file_tree_nested_file_opening,
-
-    // Go to Line tests
-    test_goto_line_dialog_open_close,
-    test_goto_line_jumps_to_line,
-    test_goto_line_with_column,
-    test_goto_line_clamps_out_of_range,
-    test_code_editor_line_numbers_default_to_absolute,
-    test_code_editor_relative_line_numbers_follow_cursor,
 
     // Keyboard protocol tests
     test_keyboard_protocol_disabled_shift_enter,

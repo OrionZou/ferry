@@ -3,7 +3,6 @@ use settings::Setting as _;
 use warpui::{AppContext, SingletonEntity};
 
 use crate::features::FeatureFlag;
-use crate::settings::AISettings;
 use crate::ui_components::icons::Icon;
 use crate::workspace::tab_settings::TabSettings;
 
@@ -26,30 +25,21 @@ use crate::workspace::tab_settings::TabSettings;
 #[schemars(rename_all = "snake_case")]
 pub enum HeaderToolbarItemKind {
     TabsPanel,
-    ToolsPanel,
-    AgentManagement,
     CodeReview,
-    NotificationsMailbox,
 }
 
 impl HeaderToolbarItemKind {
     pub fn display_label(&self) -> &'static str {
         match self {
             Self::TabsPanel => "Tabs Panel",
-            Self::ToolsPanel => "Tools Panel",
-            Self::AgentManagement => "Agent Management",
             Self::CodeReview => "Code Review",
-            Self::NotificationsMailbox => "Notifications",
         }
     }
 
     pub fn icon(&self) -> Icon {
         match self {
             Self::TabsPanel => Icon::Menu,
-            Self::ToolsPanel => Icon::Tool2,
-            Self::AgentManagement => Icon::Grid,
             Self::CodeReview => Icon::Diff,
-            Self::NotificationsMailbox => Icon::Inbox,
         }
     }
 
@@ -62,14 +52,7 @@ impl HeaderToolbarItemKind {
                 FeatureFlag::VerticalTabs.is_enabled()
                     && *TabSettings::as_ref(app).use_vertical_tabs
             }
-            // The tools panel and the agent management view are not part of this build.
-            Self::ToolsPanel | Self::AgentManagement => false,
             Self::CodeReview => cfg!(feature = "local_fs"),
-            // The mailbox only holds agent notifications, so it has nothing to show without AI.
-            Self::NotificationsMailbox => {
-                FeatureFlag::HOANotifications.is_enabled()
-                    && AISettings::as_ref(app).is_any_ai_enabled(app)
-            }
         }
     }
 
@@ -81,15 +64,8 @@ impl HeaderToolbarItemKind {
         }
         match self {
             Self::CodeReview => *TabSettings::as_ref(app).show_code_review_button.value(),
-            Self::NotificationsMailbox => *AISettings::as_ref(app).show_agent_notifications,
-            _ => true,
+            Self::TabsPanel => true,
         }
-    }
-
-    /// Whether this item opens a side panel (as opposed to replacing the content
-    /// area or opening a popover).
-    pub fn is_panel(&self) -> bool {
-        matches!(self, Self::TabsPanel | Self::ToolsPanel | Self::CodeReview)
     }
 
     pub fn default_left() -> Vec<Self> {
@@ -97,17 +73,11 @@ impl HeaderToolbarItemKind {
     }
 
     pub fn default_right() -> Vec<Self> {
-        vec![Self::CodeReview, Self::NotificationsMailbox]
+        vec![Self::CodeReview]
     }
 
     /// All toolbar item variants (availability filtering is done at the call site).
     pub fn all_items() -> Vec<Self> {
-        vec![
-            Self::TabsPanel,
-            Self::ToolsPanel,
-            Self::AgentManagement,
-            Self::CodeReview,
-            Self::NotificationsMailbox,
-        ]
+        vec![Self::TabsPanel, Self::CodeReview]
     }
 }

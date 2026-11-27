@@ -403,9 +403,6 @@ pub enum FeatureFlag {
     /// Enables saving code review pane changes
     CodeReviewSaveChanges,
 
-    /// Enables the file tree (with an entrypoint through code mode).
-    FileTree,
-
     /// Enables ignoring input suggestions.
     AllowIgnoringInputSuggestions,
 
@@ -516,9 +513,6 @@ pub enum FeatureFlag {
     /// breakdown in the conversation usage card.
     ContextWindowUsageBreakdown,
 
-    /// Enables global search
-    GlobalSearch,
-
     /// Enables embedded code review comments.
     EmbeddedCodeReviewComments,
 
@@ -530,9 +524,6 @@ pub enum FeatureFlag {
 
     /// Agent Management View.
     AgentManagementView,
-
-    /// Agent Management Details View - enables new details panel on card click.
-    AgentManagementDetailsView,
 
     /// Enables scheduled ambient agents.
     ScheduledAmbientAgents,
@@ -594,9 +585,6 @@ pub enum FeatureFlag {
 
     /// Enables real-time communication updates for ambient agent tasks.
     AmbientAgentsRTC,
-
-    // Enables a side panel conversation list view for AgentView mode.
-    AgentViewConversationListView,
 
     /// When enabled, the server will use message replacement + retroactive subtasks for
     /// summarization.
@@ -1064,7 +1052,6 @@ impl FeatureFlag {
             CreateEnvironmentSlashCommand => Some(
                 "Enables the /create environment slash command for setting up Warp Environments with custom configurations.",
             ),
-            GlobalSearch => Some("Enables global search in the left panel"),
             BlocklistMarkdownTableRendering => {
                 Some("Enables rendering markdown tables inline in AI block list responses.")
             }

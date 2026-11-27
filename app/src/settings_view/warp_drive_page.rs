@@ -231,7 +231,7 @@ impl SettingsWidget for WarpDriveToggleWidget {
     type View = WarpDriveSettingsPageView;
 
     fn search_terms(&self) -> &str {
-        "warp drive tools panel command palette search workflows prompts notebooks environment variables"
+        "warp drive command palette search workflows prompts notebooks environment variables"
     }
 
     fn render(

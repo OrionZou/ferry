@@ -170,7 +170,6 @@ fn register_tests() -> HashMap<&'static str, BoxedBuilderFn> {
     register_test!(test_long_running_block_height_updated);
     register_test!(test_unnecessary_resizes);
     register_test!(test_open_and_close_settings);
-    register_test!(test_suggestions_menu_positioning);
     register_test!(test_open_and_close_theme_creator_modal);
     register_test!(test_removing_tabs_out_of_order);
     register_test!(test_ctrl_c);
@@ -321,8 +320,6 @@ fn register_tests() -> HashMap<&'static str, BoxedBuilderFn> {
     register_test!(test_can_auto_bootstrap);
 
     register_test!(test_ask_warp_ai_keybinding_for_selected_block);
-    register_test!(test_create_folder_from_command_palette);
-
     register_test!(test_tab_behavior_setting);
 
     register_test!(test_private_public_settings_routing_with_flag_enabled);
@@ -439,22 +436,6 @@ fn register_tests() -> HashMap<&'static str, BoxedBuilderFn> {
     register_test!(test_rule_update);
     register_test!(test_rule_pane_opening);
     register_test!(test_undo_close_stack_timeout_cleanup);
-
-    // File tree tests
-    register_test!(test_file_tree_opens_files_in_warp);
-    register_test!(test_file_tree_open_in_new_pane);
-    register_test!(test_file_tree_open_in_new_tab);
-    register_test!(test_file_tree_keyboard_navigation);
-    register_test!(test_file_tree_non_openable_files);
-    register_test!(test_file_tree_nested_file_opening);
-
-    // Go to Line tests
-    register_test!(test_goto_line_dialog_open_close);
-    register_test!(test_goto_line_jumps_to_line);
-    register_test!(test_goto_line_with_column);
-    register_test!(test_goto_line_clamps_out_of_range);
-    register_test!(test_code_editor_line_numbers_default_to_absolute);
-    register_test!(test_code_editor_relative_line_numbers_follow_cursor);
 
     // Keyboard protocol tests
     register_test!(test_keyboard_protocol_disabled_shift_enter);

@@ -89,8 +89,7 @@ use crate::settings::{
     NaturalLanguageAutosuggestionsEnabled, OrchestrationMessageDisplayMode, PromptSubmissionMode,
     RuleSuggestionsEnabled, SharedBlockTitleGenerationEnabled, ShouldRenderCLIAgentToolbar,
     ShouldRenderUseAgentToolbarForUserCommands, ShouldShowOzUpdatesInZeroState, ShowAgentTips,
-    ShowConversationHistory, ShowHintText, ThinkingDisplayMode, VoiceInputEnabled,
-    WarpDriveContextEnabled,
+    ShowHintText, ThinkingDisplayMode, VoiceInputEnabled, WarpDriveContextEnabled,
 };
 use crate::terminal::session_settings::{SessionSettings, SessionSettingsChangedEvent};
 use crate::terminal::CLIAgent;
@@ -502,15 +501,6 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
                 )),
                 &(context.clone() & id!(flags::IS_ANY_AI_ENABLED)),
                 flags::INCLUDE_AGENT_COMMANDS_IN_HISTORY_FLAG,
-            )
-            .with_group(bindings::BindingGroup::WarpAi),
-            ToggleSettingActionPair::new(
-                "conversation history in tools panel",
-                builder(SettingsAction::AI(
-                    AISettingsPageAction::ToggleShowConversationHistory,
-                )),
-                &(context.clone() & id!(flags::IS_ANY_AI_ENABLED)),
-                flags::SHOW_CONVERSATION_HISTORY,
             )
             .with_group(bindings::BindingGroup::WarpAi),
             ToggleSettingActionPair::new(
@@ -3261,7 +3251,6 @@ pub enum AISettingsPageAction {
     ToggleCloudHandoff,
     ToggleAmpersandHandoff,
     ToggleAutoHandoffOnSleep,
-    ToggleShowConversationHistory,
     ToggleAutoToggleRichInput,
     ToggleAutoOpenRichInputOnCLIAgentStart,
     ToggleAutoDismissRichInputAfterSubmit,
@@ -4024,14 +4013,6 @@ impl TypedActionView for AISettingsPageView {
                     },
                     ctx
                 );
-                ctx.notify();
-            }
-            AISettingsPageAction::ToggleShowConversationHistory => {
-                AISettings::handle(ctx).update(ctx, |settings, ctx| {
-                    report_if_error!(settings
-                        .show_conversation_history
-                        .toggle_and_save_value(ctx));
-                });
                 ctx.notify();
             }
             AISettingsPageAction::OpenAddCustomEndpointModal => {
@@ -6759,7 +6740,6 @@ impl SettingsWidget for VoiceWidget {
 struct OtherAIWidget {
     show_oz_updates_in_zero_state_toggle: SwitchStateHandle,
     use_agent_footer_toggle: SwitchStateHandle,
-    show_conversation_history_toggle: SwitchStateHandle,
 }
 
 impl OtherAIWidget {
@@ -6918,16 +6898,6 @@ impl SettingsWidget for OtherAIWidget {
 
             column.add_child(agent_view_column.finish());
         }
-
-        column.add_child(render_ai_setting_toggle::<ShowConversationHistory>(
-            "Show conversation history in tools panel",
-            AISettingsPageAction::ToggleShowConversationHistory,
-            *ai_settings.show_conversation_history,
-            is_toggleable,
-            self.show_conversation_history_toggle.clone(),
-            &view.local_only_icon_tooltip_states,
-            app,
-        ));
 
         column.add_child(render_dropdown_item(
             appearance,

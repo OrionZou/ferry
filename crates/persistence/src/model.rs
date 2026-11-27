@@ -335,10 +335,7 @@ pub struct NewWindow {
     pub universal_search_width: Option<f32>,
     pub warp_ai_width: Option<f32>,
     pub voltron_width: Option<f32>,
-    pub warp_drive_index_width: Option<f32>,
     pub fullscreen_state: i32,
-    pub agent_management_filters: Option<String>,
-    pub left_panel_open: Option<bool>,
     pub vertical_tabs_panel_open: Option<bool>,
 }
 
@@ -1515,7 +1512,6 @@ mod tests;
 #[diesel(table_name = panels)]
 pub struct NewPanel {
     pub tab_id: i32,
-    pub left_panel: Option<String>,
     pub right_panel: Option<String>,
 }
 

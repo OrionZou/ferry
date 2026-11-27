@@ -89,8 +89,9 @@ pub enum TipAction {
     AiCommandSearch,
     SaveNewLaunchConfig,
     WarpAI,
-    // This toggles Warp Drive rather than opening it. This enum can't directly be
-    // renamed because we serialize it into the welcome tips.
+    // Note that this item is no longer in any section: the Warp Drive panel it pointed at
+    // has been removed. We are leaving it in this enum because we serialize it into the
+    // welcome tips, so old clients will have this value in their user defaults.
     OpenWarpDrive,
     Changelog,
     // Note that this item has been deprecated from the UI and is not in any section.

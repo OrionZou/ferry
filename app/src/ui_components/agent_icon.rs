@@ -12,10 +12,7 @@ use warp_cli::agent::Harness;
 use warpui::{AppContext, SingletonEntity};
 
 use crate::ai::agent::conversation::ConversationStatus;
-use crate::ai::agent_conversations_model::{
-    AgentConversationEntry, AgentConversationProvenance, AgentConversationsModel,
-    AgentRunDisplayStatus,
-};
+use crate::ai::agent_conversations_model::{AgentConversationsModel, AgentRunDisplayStatus};
 use crate::terminal::cli_agent_sessions::CLIAgentSessionsModel;
 use crate::terminal::view::TerminalView;
 use crate::terminal::CLIAgent;
@@ -87,20 +84,6 @@ pub(crate) fn terminal_view_agent_icon_variant(
             .is_some(),
     };
     agent_icon_variant_from_terminal_inputs(&inputs)
-}
-
-pub(crate) fn agent_conversation_entry_icon_variant(
-    entry: &AgentConversationEntry,
-) -> IconWithStatusVariant {
-    let status = entry.display.status.to_conversation_status();
-    let is_ambient = matches!(entry.provenance, AgentConversationProvenance::AmbientRun)
-        || entry.backing.has_ambient_run
-        || entry.identity.ambient_agent_task_id.is_some();
-    agent_icon_variant_for_run(
-        entry.display.harness.unwrap_or(Harness::Oz),
-        status,
-        is_ambient,
-    )
 }
 
 /// Primitive inputs to the terminal-view waterfall, gathered once from the live

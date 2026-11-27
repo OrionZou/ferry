@@ -1,9 +1,17 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use serde::Deserialize as _;
+use serde_json::Value;
 use settings::macros::define_settings_group;
 use settings::{RespectUserSyncSetting, SupportedPlatforms, SyncToCloud};
+use settings_value::SettingsValue;
 use warp_core::ui::theme::AnsiColorIdentifier;
+
+use super::header_toolbar_item::HeaderToolbarItemKind;
+
+const HEADER_TOOLBAR_DEFAULT_FILE_NAME: &str = "default";
+const HEADER_TOOLBAR_CUSTOM_FILE_NAME: &str = "custom";
 
 #[derive(
     Default,
@@ -234,15 +242,7 @@ pub fn canonical_directory_key(path: &Path) -> String {
 }
 
 #[derive(
-    Clone,
-    Debug,
-    Default,
-    serde::Serialize,
-    serde::Deserialize,
-    PartialEq,
-    Eq,
-    schemars::JsonSchema,
-    settings_value::SettingsValue,
+    Clone, Debug, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq, schemars::JsonSchema,
 )]
 #[schemars(
     description = "Configuration for the header toolbar chips in the vertical tab panel header.",
@@ -252,29 +252,88 @@ pub enum HeaderToolbarChipSelection {
     #[default]
     Default,
     Custom {
-        left: Vec<super::header_toolbar_item::HeaderToolbarItemKind>,
-        right: Vec<super::header_toolbar_item::HeaderToolbarItemKind>,
+        #[serde(deserialize_with = "deserialize_known_header_toolbar_items")]
+        left: Vec<HeaderToolbarItemKind>,
+        #[serde(deserialize_with = "deserialize_known_header_toolbar_items")]
+        right: Vec<HeaderToolbarItemKind>,
     },
 }
 
+/// Deserializes a list of header toolbar items, dropping values this build doesn't know
+/// (configurations saved by older builds may contain items that no longer exist).
+fn deserialize_known_header_toolbar_items<'de, D>(
+    deserializer: D,
+) -> Result<Vec<HeaderToolbarItemKind>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let values = Vec::<Value>::deserialize(deserializer)?;
+    Ok(values
+        .into_iter()
+        .filter_map(|value| serde_json::from_value(value).ok())
+        .collect())
+}
+
+/// Reads a list of header toolbar items from the settings file, dropping values this build
+/// doesn't know. Returns `None` if `value` isn't a list.
+fn known_header_toolbar_items_from_file_value(value: &Value) -> Option<Vec<HeaderToolbarItemKind>> {
+    Some(
+        value
+            .as_array()?
+            .iter()
+            .filter_map(HeaderToolbarItemKind::from_file_value)
+            .collect(),
+    )
+}
+
+impl SettingsValue for HeaderToolbarChipSelection {
+    fn to_file_value(&self) -> Value {
+        match self {
+            Self::Default => Value::String(HEADER_TOOLBAR_DEFAULT_FILE_NAME.to_owned()),
+            Self::Custom { left, right } => serde_json::json!({
+                HEADER_TOOLBAR_CUSTOM_FILE_NAME: {
+                    "left": left.to_file_value(),
+                    "right": right.to_file_value(),
+                }
+            }),
+        }
+    }
+
+    fn from_file_value(value: &Value) -> Option<Self> {
+        match value {
+            Value::String(name) if name == HEADER_TOOLBAR_DEFAULT_FILE_NAME => Some(Self::Default),
+            Value::Object(object) => {
+                let custom = object.get(HEADER_TOOLBAR_CUSTOM_FILE_NAME)?.as_object()?;
+                Some(Self::Custom {
+                    left: known_header_toolbar_items_from_file_value(custom.get("left")?)?,
+                    right: known_header_toolbar_items_from_file_value(custom.get("right")?)?,
+                })
+            }
+            Value::String(_)
+            | Value::Null
+            | Value::Bool(_)
+            | Value::Number(_)
+            | Value::Array(_) => None,
+        }
+    }
+}
+
 impl HeaderToolbarChipSelection {
-    pub fn left_items(&self) -> Vec<super::header_toolbar_item::HeaderToolbarItemKind> {
-        use super::header_toolbar_item::HeaderToolbarItemKind;
+    pub fn left_items(&self) -> Vec<HeaderToolbarItemKind> {
         match self {
             Self::Default => HeaderToolbarItemKind::default_left(),
             Self::Custom { left, .. } => left.clone(),
         }
     }
 
-    pub fn right_items(&self) -> Vec<super::header_toolbar_item::HeaderToolbarItemKind> {
-        use super::header_toolbar_item::HeaderToolbarItemKind;
+    pub fn right_items(&self) -> Vec<HeaderToolbarItemKind> {
         match self {
             Self::Default => HeaderToolbarItemKind::default_right(),
             Self::Custom { right, .. } => right.clone(),
         }
     }
 
-    pub fn contains_item(&self, item: &super::header_toolbar_item::HeaderToolbarItemKind) -> bool {
+    pub fn contains_item(&self, item: &HeaderToolbarItemKind) -> bool {
         self.left_items().contains(item) || self.right_items().contains(item)
     }
 }

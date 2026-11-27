@@ -105,20 +105,13 @@ impl LocalControlBridge {
             | ActionKind::SurfaceCommandSearchOpen
             | ActionKind::SurfaceThemePickerOpen
             | ActionKind::SurfaceKeybindingsOpen
-            | ActionKind::SurfaceWarpDriveOpen
-            | ActionKind::SurfaceWarpDriveToggle
             | ActionKind::SurfaceResourceCenterToggle
             | ActionKind::SurfaceAiAssistantToggle
             | ActionKind::SurfaceCodeReviewOpen
             | ActionKind::SurfaceCodeReviewToggle
-            | ActionKind::SurfaceProjectExplorerOpen
-            | ActionKind::SurfaceGlobalSearchOpen
-            | ActionKind::SurfaceConversationListOpen
-            | ActionKind::SurfaceLeftPanelToggle
             | ActionKind::SurfaceRightPanelToggle
             | ActionKind::SurfaceVerticalTabsOpen
             | ActionKind::SurfaceVerticalTabsToggle
-            | ActionKind::SurfaceAgentManagementOpen
             | ActionKind::FileOpen => app_state::handle(
                 &self.instance_id,
                 request.action.kind,

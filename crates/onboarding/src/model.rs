@@ -12,10 +12,6 @@ use crate::OnboardingIntention;
 #[derive(Clone, Debug)]
 pub struct UICustomizationSettings {
     pub use_vertical_tabs: bool,
-    pub show_conversation_history: bool,
-    pub show_project_explorer: bool,
-    pub show_global_search: bool,
-    pub show_warp_drive: bool,
     pub show_code_review_button: bool,
 }
 
@@ -24,10 +20,6 @@ impl UICustomizationSettings {
     pub fn agent_defaults() -> Self {
         Self {
             use_vertical_tabs: true,
-            show_conversation_history: true,
-            show_project_explorer: true,
-            show_global_search: true,
-            show_warp_drive: true,
             show_code_review_button: true,
         }
     }
@@ -36,23 +28,8 @@ impl UICustomizationSettings {
     pub fn terminal_defaults() -> Self {
         Self {
             use_vertical_tabs: false,
-            show_conversation_history: false,
-            show_project_explorer: false,
-            show_global_search: false,
-            show_warp_drive: false,
             show_code_review_button: false,
         }
-    }
-
-    /// Returns true if any tools-panel sub-setting visible for the given
-    /// intention is enabled. In terminal mode the conversation-history chip is
-    /// hidden, so it does not count.
-    pub fn tools_panel_enabled(&self, intention: &OnboardingIntention) -> bool {
-        let conversation_visible = matches!(intention, OnboardingIntention::AgentDrivenDevelopment);
-        (conversation_visible && self.show_conversation_history)
-            || self.show_project_explorer
-            || self.show_global_search
-            || self.show_warp_drive
     }
 }
 
@@ -93,20 +70,12 @@ impl SelectedSettings {
         }
     }
 
+    /// Whether the selected intention uses Warp Drive. Onboarding no longer
+    /// offers a Warp Drive choice, so this is the intention's default.
     pub fn is_warp_drive_enabled(&self) -> bool {
         match self {
-            SelectedSettings::AgentDrivenDevelopment {
-                ui_customization, ..
-            } => ui_customization
-                .as_ref()
-                .map(|ui| ui.show_warp_drive)
-                .unwrap_or(true),
-            SelectedSettings::Terminal {
-                ui_customization, ..
-            } => ui_customization
-                .as_ref()
-                .map(|ui| ui.show_warp_drive)
-                .unwrap_or(false),
+            SelectedSettings::AgentDrivenDevelopment { .. } => true,
+            SelectedSettings::Terminal { .. } => false,
         }
     }
 }
@@ -432,85 +401,6 @@ impl OnboardingStateModel {
             ctx
         );
         self.ui_customization.use_vertical_tabs = value;
-        ctx.notify();
-    }
-
-    pub(crate) fn set_tools_panel_enabled(&mut self, enabled: bool, ctx: &mut ModelContext<Self>) {
-        send_telemetry_from_ctx!(
-            OnboardingEvent::SettingChanged {
-                setting: "tools_panel".to_string(),
-                value: if enabled { "enabled" } else { "disabled" }.to_string(),
-            },
-            ctx
-        );
-        self.ui_customization.show_conversation_history = enabled;
-        self.ui_customization.show_project_explorer = enabled;
-        self.ui_customization.show_global_search = enabled;
-        self.ui_customization.show_warp_drive = enabled;
-        ctx.notify();
-    }
-
-    pub(crate) fn set_show_conversation_history(
-        &mut self,
-        value: bool,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        if self.ui_customization.show_conversation_history == value {
-            return;
-        }
-        send_telemetry_from_ctx!(
-            OnboardingEvent::SettingChanged {
-                setting: "conversation_history".to_string(),
-                value: value.to_string(),
-            },
-            ctx
-        );
-        self.ui_customization.show_conversation_history = value;
-        ctx.notify();
-    }
-
-    pub(crate) fn set_show_project_explorer(&mut self, value: bool, ctx: &mut ModelContext<Self>) {
-        if self.ui_customization.show_project_explorer == value {
-            return;
-        }
-        send_telemetry_from_ctx!(
-            OnboardingEvent::SettingChanged {
-                setting: "project_explorer".to_string(),
-                value: value.to_string(),
-            },
-            ctx
-        );
-        self.ui_customization.show_project_explorer = value;
-        ctx.notify();
-    }
-
-    pub(crate) fn set_show_global_search(&mut self, value: bool, ctx: &mut ModelContext<Self>) {
-        if self.ui_customization.show_global_search == value {
-            return;
-        }
-        send_telemetry_from_ctx!(
-            OnboardingEvent::SettingChanged {
-                setting: "global_search".to_string(),
-                value: value.to_string(),
-            },
-            ctx
-        );
-        self.ui_customization.show_global_search = value;
-        ctx.notify();
-    }
-
-    pub(crate) fn set_show_warp_drive(&mut self, value: bool, ctx: &mut ModelContext<Self>) {
-        if self.ui_customization.show_warp_drive == value {
-            return;
-        }
-        send_telemetry_from_ctx!(
-            OnboardingEvent::SettingChanged {
-                setting: "warp_drive".to_string(),
-                value: value.to_string(),
-            },
-            ctx
-        );
-        self.ui_customization.show_warp_drive = value;
         ctx.notify();
     }
 
