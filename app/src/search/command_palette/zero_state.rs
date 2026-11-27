@@ -14,7 +14,6 @@ use crate::appearance::Appearance;
 use crate::drive::settings::WarpDriveSettings;
 use crate::search::command_palette::FilterChipRenderer;
 use crate::search::QueryFilter;
-use crate::settings::AISettings;
 use crate::workspace::Workspace;
 
 /// A zero-state view for the command palette.
@@ -86,11 +85,6 @@ impl ZeroState {
         let mut valid_filters = vec![];
         if show_warp_drive {
             valid_filters.push(QueryFilter::Workflows);
-            if FeatureFlag::AgentModeWorkflows.is_enabled()
-                && AISettings::as_ref(app).is_any_ai_enabled(app)
-            {
-                valid_filters.push(QueryFilter::AgentModeWorkflows);
-            }
             valid_filters.push(QueryFilter::Notebooks);
 
             valid_filters.push(QueryFilter::EnvironmentVariables);
@@ -116,10 +110,6 @@ impl ZeroState {
 
         if ContextFlag::LaunchConfigurations.is_enabled() {
             valid_filters.push(QueryFilter::LaunchConfigurations);
-        }
-
-        if AISettings::as_ref(app).is_any_ai_enabled(app) {
-            valid_filters.push(QueryFilter::Conversations);
         }
 
         valid_filters.into_iter()

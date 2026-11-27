@@ -95,7 +95,6 @@ impl SuggestedAgentModeWorkflowModal {
                     Some(workflow_and_id.workflow.prompt.clone()),
                     owner,
                     None,
-                    true,
                     workflow_and_id.sync_id,
                     ctx,
                 );

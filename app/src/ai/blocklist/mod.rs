@@ -17,6 +17,7 @@ pub(super) use controller::RequestInput;
 pub mod history_model;
 pub mod inline_action;
 mod input_model;
+pub(crate) mod link_detection;
 mod permissions;
 mod persistence;
 pub mod prompt;
@@ -70,9 +71,9 @@ pub(crate) use passive_suggestions::{
     MaaPassiveSuggestionsModel, PassiveSuggestionsModels,
 };
 pub use permissions::{BlocklistAIPermissions, CommandExecutionPermissionAllowedReason};
+pub(crate) use persistence::PersistedAIInput;
 #[cfg_attr(target_family = "wasm", allow(unused))]
 pub(crate) use persistence::PersistedAIInputType;
-pub(crate) use persistence::{PersistedAIInput, SerializedBlockListItem};
 pub(crate) use queued_query::{
     is_lrc_auto_queue_active, AutofireAction, QueuedQuery, QueuedQueryEvent, QueuedQueryId,
     QueuedQueryModel, QueuedQueryOrigin,
@@ -87,3 +88,4 @@ pub(crate) use view_util::{
 };
 
 pub use crate::ai::blocklist::block::{secret_redaction, AIBlockResponseRating, TextLocation};
+pub(crate) use crate::terminal::model::block::SerializedBlockListItem;

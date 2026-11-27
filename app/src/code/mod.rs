@@ -41,24 +41,6 @@ pub enum ImmediateSaveError {
     RemoteDisconnected,
 }
 
-/// Trait to determine whether we should show the comment editor based on state held
-/// by the parent of the [`CodeEditorView`].
-pub trait ShowCommentEditorProvider: Debug + 'static {
-    /// Returns whether the comment editor should be shown given the location of the line where
-    /// the editor would be shown.
-    #[cfg_attr(not(feature = "local_fs"), allow(dead_code))]
-    fn should_show_comment_editor(&self, editor_line_location: RectF, app: &AppContext) -> bool;
-}
-
-#[derive(Debug)]
-struct NoopCommentEditorProvider;
-
-impl ShowCommentEditorProvider for NoopCommentEditorProvider {
-    fn should_show_comment_editor(&self, _editor_line_location: RectF, _app: &AppContext) -> bool {
-        false
-    }
-}
-
 /// Trait to determine whether we should show the find references card based on state held
 /// by the parent of the [`CodeEditorView`].
 pub trait ShowFindReferencesCardProvider: Debug + 'static {
@@ -109,6 +91,7 @@ mod icon;
 
 pub mod active_file;
 pub mod opened_files;
+pub mod persisted_workspace;
 pub use icon::icon_from_file_path;
 
 #[cfg_attr(not(target_family = "wasm"), path = "view.rs")]

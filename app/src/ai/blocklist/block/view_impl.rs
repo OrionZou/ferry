@@ -68,6 +68,7 @@ use crate::ai::blocklist::block::view_impl::header::{
 use crate::ai::blocklist::block::{DetectedLinksState, RICH_CONTENT_LINK_FIRST_CHAR_POSITION_ID};
 use crate::ai::blocklist::history_model::BlocklistAIHistoryModel;
 use crate::ai::blocklist::inline_action::inline_action_icons::icon_size;
+use crate::ai::blocklist::link_detection::DetectedLinkType;
 use crate::ai::blocklist::model::AIBlockModelHelper;
 use crate::appearance::Appearance;
 use crate::cloud_object::model::persistence::CloudModel;
@@ -84,7 +85,6 @@ use crate::terminal::view::TerminalAction;
 use crate::terminal::TerminalView;
 use crate::ui_components::blended_colors;
 use crate::ui_components::icons::Icon;
-use crate::util::link_detection::DetectedLinkType;
 use crate::util::truncation::truncate_from_end;
 use crate::view_components::dropdown::DropdownItemAction;
 use crate::workspace::WorkspaceAction;
@@ -772,7 +772,7 @@ where
                                     ctx.dispatch_typed_action(
                                         WorkspaceAction::ShowSettingsPageWithSearch {
                                             search_query: "Autonomy".to_string(),
-                                            section: Some(SettingsSection::AI),
+                                            section: None,
                                         },
                                     );
                                 })),
@@ -847,7 +847,7 @@ pub fn render_autonomy_checkbox_setting_speedbump_footer(
                                 ctx.dispatch_typed_action(
                                     WorkspaceAction::ShowSettingsPageWithSearch {
                                         search_query: "Autonomy".to_string(),
-                                        section: Some(SettingsSection::WarpAgent),
+                                        section: None,
                                     },
                                 );
                             })),

@@ -1,15 +1,10 @@
 mod blocks;
-mod code;
 mod commands;
-mod conversations;
 mod diffset;
 mod files;
 pub mod mixer;
 mod notebooks;
-mod rules;
 pub mod search;
-#[cfg(not(target_family = "wasm"))]
-mod skills;
 mod styles;
 pub mod view;
 mod workflows;

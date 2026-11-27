@@ -15,18 +15,9 @@ pub enum OnboardingEvent {
     /// A setting was changed during onboarding.
     SettingChanged { setting: String, value: String },
     /// The onboarding slides were completed.
-    OnboardingSlidesCompleted {
-        intention: String,
-        model: Option<String>,
-        autonomy: Option<String>,
-        has_project_path: bool,
-    },
+    OnboardingSlidesCompleted,
     /// The user clicked the "Get Started" button.
     GetStartedClicked,
-    /// The user started folder selection.
-    FolderSelectionStarted,
-    /// The user selected a folder.
-    FolderSelected,
     /// A callout was displayed.
     CalloutDisplayed { callout: String },
     /// The user clicked next on a callout.
@@ -37,14 +28,6 @@ pub enum OnboardingEvent {
     SlideNavigatedNext,
     /// The user navigated to the previous slide.
     SlideNavigatedBack,
-    /// The user was shown the "Are you sure you don't want AI?" confirmation modal.
-    NoAiConfirmationShown,
-    /// The user confirmed they don't want AI in the confirmation modal.
-    NoAiConfirmed,
-    /// The user chose to keep AI ("Give me AI features") in the confirmation modal.
-    NoAiConfirmationCancelled,
-    /// The user clicked the "Upgrade" button on the "Customize your agent" slide.
-    AgentSlideUpgradeClicked,
     /// The user clicked the "Log in" link on the welcome/intro slide.
     WelcomeLoginClicked,
 }
@@ -55,19 +38,13 @@ impl TelemetryEvent for OnboardingEvent {
             OnboardingEvent::OnboardingStarted => "onboarding_started",
             OnboardingEvent::SlideViewed { .. } => "onboarding_slide_viewed",
             OnboardingEvent::SettingChanged { .. } => "onboarding_setting_changed",
-            OnboardingEvent::OnboardingSlidesCompleted { .. } => "onboarding_slides_completed",
+            OnboardingEvent::OnboardingSlidesCompleted => "onboarding_slides_completed",
             OnboardingEvent::GetStartedClicked => "onboarding_get_started_clicked",
-            OnboardingEvent::FolderSelectionStarted => "onboarding_folder_selection_started",
-            OnboardingEvent::FolderSelected => "onboarding_folder_selected",
             OnboardingEvent::CalloutDisplayed { .. } => "onboarding_callout_displayed",
             OnboardingEvent::CalloutNext => "onboarding_callout_next",
             OnboardingEvent::CalloutCompleted { .. } => "onboarding_callout_completed",
             OnboardingEvent::SlideNavigatedNext => "onboarding_slide_navigated_next",
             OnboardingEvent::SlideNavigatedBack => "onboarding_slide_navigated_back",
-            OnboardingEvent::NoAiConfirmationShown => "onboarding_no_ai_confirmation_shown",
-            OnboardingEvent::NoAiConfirmed => "onboarding_no_ai_confirmed",
-            OnboardingEvent::NoAiConfirmationCancelled => "onboarding_no_ai_confirmation_cancelled",
-            OnboardingEvent::AgentSlideUpgradeClicked => "onboarding_agent_slide_upgrade_clicked",
             OnboardingEvent::WelcomeLoginClicked => "onboarding_welcome_login_clicked",
         }
     }
@@ -82,20 +59,8 @@ impl TelemetryEvent for OnboardingEvent {
                 "setting": setting,
                 "value": value,
             })),
-            OnboardingEvent::OnboardingSlidesCompleted {
-                intention,
-                model,
-                autonomy,
-                has_project_path,
-            } => Some(json!({
-                "intention": intention,
-                "model": model,
-                "autonomy": autonomy,
-                "has_project_path": has_project_path,
-            })),
+            OnboardingEvent::OnboardingSlidesCompleted => None,
             OnboardingEvent::GetStartedClicked => None,
-            OnboardingEvent::FolderSelectionStarted => None,
-            OnboardingEvent::FolderSelected => None,
             OnboardingEvent::CalloutDisplayed { callout } => Some(json!({
                 "callout": callout,
             })),
@@ -105,10 +70,6 @@ impl TelemetryEvent for OnboardingEvent {
             })),
             OnboardingEvent::SlideNavigatedNext => None,
             OnboardingEvent::SlideNavigatedBack => None,
-            OnboardingEvent::NoAiConfirmationShown => None,
-            OnboardingEvent::NoAiConfirmed => None,
-            OnboardingEvent::NoAiConfirmationCancelled => None,
-            OnboardingEvent::AgentSlideUpgradeClicked => None,
             OnboardingEvent::WelcomeLoginClicked => None,
         }
     }
@@ -118,27 +79,13 @@ impl TelemetryEvent for OnboardingEvent {
             OnboardingEvent::OnboardingStarted => "User started the onboarding flow",
             OnboardingEvent::SlideViewed { .. } => "User viewed a slide in the onboarding flow",
             OnboardingEvent::SettingChanged { .. } => "User changed a setting during onboarding",
-            OnboardingEvent::OnboardingSlidesCompleted { .. } => {
-                "User completed the onboarding slides"
-            }
+            OnboardingEvent::OnboardingSlidesCompleted => "User completed the onboarding slides",
             OnboardingEvent::GetStartedClicked => "User clicked the Get Started button",
-            OnboardingEvent::FolderSelectionStarted => "User started folder selection",
-            OnboardingEvent::FolderSelected => "User selected a folder",
             OnboardingEvent::CalloutDisplayed { .. } => "A callout was displayed to the user",
             OnboardingEvent::CalloutNext => "User clicked next on a callout",
             OnboardingEvent::CalloutCompleted { .. } => "User completed the callout flow",
             OnboardingEvent::SlideNavigatedNext => "User navigated to the next slide",
             OnboardingEvent::SlideNavigatedBack => "User navigated to the previous slide",
-            OnboardingEvent::NoAiConfirmationShown => "User was shown the no-AI confirmation modal",
-            OnboardingEvent::NoAiConfirmed => {
-                "User confirmed they don't want AI in the confirmation modal"
-            }
-            OnboardingEvent::NoAiConfirmationCancelled => {
-                "User chose to keep AI in the confirmation modal"
-            }
-            OnboardingEvent::AgentSlideUpgradeClicked => {
-                "User clicked the Upgrade button on the Customize your agent slide"
-            }
             OnboardingEvent::WelcomeLoginClicked => {
                 "User clicked the Log in link on the welcome/intro slide"
             }
@@ -166,25 +113,11 @@ impl TelemetryEventDesc for OnboardingEventDiscriminant {
             OnboardingEventDiscriminant::SettingChanged => "onboarding_setting_changed",
             OnboardingEventDiscriminant::OnboardingSlidesCompleted => "onboarding_slides_completed",
             OnboardingEventDiscriminant::GetStartedClicked => "onboarding_get_started_clicked",
-            OnboardingEventDiscriminant::FolderSelectionStarted => {
-                "onboarding_folder_selection_started"
-            }
-            OnboardingEventDiscriminant::FolderSelected => "onboarding_folder_selected",
             OnboardingEventDiscriminant::CalloutDisplayed => "onboarding_callout_displayed",
             OnboardingEventDiscriminant::CalloutNext => "onboarding_callout_next",
             OnboardingEventDiscriminant::CalloutCompleted => "onboarding_callout_completed",
             OnboardingEventDiscriminant::SlideNavigatedNext => "onboarding_slide_navigated_next",
             OnboardingEventDiscriminant::SlideNavigatedBack => "onboarding_slide_navigated_back",
-            OnboardingEventDiscriminant::NoAiConfirmationShown => {
-                "onboarding_no_ai_confirmation_shown"
-            }
-            OnboardingEventDiscriminant::NoAiConfirmed => "onboarding_no_ai_confirmed",
-            OnboardingEventDiscriminant::NoAiConfirmationCancelled => {
-                "onboarding_no_ai_confirmation_cancelled"
-            }
-            OnboardingEventDiscriminant::AgentSlideUpgradeClicked => {
-                "onboarding_agent_slide_upgrade_clicked"
-            }
             OnboardingEventDiscriminant::WelcomeLoginClicked => "onboarding_welcome_login_clicked",
         }
     }
@@ -202,26 +135,12 @@ impl TelemetryEventDesc for OnboardingEventDiscriminant {
                 "User completed the onboarding slides"
             }
             OnboardingEventDiscriminant::GetStartedClicked => "User clicked the Get Started button",
-            OnboardingEventDiscriminant::FolderSelectionStarted => "User started folder selection",
-            OnboardingEventDiscriminant::FolderSelected => "User selected a folder",
             OnboardingEventDiscriminant::CalloutDisplayed => "A callout was displayed to the user",
             OnboardingEventDiscriminant::CalloutNext => "User clicked next on a callout",
             OnboardingEventDiscriminant::CalloutCompleted => "User completed the callout flow",
             OnboardingEventDiscriminant::SlideNavigatedNext => "User navigated to the next slide",
             OnboardingEventDiscriminant::SlideNavigatedBack => {
                 "User navigated to the previous slide"
-            }
-            OnboardingEventDiscriminant::NoAiConfirmationShown => {
-                "User was shown the no-AI confirmation modal"
-            }
-            OnboardingEventDiscriminant::NoAiConfirmed => {
-                "User confirmed they don't want AI in the confirmation modal"
-            }
-            OnboardingEventDiscriminant::NoAiConfirmationCancelled => {
-                "User chose to keep AI in the confirmation modal"
-            }
-            OnboardingEventDiscriminant::AgentSlideUpgradeClicked => {
-                "User clicked the Upgrade button on the Customize your agent slide"
             }
             OnboardingEventDiscriminant::WelcomeLoginClicked => {
                 "User clicked the Log in link on the welcome/intro slide"

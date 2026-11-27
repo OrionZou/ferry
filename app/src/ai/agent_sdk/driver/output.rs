@@ -1362,8 +1362,7 @@ fn format_agent_text<W: Write>(text: &AIAgentText, w: &mut W) -> io::Result<()> 
                     Some(CodeSource::Skill { location, .. }) => {
                         writeln!(w, " skill_path={}", location.display_path())?;
                     }
-                    Some(CodeSource::AIAction { .. })
-                    | Some(CodeSource::New { .. })
+                    Some(CodeSource::New { .. })
                     | Some(CodeSource::FileTree { .. })
                     | Some(CodeSource::CommandPalette { .. })
                     | Some(CodeSource::Finder { .. })

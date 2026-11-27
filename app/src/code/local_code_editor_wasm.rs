@@ -1,11 +1,9 @@
-use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use ai::diff_validation::DiffType;
 use warp_core::ui::appearance::Appearance;
 use warp_editor::content::buffer::InitialBufferState;
-use warp_editor::render::model::LineCount;
 use warp_util::file::{FileLoadError, FileSaveError};
 use warpui::elements::MouseStateHandle;
 use warpui::{
@@ -16,8 +14,6 @@ pub use super::diff_viewer::DisplayMode;
 use super::editor::view::CodeEditorView;
 use super::ImmediateSaveError;
 use crate::code::buffer_location::LocalOrRemotePath as BufferFileLocation;
-use crate::code::editor::EditorReviewComment;
-use crate::code_review::comments::CommentId;
 use crate::terminal::TerminalView;
 
 #[derive(Debug)]
@@ -41,19 +37,7 @@ pub enum LocalCodeEditorEvent {
     #[allow(dead_code)]
     DiffStatusUpdated,
     #[allow(dead_code)]
-    SelectionAddedAsContext {
-        relative_file_path: String,
-        line_range: Range<LineCount>,
-        selected_text: String,
-    },
-    #[allow(dead_code)]
     DiscardUnsavedChanges { path: PathBuf },
-    #[allow(dead_code)]
-    CommentSaved { comment: EditorReviewComment },
-    #[allow(dead_code)]
-    DeleteComment { id: CommentId },
-    #[allow(dead_code)]
-    RequestOpenComment(CommentId),
     #[allow(dead_code)]
     ViewportUpdated,
     #[allow(dead_code)]

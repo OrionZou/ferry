@@ -1,7 +1,6 @@
 use self::parse_url_paths::{get_item_data_from_warp_link, WarpWebLink};
 use super::*;
 use crate::launch_configs::launch_config::make_mock_single_window_launch_config;
-use crate::linear::{LinearAction, LinearIssueWork};
 use crate::ChannelState;
 
 #[test]
@@ -261,65 +260,6 @@ fn test_warp_web_link_failure() {
         None
     );
 }
-#[test]
-fn test_app_web_link_rewrites_to_new_cloud_agent_conversation() {
-    let url = Url::parse(&format!("{}/app", ChannelState::server_root_url())).unwrap();
-    let intent = web_intent_parser::maybe_rewrite_web_url_to_intent(&url).unwrap();
-
-    assert_eq!(
-        intent.as_str(),
-        format!(
-            "{}://action/new_cloud_agent_conversation?source=web_home",
-            ChannelState::url_scheme()
-        )
-    );
-}
-
-#[test]
-fn test_action_create_environment_parse() {
-    let url = Url::parse(&format!(
-        "{}://action/create_environment?repo=foo&repo=bar",
-        ChannelState::url_scheme()
-    ))
-    .unwrap();
-
-    let action = Action::parse(&url).unwrap();
-    match action {
-        Action::CreateEnvironment { repos } => {
-            assert_eq!(repos, vec!["foo".to_owned(), "bar".to_owned()]);
-        }
-        _ => panic!("unexpected action: {action:?}"),
-    }
-}
-
-#[test]
-fn test_action_focus_cloud_mode_parse() {
-    let url = Url::parse(&format!(
-        "{}://action/focus_cloud_mode",
-        ChannelState::url_scheme()
-    ))
-    .unwrap();
-
-    let action = Action::parse(&url).unwrap();
-    assert!(matches!(action, Action::FocusCloudMode));
-}
-
-#[test]
-fn test_action_create_environment_parse_no_repos() {
-    let url = Url::parse(&format!(
-        "{}://action/create_environment",
-        ChannelState::url_scheme()
-    ))
-    .unwrap();
-
-    let action = Action::parse(&url).unwrap();
-    match action {
-        Action::CreateEnvironment { repos } => {
-            assert!(repos.is_empty());
-        }
-        _ => panic!("unexpected action: {action:?}"),
-    }
-}
 
 fn open_file_editor_test_path(file_name: &str) -> (String, PathBuf) {
     #[cfg(windows)]
@@ -507,138 +447,6 @@ fn test_action_open_file_editor_parse_rejects_invalid_line_or_column() {
     ))
     .unwrap();
     assert!(Action::parse(&invalid_column).is_err());
-}
-
-#[test]
-fn test_action_auto_handoff_to_cloud_parse_default_trigger() {
-    let url = Url::parse(&format!(
-        "{}://action/auto_handoff_to_cloud",
-        ChannelState::url_scheme()
-    ))
-    .unwrap();
-
-    let action = Action::parse(&url).unwrap();
-    assert!(matches!(
-        action,
-        Action::AutoHandoffToCloud {
-            trigger: AutoCloudHandoffTrigger::Uri,
-        }
-    ));
-}
-
-#[test]
-fn test_action_auto_handoff_to_cloud_parse_alias_path() {
-    let url = Url::parse(&format!(
-        "{}://action/auto-handoff-to-cloud",
-        ChannelState::url_scheme()
-    ))
-    .unwrap();
-
-    let action = Action::parse(&url).unwrap();
-    assert!(matches!(
-        action,
-        Action::AutoHandoffToCloud {
-            trigger: AutoCloudHandoffTrigger::Uri,
-        }
-    ));
-}
-
-#[test]
-fn test_action_auto_handoff_to_cloud_parse_sleep_trigger() {
-    let url = Url::parse(&format!(
-        "{}://action/auto_handoff_to_cloud?trigger=sleep",
-        ChannelState::url_scheme()
-    ))
-    .unwrap();
-
-    let action = Action::parse(&url).unwrap();
-    assert!(matches!(
-        action,
-        Action::AutoHandoffToCloud {
-            trigger: AutoCloudHandoffTrigger::MacOsSleep,
-        }
-    ));
-}
-
-#[test]
-fn test_action_new_cloud_agent_conversation_parse() {
-    let url = Url::parse(&format!(
-        "{}://action/new_cloud_agent_conversation",
-        ChannelState::url_scheme()
-    ))
-    .unwrap();
-
-    let action = Action::parse(&url).unwrap();
-    assert!(matches!(action, Action::NewCloudAgentConversation));
-}
-
-#[test]
-fn test_action_new_agent_conversation_parse() {
-    let url = Url::parse(&format!(
-        "{}://action/new_agent_conversation",
-        ChannelState::url_scheme()
-    ))
-    .unwrap();
-
-    let action = Action::parse(&url).unwrap();
-    assert!(matches!(action, Action::NewAgentConversation));
-}
-
-#[test]
-fn test_validate_custom_uri_linear() {
-    let url = Url::parse(&format!(
-        "{}://linear/work?prompt=hello",
-        ChannelState::url_scheme()
-    ))
-    .unwrap();
-    let host = validate_custom_uri(&url).unwrap();
-    assert!(matches!(host, UriHost::Linear));
-}
-
-#[test]
-fn test_linear_action_parse_work() {
-    let url = Url::parse(&format!(
-        "{}://linear/work?prompt=hello",
-        ChannelState::url_scheme()
-    ))
-    .unwrap();
-    let action = LinearAction::parse(&url).unwrap();
-    assert_eq!(action, LinearAction::WorkOnIssue);
-}
-
-#[test]
-fn test_linear_action_parse_unknown_path() {
-    let url = Url::parse(&format!("{}://linear/unknown", ChannelState::url_scheme())).unwrap();
-    assert!(LinearAction::parse(&url).is_err());
-}
-
-#[test]
-fn test_linear_issue_work_with_prompt() {
-    let url = Url::parse(&format!(
-        "{}://linear/work?prompt=fix+the+bug",
-        ChannelState::url_scheme()
-    ))
-    .unwrap();
-    let args = LinearIssueWork::from_url(&url);
-    assert_eq!(args.prompt.as_deref(), Some("fix the bug"));
-}
-
-#[test]
-fn test_linear_issue_work_without_prompt() {
-    let url = Url::parse(&format!("{}://linear/work", ChannelState::url_scheme())).unwrap();
-    let args = LinearIssueWork::from_url(&url);
-    assert!(args.prompt.is_none());
-}
-
-#[test]
-fn test_linear_issue_work_empty_prompt() {
-    let url = Url::parse(&format!(
-        "{}://linear/work?prompt=",
-        ChannelState::url_scheme()
-    ))
-    .unwrap();
-    let args = LinearIssueWork::from_url(&url);
-    assert!(args.prompt.is_none());
 }
 
 // -- handle_incoming_uri validation errors -----------------------------------
@@ -888,4 +696,135 @@ fn test_decode_uuid_hex_rejects_wrong_length() {
 #[test]
 fn test_decode_uuid_hex_rejects_invalid_chars() {
     assert!(super::decode_uuid_hex("ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ").is_none());
+}
+
+// Deep links to settings pages that no longer exist (billing, platform API keys, the Warp
+// Agent page, environments, MCP servers) must be ignored instead of resolving to a section.
+#[test]
+fn test_settings_deep_links_to_removed_pages_are_ignored() {
+    assert_eq!(
+        settings_section_for_simple_subpage("appearance"),
+        Some(SettingsSection::Appearance)
+    );
+    for removed in [
+        "billing_and_usage",
+        "platform",
+        "warp_agent",
+        "environments",
+        "mcp",
+    ] {
+        assert_eq!(settings_section_for_simple_subpage(removed), None);
+    }
+}
+
+// -- Legacy AI deep links ------------------------------------------------------
+
+/// Deep links that used to drive AI features (which no longer exist).
+fn legacy_ai_urls() -> Vec<Url> {
+    let scheme = ChannelState::url_scheme();
+    [
+        "conversation/0123456789abcdef",
+        "mcp/oauth/callback?code=abc&state=def",
+        "codex",
+        "codex/new?model=gpt",
+        "linear/work?prompt=fix+the+bug",
+        "linear/unknown",
+        "action/new_agent_conversation",
+        "action/new_cloud_agent_conversation?source=web_home",
+        "action/create_environment?repo=foo&repo=bar",
+        "action/focus_cloud_mode",
+        "action/auto_handoff_to_cloud?trigger=sleep",
+        "action/auto-handoff-to-cloud",
+    ]
+    .into_iter()
+    .map(|rest| Url::parse(&format!("{scheme}://{rest}")).unwrap())
+    .collect()
+}
+
+#[test]
+fn test_legacy_ai_links_are_recognized() {
+    for url in legacy_ai_urls() {
+        assert!(is_legacy_ai_uri(&url), "{url} should be a legacy AI link");
+    }
+}
+
+#[test]
+fn test_supported_links_are_not_legacy_ai_links() {
+    let scheme = ChannelState::url_scheme();
+    for rest in [
+        "auth/desktop_redirect?refresh_token=abc",
+        "home/desktop_redirect",
+        "team/settings",
+        "launch/my%20config",
+        "tab_config/my_tab",
+        "shared_session/123e4567-e89b-12d3-a456-426614174000",
+        "drive/notebook?id=abc",
+        "settings/appearance",
+        "settings/mcp",
+        "session/0123456789abcdef0123456789abcdef",
+        "action/new_tab?path=/tmp",
+        "action/new_window?path=/tmp",
+        "action/open-repo",
+        "action/open_file_editor?path=/tmp/a.rs",
+        "action/docker/open_subshell",
+        "action/unknown",
+        "unknown_host/whatever",
+    ] {
+        let url = Url::parse(&format!("{scheme}://{rest}")).unwrap();
+        assert!(!is_legacy_ai_uri(&url), "{url} is not a legacy AI link");
+    }
+
+    // The same hosts under a foreign scheme are not ours to interpret.
+    let url = Url::parse("https://conversation/abc").unwrap();
+    assert!(!is_legacy_ai_uri(&url));
+}
+
+/// The removed hosts and actions no longer parse as supported links.
+#[test]
+fn test_legacy_ai_links_have_no_handler() {
+    for url in legacy_ai_urls() {
+        match url.host_str() {
+            Some("action") => assert!(Action::parse(&url).is_err(), "{url}"),
+            _ => assert!(validate_custom_uri(&url).is_err(), "{url}"),
+        }
+    }
+}
+
+/// Handling a legacy AI link logs and does nothing: no panic, no window, no toast. The app here
+/// has no models registered at all, so any attempt to route the link somewhere would panic.
+#[test]
+fn test_handle_incoming_uri_ignores_legacy_ai_links() {
+    warpui::App::test((), |mut app| async move {
+        for url in legacy_ai_urls() {
+            app.update(|ctx| {
+                handle_incoming_uri(&url, ctx);
+                assert_eq!(ctx.window_ids().count(), 0, "{url} must not open a window");
+            });
+        }
+    });
+}
+
+/// Warp web URLs for removed AI pages are no longer rewritten into desktop intents.
+#[test]
+fn test_legacy_ai_web_links_are_not_rewritten() {
+    let root = ChannelState::server_root_url();
+    for path in [
+        "app",
+        "conversation/0123456789abcdef",
+        "action/focus_cloud_mode",
+    ] {
+        let url = Url::parse(&format!("{root}/{path}")).unwrap();
+        assert!(
+            web_intent_parser::maybe_rewrite_web_url_to_intent(&url).is_none(),
+            "{url} should not be rewritten"
+        );
+    }
+
+    // Non-AI web links are still rewritten.
+    let url = Url::parse(&format!("{root}/action/open-repo")).unwrap();
+    let intent = web_intent_parser::maybe_rewrite_web_url_to_intent(&url).unwrap();
+    assert_eq!(
+        intent.as_str(),
+        format!("{}://action/open-repo", ChannelState::url_scheme())
+    );
 }

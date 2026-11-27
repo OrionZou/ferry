@@ -1,14 +1,12 @@
 use uuid::Uuid;
 use warpui::r#async::SpawnedFutureHandle;
 use warpui::{
-    AppContext, ClosedWindowData, Entity, EntityId, ModelContext, ModelHandle, SingletonEntity,
-    ViewHandle, WeakViewHandle, WindowId,
+    AppContext, ClosedWindowData, Entity, EntityId, ModelContext, SingletonEntity, ViewHandle,
+    WeakViewHandle, WindowId,
 };
 
 use super::settings::UndoCloseSettingsChangedEvent;
 use super::UndoCloseSettings;
-use crate::ai::active_agent_views_model::ActiveAgentViewsModel;
-use crate::ai::blocklist::BlocklistAIHistoryModel;
 use crate::pane_group::{PaneGroup, PaneId};
 use crate::send_telemetry_from_app_ctx;
 use crate::server::telemetry::{TelemetryEvent, UndoCloseItemType};
@@ -68,69 +66,22 @@ pub enum ClosedItem {
 
 impl ClosedItem {
     fn discard(self, ctx: &mut ModelContext<UndoCloseStack>) {
-        let history_model = BlocklistAIHistoryModel::handle(ctx);
-
         match self {
             ClosedItem::Window(data) => {
                 let ClosedWindowData { window_id, .. } = *data;
-                ActiveAgentViewsModel::handle(ctx).update(ctx, |model, ctx| {
-                    model.remove_focused_state_for_window(window_id, ctx);
-                });
                 if let Some(workspace) = window_workspace(window_id, ctx) {
                     workspace.update(ctx, |workspace, ctx| {
                         for pane_group in workspace.tab_views() {
-                            // Mark conversations from all terminal panes in each tab
-                            Self::mark_conversations_historical_for_pane_group(
-                                pane_group,
-                                &history_model,
-                                ctx,
-                            );
                             Self::clean_up_pane_group(pane_group, ctx);
                         }
                     });
                 }
             }
             ClosedItem::Tab { data, .. } => {
-                // Mark conversations from all terminal panes in the tab
-                Self::mark_conversations_historical_for_pane_group(
-                    &data.pane_group,
-                    &history_model,
-                    ctx,
-                );
                 Self::clean_up_pane_group(&data.pane_group, ctx);
             }
             ClosedItem::Pane { data } => {
                 ctx.emit(UndoCloseStackEvent::DiscardPane(data.pane_id));
-            }
-        }
-    }
-
-    /// Marks conversations as historical for all terminal panes in a pane group so they remain searchable.
-    /// Historical conversations consist of non-live conversations that were read from disk on startup,
-    /// and conversations (recorded here) that were live this session but have now been cleared.
-    fn mark_conversations_historical_for_pane_group(
-        pane_group: &ViewHandle<PaneGroup>,
-        history_model: &ModelHandle<BlocklistAIHistoryModel>,
-        ctx: &mut AppContext,
-    ) {
-        // Check if the window and view still exist before attempting to read
-        let window_id = pane_group.window_id(ctx);
-        let view_id = pane_group.id();
-
-        if ctx.view_with_id::<PaneGroup>(window_id, view_id).is_some() {
-            let terminal_view_ids: Vec<EntityId> = pane_group.read(ctx, |pg, ctx| {
-                pg.terminal_pane_ids()
-                    .filter_map(|pane_id| {
-                        pg.terminal_view_from_pane_id(pane_id, ctx)
-                            .map(|terminal_view| terminal_view.id())
-                    })
-                    .collect()
-            });
-
-            for terminal_view_id in terminal_view_ids {
-                history_model.update(ctx, |history_model, _| {
-                    history_model.mark_conversations_historical_for_terminal_view(terminal_view_id);
-                });
             }
         }
     }
@@ -180,27 +131,6 @@ impl UndoCloseStack {
         self.stack
             .iter()
             .any(|undo_data| matches!(&undo_data.closed_item, ClosedItem::Tab { data, .. } if data.pane_group.id() == pane_group_id))
-    }
-
-    /// Discards a pane group from the undo close stack early.
-    pub fn discard_pane_group_parent(
-        &mut self,
-        pane_group_id: EntityId,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        if let Some(pos) = self
-            .stack
-            .iter()
-            .position(|undo_data| match &undo_data.closed_item {
-                ClosedItem::Tab { data, .. } => data.pane_group.id() == pane_group_id,
-                ClosedItem::Pane { data } => data.pane_group.id() == pane_group_id,
-                _ => false,
-            })
-        {
-            let removed_item = self.stack.remove(pos);
-            removed_item.expiry_data.task_handle.abort();
-            removed_item.closed_item.discard(ctx);
-        }
     }
 
     /// Handles a window being closed, adding the necessary data to the undo

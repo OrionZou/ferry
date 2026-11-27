@@ -24,10 +24,9 @@ use crate::client::InitializeParams;
 use crate::client::RemoteServerClient;
 use crate::codebase_index_proto::RemoteCodebaseIndexStatus;
 use crate::proto::{
-    diff_state, get_diff_state_response, CodebaseIndexLimits, DiffMode, DiffState,
-    DiffStateErrorValue, DiffStateFileDelta, DiffStateMetadataUpdate, DiffStateSnapshot,
-    FileStatusInfo, GetDiffStateResponse, GitOpDelta, GitStatusMetadata, PrInfo, RepositoryInfo,
-    TextEdit,
+    diff_state, get_diff_state_response, DiffMode, DiffState, DiffStateErrorValue,
+    DiffStateFileDelta, DiffStateMetadataUpdate, DiffStateSnapshot, FileStatusInfo,
+    GetDiffStateResponse, GitOpDelta, GitStatusMetadata, PrInfo, RepositoryInfo, TextEdit,
 };
 use crate::repo_metadata_proto::proto_load_repo_metadata_directory_response_to_update;
 #[cfg(not(target_family = "wasm"))]
@@ -68,7 +67,6 @@ struct ReconnectParams {
     exit_status: Option<RemoteServerExitStatus>,
     transport: Arc<dyn RemoteTransport>,
     auth_context: Arc<RemoteServerAuthContext>,
-    codebase_index_limits: Option<CodebaseIndexLimits>,
     control_path: ControlPath,
     identity_key: String,
 }
@@ -576,13 +574,6 @@ pub enum RemoteServerManagerEvent {
         repo_path: StandardizedPath,
         result: Result<PrInfo, String>,
     },
-    /// Response to a commit-message generation request (AI runs on the
-    /// daemon). `Ok` carries the generated message; `Err` the error string.
-    GenerateCommitMessageResponse {
-        host_id: HostId,
-        repo_path: StandardizedPath,
-        result: Result<String, String>,
-    },
     /// Response to a committed-branch-files request (backs the Create PR
     /// dialog's Changes box). Carries the committed per-file entries
     /// (`merge_base(HEAD, main)..HEAD`) on success.
@@ -713,7 +704,6 @@ impl RemoteServerManagerEvent {
             | RemoteServerManagerEvent::CommitChainResponse { .. }
             | RemoteServerManagerEvent::GitPushResponse { .. }
             | RemoteServerManagerEvent::CreatePrResponse { .. }
-            | RemoteServerManagerEvent::GenerateCommitMessageResponse { .. }
             | RemoteServerManagerEvent::GetCommittedBranchFilesResponse { .. }
             | RemoteServerManagerEvent::GitStatusPushReceived { .. }
             | RemoteServerManagerEvent::GitHubPrInfoPushReceived { .. }
@@ -1085,7 +1075,6 @@ impl HostRequestHandle {
         message: String,
         include_unstaged: bool,
         branch: String,
-        autogenerate_pr_content: bool,
     ) -> Result<(crate::proto::GitOpDelta, Option<crate::proto::PrInfo>), HostRequestError> {
         let msg = self
             .send(crate::proto::host_scoped_request::Message::GitCommitChain(
@@ -1095,7 +1084,8 @@ impl HostRequestHandle {
                     include_unstaged,
                     branch,
                     mode: mode as i32,
-                    autogenerate_pr_content,
+                    // AI-generated PR content is not supported by this client.
+                    autogenerate_pr_content: false,
                 },
             ))
             .await?;
@@ -1149,21 +1139,20 @@ impl HostRequestHandle {
         }
     }
 
-    /// Creates a PR for the current branch on the remote host. When
-    /// `autogenerate_content` is set, the daemon AI-generates the title/body
-    /// (with a `gh pr create --fill` fallback) before running `gh pr create`.
+    /// Creates a PR for the current branch on the remote host with
+    /// `gh pr create --fill`.
     pub async fn git_create_pr(
         &self,
         repo_path: &StandardizedPath,
-        branch: String,
-        autogenerate_content: bool,
     ) -> Result<crate::proto::PrInfo, HostRequestError> {
         let msg = self
             .send(crate::proto::host_scoped_request::Message::GitCreatePr(
                 crate::proto::GitCreatePrRequest {
                     repo_path: repo_path.to_string(),
-                    branch,
-                    autogenerate_content,
+                    // Only used by the daemon as context for AI-generated PR
+                    // content, which this client never requests.
+                    branch: String::new(),
+                    autogenerate_content: false,
                 },
             ))
             .await?;
@@ -1216,44 +1205,6 @@ impl HostRequestHandle {
             },
             other => {
                 log::error!("Unexpected response variant for GetCommittedBranchFiles: {other:?}");
-                Err(HostRequestError::UnexpectedResponse)
-            }
-        }
-    }
-
-    /// Generates a commit message via AI on the remote host (the daemon
-    /// computes the diff locally and calls the Warp content endpoint).
-    pub async fn git_generate_commit_message(
-        &self,
-        repo_path: &StandardizedPath,
-        include_unstaged: bool,
-        branch_name: String,
-    ) -> Result<String, HostRequestError> {
-        let msg = self
-            .send(
-                crate::proto::host_scoped_request::Message::GitGenerateCommitMessage(
-                    crate::proto::GitGenerateCommitMessageRequest {
-                        repo_path: repo_path.to_string(),
-                        include_unstaged,
-                        branch_name,
-                    },
-                ),
-            )
-            .await?;
-        match msg.message {
-            Some(crate::proto::server_message::Message::GitGenerateCommitMessageResponse(resp)) => {
-                match resp.result {
-                    Some(crate::proto::git_generate_commit_message_response::Result::Message(
-                        m,
-                    )) => Ok(m),
-                    Some(crate::proto::git_generate_commit_message_response::Result::Error(e)) => {
-                        Err(HostRequestError::OperationFailed(e.message))
-                    }
-                    None => Err(HostRequestError::UnexpectedResponse),
-                }
-            }
-            other => {
-                log::error!("Unexpected response variant for GenerateCommitMessage: {other:?}");
                 Err(HostRequestError::UnexpectedResponse)
             }
         }
@@ -1322,8 +1273,6 @@ pub struct RemoteServerManager {
     /// Detected remote platform per session, populated during the binary check
     /// phase via `detect_platform()`. Used for telemetry.
     session_platforms: HashMap<SessionId, RemotePlatform>,
-    /// Last client-resolved codebase index limits sent to remote daemons.
-    codebase_index_limits: Option<CodebaseIndexLimits>,
     /// In-flight host-scoped requests, keyed by protocol `RequestId`.
     /// Resolved when a matching response arrives on any session's
     /// `host_response_rx`, or failed when all sessions for the host
@@ -1355,18 +1304,10 @@ impl RemoteServerManager {
             session_bootstrap_info: HashMap::new(),
             auth_context: None,
             session_platforms: HashMap::new(),
-            codebase_index_limits: None,
             pending_host_requests: HashMap::new(),
             remote_agent_context_snapshot_revisions: HashMap::new(),
             executor: ctx.background_executor().clone(),
         }
-    }
-
-    pub fn update_codebase_index_limits(
-        &mut self,
-        codebase_index_limits: Option<CodebaseIndexLimits>,
-    ) {
-        self.codebase_index_limits = codebase_index_limits;
     }
 
     /// Returns a connected client for the given host by picking an arbitrary
@@ -2087,7 +2028,6 @@ impl RemoteServerManager {
             // for reconnection after a spontaneous disconnect.
             let transport: Arc<dyn RemoteTransport> = Arc::new(transport);
             let auth_context_for_task = Arc::clone(&auth_context);
-            let codebase_index_limits = self.codebase_index_limits;
             // Capture the identity key synchronously so it travels with the
             // session and can be used to filter token-rotation notifications.
             let identity_key = auth_context.remote_server_identity_key();
@@ -2098,7 +2038,6 @@ impl RemoteServerManager {
                         session_id,
                         &*transport,
                         &auth_context_for_task,
-                        codebase_index_limits,
                         &spawner,
                         &executor,
                     )
@@ -2231,7 +2170,6 @@ impl RemoteServerManager {
         session_id: SessionId,
         transport: &dyn RemoteTransport,
         auth_context: &RemoteServerAuthContext,
-        codebase_index_limits: Option<CodebaseIndexLimits>,
         spawner: &ModelSpawner<Self>,
         executor: &Arc<warpui_core::r#async::executor::Background>,
     ) -> Result<InitializeHandshake, ConnectAndHandshakeError> {
@@ -2289,7 +2227,6 @@ impl RemoteServerManager {
                     user_id: auth_context.user_id().to_owned(),
                     user_email: auth_context.user_email().to_owned(),
                     crash_reporting_enabled: auth_context.crash_reporting_enabled(),
-                    codebase_index_limits,
                 },
             )
             .await
@@ -3204,7 +3141,6 @@ impl RemoteServerManager {
         message: String,
         include_unstaged: bool,
         branch: String,
-        autogenerate_pr_content: bool,
         ctx: &mut ModelContext<Self>,
     ) {
         let handle = self.host_request_handle(&host_id);
@@ -3218,14 +3154,7 @@ impl RemoteServerManager {
                 // optional create-PR) host-local and returns the final delta
                 // plus any created PR (see `handle_git_commit_chain`).
                 let result = handle
-                    .git_commit_chain(
-                        &repo_path,
-                        mode,
-                        message,
-                        include_unstaged,
-                        branch,
-                        autogenerate_pr_content,
-                    )
+                    .git_commit_chain(&repo_path, mode, message, include_unstaged, branch)
                     .await
                     .map(|(delta, pr_info)| CommitChainSuccess { delta, pr_info })
                     .map_err(|e| e.to_string());
@@ -3276,16 +3205,10 @@ impl RemoteServerManager {
     }
 
     /// Creates a PR on the remote host and emits `CreatePrResponse`.
-    ///
-    /// When `autogenerate_content` is set, the daemon AI-generates the PR
-    /// title/body (with a `gh pr create --fill` fallback) before creating the PR.
-    #[allow(clippy::too_many_arguments)]
     pub fn git_create_pr(
         &mut self,
         host_id: HostId,
         repo_path: StandardizedPath,
-        branch: String,
-        autogenerate_content: bool,
         ctx: &mut ModelContext<Self>,
     ) {
         let handle = self.host_request_handle(&host_id);
@@ -3296,46 +3219,12 @@ impl RemoteServerManager {
         ctx.background_executor()
             .spawn(async move {
                 let result = handle
-                    .git_create_pr(&repo_path, branch, autogenerate_content)
+                    .git_create_pr(&repo_path)
                     .await
                     .map_err(|e| e.to_string());
                 let _ = spawner
                     .spawn(move |_me, ctx| {
                         ctx.emit(RemoteServerManagerEvent::CreatePrResponse {
-                            host_id: host_id_for_event,
-                            repo_path: repo_path_for_event,
-                            result,
-                        });
-                    })
-                    .await;
-            })
-            .detach();
-    }
-
-    /// Generates a commit message via AI on the remote host and emits
-    /// `GenerateCommitMessageResponse` with the result.
-    pub fn git_generate_commit_message(
-        &mut self,
-        host_id: HostId,
-        repo_path: StandardizedPath,
-        include_unstaged: bool,
-        branch_name: String,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        let handle = self.host_request_handle(&host_id);
-
-        let repo_path_for_event = repo_path.clone();
-        let host_id_for_event = host_id.clone();
-        let spawner = self.spawner.clone();
-        ctx.background_executor()
-            .spawn(async move {
-                let result = handle
-                    .git_generate_commit_message(&repo_path, include_unstaged, branch_name)
-                    .await
-                    .map_err(|e| e.to_string());
-                let _ = spawner
-                    .spawn(move |_me, ctx| {
-                        ctx.emit(RemoteServerManagerEvent::GenerateCommitMessageResponse {
                             host_id: host_id_for_event,
                             repo_path: repo_path_for_event,
                             result,
@@ -3882,7 +3771,6 @@ impl RemoteServerManager {
                     exit_status,
                     transport,
                     auth_context,
-                    codebase_index_limits: self.codebase_index_limits,
                     control_path,
                     identity_key,
                 },
@@ -3911,7 +3799,6 @@ impl RemoteServerManager {
             exit_status,
             transport,
             auth_context,
-            codebase_index_limits,
             control_path,
             identity_key,
         } = params;
@@ -3933,7 +3820,6 @@ impl RemoteServerManager {
         let executor = ctx.background_executor().clone();
         let transport_clone = Arc::clone(&transport);
         let auth_context_for_task = Arc::clone(&auth_context);
-        let codebase_index_limits_for_task = codebase_index_limits;
 
         ctx.background_executor()
             .spawn(async move {
@@ -3954,7 +3840,6 @@ impl RemoteServerManager {
                     session_id,
                     &*transport_clone,
                     &auth_context_for_task,
-                    codebase_index_limits_for_task,
                     &spawner,
                     &executor,
                 )
@@ -4012,7 +3897,6 @@ impl RemoteServerManager {
                                         exit_status,
                                         transport,
                                         auth_context,
-                                        codebase_index_limits,
                                         control_path,
                                         identity_key,
                                     },

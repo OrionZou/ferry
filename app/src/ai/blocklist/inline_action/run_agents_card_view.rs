@@ -697,9 +697,6 @@ impl RunAgentsCardView {
             return;
         }
         self.has_auto_opened_create_modal = true;
-        ctx.dispatch_typed_action(
-            &crate::workspace::WorkspaceAction::OpenCreateAuthSecretModal { harness },
-        );
     }
 
     /// Re-derives the Accept button's `disabled` + tooltip from the gate.
@@ -1125,13 +1122,6 @@ impl TypedActionView for RunAgentsCardView {
             }
             RunAgentsCardViewAction::CreateNewAuthSecretRequested => {
                 oc::apply_create_new_auth_secret_requested(&mut self.state.orch, ctx);
-                if let Some(harness) = warp_cli::agent::Harness::parse_orchestration_harness(
-                    &self.state.orch.harness_type,
-                ) {
-                    ctx.dispatch_typed_action(
-                        &crate::workspace::WorkspaceAction::OpenCreateAuthSecretModal { harness },
-                    );
-                }
                 self.refresh_accept_button_state(ctx);
                 ctx.notify();
             }

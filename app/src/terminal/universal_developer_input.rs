@@ -615,16 +615,6 @@ impl UniversalDeveloperInputButtonBar {
         me
     }
 
-    pub fn set_voice_is_listening(&mut self, is_listening: bool, ctx: &mut ViewContext<Self>) {
-        self.mic_button.update(ctx, |mic_button, ctx| {
-            if is_listening {
-                mic_button.set_icon(Some(Icon::Stop), ctx);
-            } else {
-                mic_button.set_icon(Some(Icon::Microphone), ctx);
-            }
-        });
-    }
-
     /// Update the input empty state and refresh the autodetection label
     pub fn update_input_empty_state(&mut self, is_empty: bool, ctx: &mut ViewContext<Self>) {
         if self.cached_ui_state.borrow().is_input_empty == is_empty {

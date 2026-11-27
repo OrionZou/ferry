@@ -108,12 +108,6 @@ impl CreateOrEditDocumentAction {
 
         Hoverable::new(self.mouse_state, move |_mouse_state| content)
             .with_cursor(Cursor::PointingHand)
-            .on_click(move |ctx, _app, _| {
-                ctx.dispatch_typed_action(crate::WorkspaceAction::OpenAIDocumentPane {
-                    document_id: self.document_id,
-                    document_version: self.document_version,
-                });
-            })
             .finish()
             .with_agent_output_item_spacing(app)
             .finish()

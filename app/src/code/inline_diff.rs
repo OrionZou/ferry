@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use ai::diff_validation::DiffType;
+use warp_core::HostId;
 #[cfg(not(target_family = "wasm"))]
 use warp_files::{FileModel, FileModelEvent};
 use warp_util::file::FileId;
@@ -18,8 +19,14 @@ use super::editor::view::{CodeEditorEvent, CodeEditorView};
 use super::editor::NavBarBehavior;
 use super::DiffResult;
 #[cfg(not(target_family = "wasm"))]
-use crate::ai::blocklist::inline_action::code_diff_view::DiffSessionType;
 use crate::editor::InteractionState;
+
+/// Whether a code diff targets the local filesystem or a remote host.
+#[derive(Clone, Debug)]
+pub enum DiffSessionType {
+    Local,
+    Remote(HostId),
+}
 
 pub enum InlineDiffViewEvent {
     DiffStatusUpdated,

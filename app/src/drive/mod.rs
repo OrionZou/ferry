@@ -21,7 +21,6 @@ use crate::cloud_object::model::view::{CloudViewModel, UpdateTimestamp};
 use crate::cloud_object::{CloudObject, ObjectType};
 use crate::server::ids::ServerId;
 use crate::ui_components::icons::Icon;
-use crate::workflows::CloudWorkflow;
 
 #[derive(Copy, Clone, PartialEq)]
 pub enum DriveIndexVariant {
@@ -49,26 +48,20 @@ pub struct OpenWarpDriveObjectArgs {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum DriveObjectType {
     Workflow,
-    AgentModeWorkflow,
     AIFact,
-    AIFactCollection,
     Notebook {
         /// Whether the notebook was created as an AI Document (plan)
         is_ai_document: bool,
     },
     Folder,
     EnvVarCollection,
-    MCPServer,
-    MCPServerCollection,
 }
 
 impl From<DriveObjectType> for Icon {
     fn from(cloud_object_type: DriveObjectType) -> Icon {
         match cloud_object_type {
             DriveObjectType::Workflow => Icon::Workflow,
-            DriveObjectType::AgentModeWorkflow => Icon::Prompt,
             DriveObjectType::AIFact => Icon::BookOpen,
-            DriveObjectType::AIFactCollection => Icon::BookOpen,
             DriveObjectType::Notebook { is_ai_document } => {
                 if is_ai_document {
                     Icon::Compass
@@ -78,8 +71,6 @@ impl From<DriveObjectType> for Icon {
             }
             DriveObjectType::Folder => Icon::Folder,
             DriveObjectType::EnvVarCollection => Icon::EnvVarCollection,
-            DriveObjectType::MCPServer => Icon::Dataflow,
-            DriveObjectType::MCPServerCollection => Icon::Dataflow,
         }
     }
 }
@@ -91,11 +82,7 @@ impl fmt::Display for DriveObjectType {
             DriveObjectType::Workflow => write!(f, "workflow"),
             DriveObjectType::Folder => write!(f, "folder"),
             DriveObjectType::EnvVarCollection => write!(f, "env var collection"),
-            DriveObjectType::AgentModeWorkflow => write!(f, "prompt"),
             DriveObjectType::AIFact => write!(f, "ai fact"),
-            DriveObjectType::AIFactCollection => write!(f, "ai fact collection"),
-            DriveObjectType::MCPServer => write!(f, "mcp server"),
-            DriveObjectType::MCPServerCollection => write!(f, "mcp server collection"),
         }
     }
 }
@@ -187,18 +174,7 @@ impl DriveSortOrder {
                         ObjectType::Folder => 0,
                         ObjectType::GenericStringObject(_) => 1,
                         ObjectType::Notebook => 2,
-                        ObjectType::Workflow => {
-                            let Some(workflow) = obj.as_any().downcast_ref::<CloudWorkflow>()
-                            else {
-                                return 3;
-                            };
-
-                            if workflow.model().data.is_agent_mode_workflow() {
-                                4
-                            } else {
-                                3
-                            }
-                        }
+                        ObjectType::Workflow => 3,
                     };
 
                     // First compare by object type ordering, then by display name alphabetically if equal

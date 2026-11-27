@@ -100,28 +100,25 @@ fn tab_create_action(
     ctx: &ModelContext<LocalControlBridge>,
 ) -> Result<WorkspaceAction, ControlError> {
     let params = decode_params::<TabCreateParams>(params)?;
-    if let Some(shell_name) = params.shell.as_deref() {
-        if matches!(params.tab_type, Some(TabType::Agent | TabType::CloudAgent)) {
+    let action_without_shell = match params.tab_type {
+        None | Some(TabType::Terminal) => WorkspaceAction::AddTerminalTab {
+            hide_homepage: false,
+        },
+        Some(TabType::Default) => WorkspaceAction::AddDefaultTab,
+        // Agent and cloud-agent tabs no longer exist. Older clients may still ask for them.
+        Some(TabType::Agent | TabType::CloudAgent) => {
             return Err(ControlError::new(
-                ErrorCode::InvalidParams,
-                "tab.create cannot combine an agent tab type with a shell",
+                ErrorCode::UnsupportedAction,
+                "tab.create only supports terminal or default tab types",
             ));
         }
-        return Ok(WorkspaceAction::AddTabWithShell {
+    };
+    match params.shell.as_deref() {
+        Some(shell_name) => Ok(WorkspaceAction::AddTabWithShell {
             shell: resolve_shell(shell_name, ctx)?,
             source: AddTabWithShellSource::CommandPalette,
-        });
-    }
-    match params.tab_type {
-        None | Some(TabType::Terminal) => Ok(WorkspaceAction::AddTerminalTab {
-            hide_homepage: false,
         }),
-        Some(TabType::Agent) => Ok(WorkspaceAction::AddAgentTab),
-        Some(TabType::Default) => Ok(WorkspaceAction::AddDefaultTab),
-        Some(TabType::CloudAgent) => Err(ControlError::new(
-            ErrorCode::UnsupportedAction,
-            "tab.create does not support cloud-agent tabs",
-        )),
+        None => Ok(action_without_shell),
     }
 }
 

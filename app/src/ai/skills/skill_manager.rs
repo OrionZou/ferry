@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use ai::skills::{
     provider_rank, ParsedSkill, SkillPathOrigin, SkillProvider, SkillReference, SkillScope,
 };
+pub(crate) use file_watchers::warp_managed_skill_dirs;
 pub use file_watchers::{
     extract_skill_parent_directory, read_skills_from_directories, SkillWatcher, SkillWatcherEvent,
 };

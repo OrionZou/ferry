@@ -17,11 +17,10 @@ use warp_core::safe_warn;
 use warpui::{Entity, ModelContext, ModelHandle, SingletonEntity};
 use watcher::HomeDirectoryWatcherEvent;
 
+use crate::ai::mcp::file_based_manager::warp_managed_mcp_config_path;
 use crate::ai::mcp::parsing::normalize_codex_toml_to_json;
 use crate::ai::mcp::{home_config_file_path, MCPProvider, ParsedTemplatableMCPServerResult};
-use crate::warp_managed_paths_watcher::{
-    warp_managed_mcp_config_path, WarpManagedPathsWatcher, WarpManagedPathsWatcherEvent,
-};
+use crate::warp_managed_paths_watcher::{WarpManagedPathsWatcher, WarpManagedPathsWatcherEvent};
 use crate::HomeDirectoryWatcher;
 
 static ENV_VAR_REGEX: LazyLock<Regex> =

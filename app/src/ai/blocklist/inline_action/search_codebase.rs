@@ -27,13 +27,13 @@ use crate::ai::blocklist::inline_action::inline_action_header::{
     INLINE_ACTION_HEADER_VERTICAL_PADDING, INLINE_ACTION_HORIZONTAL_PADDING,
 };
 use crate::ai::blocklist::inline_action::inline_action_icons::cancelled_icon;
+use crate::ai::blocklist::link_detection::{
+    detect_links, DetectedLinkType, DetectedLinksState, LinkLocation,
+};
 use crate::ai::blocklist::TextLocation;
 use crate::terminal::find::TerminalFindModel;
 use crate::terminal::view::RichContentLink;
 use crate::terminal::ShellLaunchData;
-use crate::util::link_detection::{
-    detect_links, DetectedLinkType, DetectedLinksState, LinkLocation,
-};
 
 pub enum SearchCodebaseViewEvent {
     OpenLinkTooltip {

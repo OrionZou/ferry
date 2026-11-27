@@ -6,6 +6,7 @@ pub(crate) mod active_agent_views_model;
 pub(crate) mod agent;
 pub(crate) mod agent_conversations_model;
 pub(crate) mod agent_events;
+pub(crate) mod agent_icon;
 pub(crate) mod agent_management;
 pub(crate) mod agent_tips;
 pub(crate) mod ai_document_view;
@@ -20,9 +21,12 @@ pub mod aws_credentials;
 pub(crate) mod bedrock_credentials;
 pub(crate) mod block_context;
 pub(crate) mod blocklist;
+mod cloud_object_updates;
+pub(crate) mod code_review_context;
 #[cfg(any(feature = "local_fs", not(target_family = "wasm")))]
 pub(crate) mod codebase_auto_indexing;
 pub mod control_code_parser;
+pub(crate) mod conversation_actions;
 pub(crate) mod conversation_details_panel;
 pub(crate) mod conversation_navigation;
 pub(crate) mod conversation_rename;
@@ -33,20 +37,24 @@ pub(crate) mod document;
 #[cfg(not(target_family = "wasm"))]
 pub mod geap_credentials;
 pub(crate) mod get_relevant_files;
+pub(crate) mod handoff_environment_creation_modal;
 pub mod harness_availability;
 pub(crate) mod harness_display;
+pub(crate) mod icon_with_status;
 pub(crate) mod llms;
 pub(crate) mod local_harness_setup;
 pub(crate) mod metadata_project_rules;
-pub mod onboarding;
-pub(crate) mod persisted_workspace;
 pub(crate) mod predict;
 #[cfg(all(not(target_family = "wasm"), feature = "local_fs"))]
 pub(crate) mod remote_agent_context;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod remote_codebase_index_model;
 pub(crate) mod remote_context_files;
 pub mod request_usage_model;
 pub(crate) mod restored_conversations;
+pub(crate) mod review_comments;
 pub(crate) mod skills;
+pub(crate) mod update_environment_form;
 pub(crate) mod voice;
 pub use agent_tips::*;
 pub use request_usage_model::*;

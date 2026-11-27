@@ -1184,6 +1184,35 @@ const CONTEXT_WINDOW_SEGMENT_PERCENT_DECIMAL_PLACES: usize = 2;
 /// Maximum width of the context-window "Other" tooltip before wrapping.
 const CONTEXT_WINDOW_OTHER_TOOLTIP_MAX_WIDTH: f32 = 280.;
 
+impl From<&warp_graphql::queries::get_conversation_usage::ConversationUsage>
+    for ConversationUsageInfo
+{
+    fn from(gql: &warp_graphql::queries::get_conversation_usage::ConversationUsage) -> Self {
+        let crate::persistence::model::ConversationUsageMetadata {
+            credits_spent,
+            platform_credits_spent,
+            token_usage: models,
+            tool_usage_metadata: tool,
+            context_window_usage,
+            context_window_segments,
+            ..
+        } = (&gql.usage_metadata).into();
+        ConversationUsageInfo {
+            credits_spent,
+            platform_credits_spent,
+            credits_spent_for_last_block: None,
+            tool_calls: tool.total_tool_calls(),
+            models,
+            context_window_usage,
+            context_window_segments,
+            files_changed: tool.apply_file_diff_stats.files_changed,
+            lines_added: tool.apply_file_diff_stats.lines_added,
+            lines_removed: tool.apply_file_diff_stats.lines_removed,
+            commands_executed: tool.run_command_stats.commands_executed,
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "conversation_usage_view_tests.rs"]
 mod tests;

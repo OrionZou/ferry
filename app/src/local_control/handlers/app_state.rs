@@ -112,13 +112,6 @@ pub(crate) fn handle(
             target,
             ctx,
         ),
-        ActionKind::SurfaceAiAssistantToggle => workspace_action(
-            instance_id,
-            action,
-            WorkspaceAction::ToggleAIAssistant,
-            target,
-            ctx,
-        ),
         ActionKind::SurfaceCodeReviewOpen => surface_code_review_open(instance_id, target, ctx),
         ActionKind::SurfaceCodeReviewToggle | ActionKind::SurfaceRightPanelToggle => {
             workspace_action(
@@ -185,6 +178,7 @@ fn window_create(
     let params = decode_params::<TabCreateParams>(params)?;
     match params.tab_type {
         None | Some(TabType::Terminal | TabType::Default) => {}
+        // Agent and cloud-agent tabs no longer exist. Older clients may still ask for them.
         Some(TabType::Agent | TabType::CloudAgent) => {
             return Err(ControlError::new(
                 ErrorCode::UnsupportedAction,

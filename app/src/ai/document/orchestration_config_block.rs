@@ -400,7 +400,6 @@ impl OrchestrationConfigBlockView {
         if !self.details_expanded {
             self.details_expanded = true;
         }
-        ctx.dispatch_typed_action(&WorkspaceAction::OpenCreateAuthSecretModal { harness });
         ctx.notify();
     }
 
@@ -880,13 +879,6 @@ impl TypedActionView for OrchestrationConfigBlockView {
             }
             OrchestrationConfigBlockAction::CreateNewAuthSecretRequested => {
                 oc::apply_create_new_auth_secret_requested(&mut self.edit_state, ctx);
-                if let Some(harness) =
-                    Harness::parse_orchestration_harness(&self.edit_state.harness_type)
-                {
-                    ctx.dispatch_typed_action(&WorkspaceAction::OpenCreateAuthSecretModal {
-                        harness,
-                    });
-                }
                 ctx.notify();
             }
         }

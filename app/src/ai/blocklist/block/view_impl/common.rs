@@ -74,6 +74,9 @@ use crate::ai::blocklist::inline_action::inline_action_header::{
 };
 use crate::ai::blocklist::inline_action::inline_action_icons::{self, icon_size};
 use crate::ai::blocklist::inline_action::requested_action::RenderableAction;
+use crate::ai::blocklist::link_detection::{
+    add_link_detection_mouse_interactions, DetectedLinksState,
+};
 use crate::ai::blocklist::model::{AIBlockModel, AIBlockModelHelper};
 use crate::ai::blocklist::secret_redaction::{redact_secrets_in_element, SecretRedactionState};
 use crate::ai::blocklist::view_util::error_color;
@@ -95,7 +98,6 @@ use crate::ui_components::avatar::{Avatar, AvatarContent};
 use crate::ui_components::blended_colors;
 use crate::ui_components::buttons::icon_button;
 use crate::ui_components::icons::Icon;
-use crate::util::link_detection::{add_link_detection_mouse_interactions, DetectedLinksState};
 use crate::workspace::WorkspaceAction;
 use crate::workspaces::user_workspaces::UserWorkspaces;
 use crate::workspaces::workspace::CustomerType;
@@ -2844,11 +2846,7 @@ pub fn render_code_output_section<A: Action>(
                     _ => None,
                 },
                 on_execute: if allow_execution {
-                    Some(Box::new(|code_snippet, ctx| {
-                        ctx.dispatch_typed_action(WorkspaceAction::RunAISuggestedCommand(
-                            code_snippet,
-                        ));
-                    }))
+                    Some(Box::new(|code_snippet, ctx| {}))
                 } else {
                     None
                 },
@@ -2865,7 +2863,6 @@ pub fn render_code_output_section<A: Action>(
                             crate::workspace::WorkspaceAction::InsertInInput {
                                 content: insert_text,
                                 replace_buffer: false,
-                                ensure_agent_mode: false,
                             },
                         );
                     }))
@@ -2913,11 +2910,7 @@ pub fn render_code_output_section<A: Action>(
                         _ => None,
                     },
                     on_execute: if allow_execution {
-                        Some(Box::new(|code_snippet, ctx| {
-                            ctx.dispatch_typed_action(WorkspaceAction::RunAISuggestedCommand(
-                                code_snippet,
-                            ));
-                        }))
+                        Some(Box::new(|code_snippet, ctx| {}))
                     } else {
                         None
                     },
@@ -2934,7 +2927,6 @@ pub fn render_code_output_section<A: Action>(
                                 crate::workspace::WorkspaceAction::InsertInInput {
                                     content: insert_text,
                                     replace_buffer: false,
-                                    ensure_agent_mode: false,
                                 },
                             );
                         }))
@@ -3222,7 +3214,7 @@ fn render_invalid_api_key_error(
         .on_click(move |ctx, _, _| {
             ctx.dispatch_typed_action(WorkspaceAction::ShowSettingsPageWithSearch {
                 search_query: "api keys".to_string(),
-                section: Some(SettingsSection::WarpAgent),
+                section: None,
             });
         })
         .finish();

@@ -1,6 +1,4 @@
 pub mod code_review_view;
-pub mod comment_list_view;
-pub mod context;
 pub mod diff_size_limits;
 #[cfg_attr(not(feature = "local_fs"), allow(dead_code))]
 pub mod diff_state;
@@ -17,8 +15,6 @@ pub mod telemetry_event;
 pub use telemetry_event::CodeReviewTelemetryEvent;
 
 pub(crate) mod code_review_header;
-pub(crate) mod comment_rendering;
-pub mod comments;
 pub(crate) mod diff_menu;
 pub(crate) mod diff_selector;
 #[cfg_attr(not(feature = "local_fs"), allow(dead_code))]
@@ -46,14 +42,6 @@ pub struct CodeReviewPanelArg {
     pub entrypoint: CodeReviewPaneEntrypoint,
     pub focus_new_pane: bool,
     pub cli_agent: Option<CLIAgent>,
-}
-
-/// Scope for diff set context attachment
-#[derive(Clone, Debug, PartialEq)]
-pub enum DiffSetScope {
-    All,
-    /// A single repo-relative file path in the diff set.
-    File(String),
 }
 
 /// Register keybindings for code review functionality.

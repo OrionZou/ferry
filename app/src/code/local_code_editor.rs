@@ -19,7 +19,6 @@ use lsp::{
 use lsp_types::FormattingOptions;
 use markdown_parser::FormattedText;
 use num_traits::SaturatingSub;
-use pathfinder_color::ColorU;
 use pathfinder_geometry::rect::RectF;
 use pathfinder_geometry::vector::Vector2F;
 use remote_server::manager::RemoteServerManager;
@@ -27,28 +26,23 @@ use remote_server::manager::RemoteServerManager;
 use repo_metadata::repositories::DetectedRepositories;
 use string_offset::CharOffset;
 use vec1::Vec1;
-use vim::vim::{MotionType, VimMode};
-use warp_core::features::FeatureFlag;
 use warp_core::r#async::debounce;
 use warp_core::ui::appearance::Appearance;
 use warp_core::ui::icons::Icon;
 use warp_editor::content::buffer::InitialBufferState;
 use warp_editor::content::text::IndentUnit;
-use warp_editor::render::model::{Decoration, LineCount};
+use warp_editor::render::model::Decoration;
 use warp_util::content_version::ContentVersion;
 use warp_util::file::{FileId, FileLoadError, FileSaveError};
 #[cfg(feature = "local_fs")]
 use warp_util::local_or_remote_path::LocalOrRemotePath;
-use warp_util::path::to_relative_path;
 use warp_util::sync::Condition;
 use warpui::elements::{
-    Border, ChildAnchor, ChildView, ClippedScrollStateHandle, ConstrainedBox, Container,
-    CornerRadius, CrossAxisAlignment, DropShadow, Flex, Hoverable, MainAxisAlignment, MainAxisSize,
-    MouseStateHandle, OffsetPositioning, ParentAnchor, ParentElement, ParentOffsetBounds, Radius,
-    Rect, Shrinkable, Stack, Text,
+    ChildAnchor, ChildView, ClippedScrollStateHandle, ConstrainedBox, Container, CornerRadius,
+    CrossAxisAlignment, Flex, Hoverable, MainAxisAlignment, MainAxisSize, MouseStateHandle,
+    OffsetPositioning, ParentAnchor, ParentElement, ParentOffsetBounds, Radius, Rect, Shrinkable,
+    Stack, Text,
 };
-use warpui::keymap::macros::*;
-use warpui::keymap::FixedBinding;
 use warpui::platform::SaveFilePickerConfiguration;
 use warpui::text::point::Point;
 use warpui::ui_components::button::ButtonVariant;
@@ -58,25 +52,15 @@ use warpui::{
     ViewHandle, WindowId,
 };
 
-use crate::ai::persisted_workspace::{PersistedWorkspace, PersistedWorkspaceEvent};
 use crate::code::buffer_location::LocalOrRemotePath as BufferFileLocation;
 use crate::code::editor::model::HoverableLink;
-use crate::code::editor::EditorReviewComment;
 use crate::code::footer::{CodeFooterView, CodeFooterViewEvent};
 use crate::code::global_buffer_model::{BufferState, GlobalBufferModel, GlobalBufferModelEvent};
+use crate::code::persisted_workspace::{PersistedWorkspace, PersistedWorkspaceEvent};
 use crate::code::{SaveOutcome, ShowFindReferencesCardProvider};
-use crate::code_review::comments::CommentId;
 use crate::menu::{Event, Menu, MenuItem, MenuItemFields};
-use crate::settings::{AISettings, CodeSettings};
-use crate::terminal::TerminalView;
+use crate::settings::CodeSettings;
 use crate::workspace::WorkspaceAction;
-
-const DROP_SHADOW_COLOR: ColorU = ColorU {
-    r: 0,
-    g: 0,
-    b: 0,
-    a: 48,
-};
 
 const HOVER_DEBOUNCE_PERIOD: Duration = Duration::from_millis(500);
 
@@ -92,14 +76,6 @@ use super::ImmediateSaveError;
 
 type SaveCallback =
     Box<dyn FnOnce(SaveOutcome, &mut ViewContext<LocalCodeEditorView>) + Send + Sync + 'static>;
-
-pub fn init(app: &mut AppContext) {
-    app.register_fixed_bindings([FixedBinding::new(
-        "cmdorctrl-l",
-        LocalCodeEditorAction::InsertSelectedTextToInput,
-        id!("LocalCodeEditorView") & !id!("IMEOpen"),
-    )]);
-}
 
 pub enum LocalCodeEditorEvent {
     FileLoaded,
@@ -118,13 +94,6 @@ pub enum LocalCodeEditorEvent {
     UserEdited,
     /// Emitted when the diff status changes (e.g., line counts update).
     DiffStatusUpdated,
-    SelectionAddedAsContext {
-        relative_file_path: String,
-        /// 1-indexed line range of the selection: `[start, end]` both inclusive.
-        line_range: Range<LineCount>,
-        /// Literal text content of the selection.
-        selected_text: String,
-    },
     DiscardUnsavedChanges {
         path: PathBuf,
     },
@@ -136,15 +105,6 @@ pub enum LocalCodeEditorEvent {
         /// Used to register external files with the correct server.
         source_server_id: LanguageServerId,
     },
-    /// Emitted when a comment is saved. This propagates the comment content
-    /// changes to the CodeReviewView, which will update the comment model.
-    CommentSaved {
-        comment: EditorReviewComment,
-    },
-    RequestOpenComment(CommentId),
-    DeleteComment {
-        id: CommentId,
-    },
     /// Emitted when the viewport is updated after layout
     ViewportUpdated,
     /// Emitted when the render state layout has been updated.
@@ -153,9 +113,6 @@ pub enum LocalCodeEditorEvent {
     /// The workspace will handle opening a terminal with `tail -f` on the log file.
     OpenLspLogs {
         log_path: PathBuf,
-    },
-    RunTabConfigSkill {
-        path: PathBuf,
     },
     DelayedRenderingFlushed,
 }
@@ -169,16 +126,8 @@ struct LoadedFileMetadata {
 
 pub use super::diff_viewer::DisplayMode;
 
-type TerminalTargetFn = dyn Fn(WindowId, &AppContext) -> Option<ViewHandle<TerminalView>>;
-
-struct SelectionAsContextTooltip {
-    mouse_state: MouseStateHandle,
-    terminal_target_fn: Box<TerminalTargetFn>,
-}
-
 #[derive(Debug, Clone)]
 pub enum LocalCodeEditorAction {
-    InsertSelectedTextToInput,
     SaveFile,
     DiscardUnsavedChanges,
     NavigateToTarget(FileLocation),
@@ -265,7 +214,6 @@ pub struct LocalCodeEditorView {
     enable_diff_nav_by_default: bool,
     is_new_file: bool,
     diff_type: Option<DiffType>,
-    selection_as_context_tooltip: Option<SelectionAsContextTooltip>,
     /// A marker for when the backing file has first been loaded. This is used to prevent applying
     /// a diff before it can be properly calculated.
     file_loaded: Condition,
@@ -324,8 +272,6 @@ impl LocalCodeEditorView {
                 ctx.emit(LocalCodeEditorEvent::DiffAccepted);
             }
             CodeEditorEvent::ContentChanged { origin, .. } => {
-                me.update_diff_hunk_gutter_buttons(ctx);
-
                 // Clear cached diagnostics/decorations on any content change. This is to avoid showing stale diagnostics while we are waiting for new diagnostics.
                 if !me.processed_diagnostics.is_empty() || !me.diagnostic_decorations.is_empty() {
                     me.clear_diagnostics(ctx);
@@ -424,17 +370,6 @@ impl LocalCodeEditorView {
                     }
                 }
             }
-            CodeEditorEvent::CommentSaved { comment } => {
-                ctx.emit(LocalCodeEditorEvent::CommentSaved {
-                    comment: comment.clone(),
-                });
-            }
-            CodeEditorEvent::DeleteComment { id } => {
-                ctx.emit(LocalCodeEditorEvent::DeleteComment { id: *id });
-            }
-            CodeEditorEvent::RequestOpenComment(uuid) => {
-                ctx.emit(LocalCodeEditorEvent::RequestOpenComment(*uuid));
-            }
             CodeEditorEvent::ViewportUpdated => {
                 ctx.emit(LocalCodeEditorEvent::ViewportUpdated);
             }
@@ -477,7 +412,6 @@ impl LocalCodeEditorView {
             metadata: None,
             enable_diff_nav_by_default,
             file_loaded: Condition::new(),
-            selection_as_context_tooltip: None,
             was_edited: false,
             base_content_version: None,
             has_remote_conflict: false,
@@ -906,7 +840,7 @@ impl LocalCodeEditorView {
             // If the LSP is not registered, try to start it via PersistedWorkspace.
             #[cfg(feature = "local_fs")]
             {
-                use crate::ai::persisted_workspace::LspTask;
+                use crate::code::persisted_workspace::LspTask;
                 PersistedWorkspace::handle(ctx).update(ctx, |workspace, ctx| {
                     workspace.execute_lsp_task(LspTask::Spawn { file_path: path }, ctx);
                 });
@@ -1253,16 +1187,6 @@ impl LocalCodeEditorView {
         }
     }
 
-    /// Updates the enablement state of the visible "add as context" gutter button based on the file state.
-    /// If the button is hidden to begin with, this is a no-op.
-    pub fn update_diff_hunk_gutter_buttons(&self, ctx: &mut ViewContext<Self>) {
-        let has_unsaved_changes = self.has_unsaved_changes(ctx);
-        let enabled = !has_unsaved_changes;
-        self.editor.update(ctx, |code_editor, ctx| {
-            code_editor.set_add_diff_hunk_as_context_button(enabled, ctx);
-        });
-    }
-
     pub fn has_unsaved_changes(&self, ctx: &AppContext) -> bool {
         if self.is_new_file {
             let text = self.editor.as_ref(ctx).text(ctx);
@@ -1274,18 +1198,6 @@ impl LocalCodeEditorView {
         self.base_content_version
             .map(|base_version| !self.editor.as_ref(ctx).version_match(&base_version, ctx))
             .unwrap_or(false)
-    }
-
-    /// Enables the selection-as-context tooltip. For now, we only want this to be rendered within editors in code panes.
-    pub(crate) fn with_selection_as_context(
-        mut self,
-        terminal_target_fn: Box<TerminalTargetFn>,
-    ) -> Self {
-        self.selection_as_context_tooltip = Some(SelectionAsContextTooltip {
-            mouse_state: Default::default(),
-            terminal_target_fn,
-        });
-        self
     }
 
     /// Sets the find references card provider on the underlying editor.
@@ -1306,9 +1218,6 @@ impl LocalCodeEditorView {
             let footer =
                 ctx.add_typed_action_view(|ctx| CodeFooterView::new(path.to_path_buf(), ctx));
             ctx.subscribe_to_view(&footer, |_, _, event, ctx| match event {
-                CodeFooterViewEvent::RunTabConfigSkill { path } => {
-                    ctx.emit(LocalCodeEditorEvent::RunTabConfigSkill { path: path.clone() });
-                }
                 CodeFooterViewEvent::EnableLSP { path, .. } => {
                     Self::enable_lsp_for_path(path, ctx);
                 }
@@ -1385,7 +1294,7 @@ impl LocalCodeEditorView {
     /// 5. Starting the LSP server via PersistedWorkspace
     #[cfg(feature = "local_fs")]
     fn enable_lsp_for_path(path: &Path, ctx: &mut ViewContext<Self>) {
-        use crate::ai::persisted_workspace::LspTask;
+        use crate::code::persisted_workspace::LspTask;
 
         // Get the language ID from the file path
         let Some(language_id) = LanguageId::from_path(path) else {
@@ -1430,7 +1339,7 @@ impl LocalCodeEditorView {
     /// and emits events that are handled by handle_persisted_workspace_event.
     #[cfg(feature = "local_fs")]
     fn install_and_enable_lsp_for_path(path: &Path, ctx: &mut ViewContext<Self>) {
-        use crate::ai::persisted_workspace::LspTask;
+        use crate::code::persisted_workspace::LspTask;
 
         let Some(language_id) = LanguageId::from_path(path) else {
             log::warn!("Install and enable lsp for path should only work for supported file paths");
@@ -1576,8 +1485,6 @@ impl LocalCodeEditorView {
                     // Not relevant for local code editors.
                 }
             }
-
-            me.update_diff_hunk_gutter_buttons(ctx);
         });
     }
 
@@ -1791,159 +1698,6 @@ impl LocalCodeEditorView {
     pub fn close_find_bar(&mut self, should_focus_editor: bool, ctx: &mut ViewContext<Self>) {
         self.editor.update(ctx, |editor, ctx| {
             editor.close_find_bar(should_focus_editor, ctx);
-        });
-    }
-
-    /// If a single terminal view exists in the active window, returns the active file path's relative to to the terminal's session.
-    fn file_path_relative_to_terminal_view(&self, app: &AppContext) -> Option<String> {
-        if let Some(terminal_target_fn) = self
-            .selection_as_context_tooltip
-            .as_ref()
-            .map(|tooltip| &tooltip.terminal_target_fn)
-        {
-            app.windows().active_window().and_then(|window_id| {
-                terminal_target_fn(window_id, app).and_then(|terminal_view| {
-                    terminal_view
-                        .as_ref(app)
-                        .active_session_path_if_local(app)
-                        .and_then(|cwd| {
-                            let is_wsl = terminal_view
-                                .as_ref(app)
-                                .active_session_wsl_distro(app)
-                                .is_some();
-                            self.file_path()
-                                .and_then(|file_path| to_relative_path(is_wsl, file_path, &cwd))
-                        })
-                })
-            })
-        } else {
-            None
-        }
-    }
-
-    fn render_selection_tooltip(&self, app: &AppContext) -> Option<Box<dyn Element>> {
-        // If there's a single selection and an active terminal view, we want to give the user an option to add the selection as context.
-        self.selection_as_context_tooltip
-            .as_ref()
-            .and_then(|selection_as_context_tooltip| {
-                if self.editor.as_ref(app).selected_lines(app).is_some()
-                    && self.file_path_relative_to_terminal_view(app).is_some()
-                {
-                    let appearance = Appearance::as_ref(app);
-                    let theme = appearance.theme();
-                    let modifier_keys = if cfg!(target_os = "macos") {
-                        "⌘L"
-                    } else {
-                        "Ctrl-L"
-                    };
-
-                    let mut row = Flex::row()
-                        .with_cross_axis_alignment(CrossAxisAlignment::Center)
-                        .with_main_axis_alignment(MainAxisAlignment::Center)
-                        .with_main_axis_size(MainAxisSize::Min);
-                    row.add_child(
-                        Shrinkable::new(
-                            1.,
-                            Text::new_inline(
-                                "Add as context",
-                                appearance.ui_font_family(),
-                                appearance.ui_font_size(),
-                            )
-                            .with_color(theme.active_ui_text_color().into())
-                            .finish(),
-                        )
-                        .finish(),
-                    );
-                    row.add_child(
-                        Container::new(
-                            Text::new_inline(
-                                modifier_keys,
-                                appearance.ui_font_family(),
-                                appearance.ui_font_size() * 0.75,
-                            )
-                            .with_color(theme.disabled_ui_text_color().into())
-                            .finish(),
-                        )
-                        .with_margin_left(8.)
-                        .finish(),
-                    );
-
-                    Some(
-                        Hoverable::new(selection_as_context_tooltip.mouse_state.clone(), |state| {
-                            let background_color = if state.is_hovered() {
-                                theme.surface_2()
-                            } else {
-                                theme.surface_1()
-                            };
-                            let internal_container = Container::new(row.finish())
-                                .with_padding_left(12.)
-                                .with_padding_right(12.)
-                                .with_padding_top(4.)
-                                .with_padding_bottom(4.)
-                                .finish();
-                            Container::new(internal_container)
-                                .with_background(background_color)
-                                .with_padding_top(4.)
-                                .with_padding_bottom(4.)
-                                .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)))
-                                .with_border(Border::all(1.5).with_border_fill(theme.surface_2()))
-                                .with_drop_shadow(DropShadow::new_with_standard_offset_and_spread(
-                                    DROP_SHADOW_COLOR,
-                                ))
-                                .finish()
-                        })
-                        .on_click(move |ctx, _app, _pos| {
-                            ctx.dispatch_typed_action(
-                                LocalCodeEditorAction::InsertSelectedTextToInput,
-                            );
-                        })
-                        .finish(),
-                    )
-                } else {
-                    None
-                }
-            })
-    }
-
-    fn insert_selected_text_to_input(&mut self, ctx: &mut ViewContext<Self>) {
-        let Some(relative_file_path) = self.file_path_relative_to_terminal_view(ctx) else {
-            return;
-        };
-
-        let mut line_range: Option<Range<LineCount>> = None;
-        let mut selected_text: Option<String> = None;
-        self.editor.update(ctx, |editor, ctx| {
-            // If we have a vim visual selection, update the editor model to use that as a selection range
-            let has_vim_visual = matches!(editor.vim_mode(ctx), Some(VimMode::Visual(_)));
-            if has_vim_visual {
-                editor.model.update(ctx, |model, ctx| {
-                    model.vim_visual_selection_range(MotionType::Linewise, false, ctx);
-                });
-            }
-
-            if let Some((start, end)) = editor.selected_lines(ctx) {
-                // selected_lines() returns 1-indexed row numbers.
-                line_range = Some(LineCount::from(start as usize)..LineCount::from(end as usize));
-                selected_text = Some(editor.selected_text(ctx).unwrap_or_default());
-            }
-
-            // Enter normal mode
-            if has_vim_visual {
-                editor.enter_vim_normal_mode(ctx);
-            }
-        });
-
-        let (Some(line_range), Some(selected_text)) = (line_range, selected_text) else {
-            return;
-        };
-
-        ctx.emit(LocalCodeEditorEvent::SelectionAddedAsContext {
-            relative_file_path,
-            line_range,
-            selected_text,
-        });
-        self.editor.update(ctx, |editor, ctx| {
-            editor.clear_selection(ctx);
         });
     }
 
@@ -2211,21 +1965,6 @@ impl View for LocalCodeEditorView {
             .with_child(base_with_handler);
 
         let editor = self.editor().as_ref(app);
-        if self.selection_as_context_tooltip.is_some() {
-            // When a single terminal exists in the window and the user has made a selection (but isn't currently selecting),
-            // we render a tooltip that allows them to add the selected text to the terminal context.
-            let is_ai_enabled = AISettings::as_ref(app).is_any_ai_enabled(app);
-            if is_ai_enabled
-                && FeatureFlag::SelectionAsContext.is_enabled()
-                && !editor.is_selecting()
-            {
-                let tooltip = self.render_selection_tooltip(app);
-                if let Some(tooltip) = tooltip {
-                    stack.add_positioned_child(tooltip, editor.selection_position_anchor(app))
-                }
-            }
-        }
-
         // Render context menu if open
         if self.context_menu_state.is_open {
             stack.add_positioned_child(
@@ -2295,9 +2034,6 @@ impl TypedActionView for LocalCodeEditorView {
 
     fn handle_action(&mut self, action: &Self::Action, ctx: &mut ViewContext<Self>) {
         match action {
-            LocalCodeEditorAction::InsertSelectedTextToInput => {
-                self.insert_selected_text_to_input(ctx);
-            }
             LocalCodeEditorAction::SaveFile => {
                 if let Err(ImmediateSaveError::FailedToSave(err)) = self.save_local(ctx) {
                     log::error!("Failed to save file {err:?}");

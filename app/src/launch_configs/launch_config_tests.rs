@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use super::{LaunchConfig, PaneMode, PaneTemplateType};
+use super::{LaunchConfig, PaneTemplateType};
 use crate::app_state::{
     AppState, BranchSnapshot, LeafContents, LeafSnapshot, NotebookPaneSnapshot, PaneFlex,
     PaneNodeSnapshot, SplitDirection, TabSnapshot, TerminalPaneSnapshot, WindowSnapshot,
@@ -33,7 +33,6 @@ fn single_tab_snapshot(root: PaneNodeSnapshot) -> AppState {
         }],
         active_window_index: Some(0),
         block_lists: Default::default(),
-        running_mcp_servers: Default::default(),
     }
 }
 
@@ -54,7 +53,6 @@ fn multi_tab_snapshot(active_tab_index: usize, tabs: Vec<TabSnapshot>) -> AppSta
         }],
         active_window_index: Some(0),
         block_lists: Default::default(),
-        running_mcp_servers: Default::default(),
     }
 }
 
@@ -88,11 +86,6 @@ fn test_config_from_snapshot_flattens_single_pane() {
                         is_active: true,
                         is_read_only: false,
                         shell_launch_data: None,
-                        input_config: None,
-                        llm_model_override: None,
-                        active_profile_id: None,
-                        conversation_ids_to_restore: vec![],
-                        active_conversation_id: None,
                     }),
                 }),
             ),
@@ -106,7 +99,6 @@ fn test_config_from_snapshot_flattens_single_pane() {
             is_focused: Some(true),
             cwd: PathBuf::from("/some/dir"),
             commands: vec![],
-            pane_mode: PaneMode::Terminal,
             shell: None,
         },
     )
@@ -128,11 +120,6 @@ fn test_config_from_snapshot_filters_panes() {
                         is_active: true,
                         is_read_only: false,
                         shell_launch_data: None,
-                        input_config: None,
-                        llm_model_override: None,
-                        active_profile_id: None,
-                        conversation_ids_to_restore: vec![],
-                        active_conversation_id: None,
                     }),
                 }),
             ),
@@ -158,11 +145,6 @@ fn test_config_from_snapshot_filters_panes() {
                         is_active: true,
                         is_read_only: false,
                         shell_launch_data: None,
-                        input_config: None,
-                        llm_model_override: None,
-                        active_profile_id: None,
-                        conversation_ids_to_restore: vec![],
-                        active_conversation_id: None,
                     }),
                 }),
             ),
@@ -179,14 +161,12 @@ fn test_config_from_snapshot_filters_panes() {
                     is_focused: Some(true),
                     cwd: PathBuf::from("/path/to/dir"),
                     commands: vec![],
-                    pane_mode: PaneMode::Terminal,
                     shell: None,
                 },
                 PaneTemplateType::PaneTemplate {
                     is_focused: Some(false),
                     cwd: PathBuf::from("/some/dir"),
                     commands: vec![],
-                    pane_mode: PaneMode::Terminal,
                     shell: None,
                 },
             ]
@@ -239,11 +219,6 @@ fn test_config_with_active_tab_index() {
                                 is_active: true,
                                 is_read_only: false,
                                 shell_launch_data: None,
-                                input_config: None,
-                                llm_model_override: None,
-                                active_profile_id: None,
-                                conversation_ids_to_restore: vec![],
-                                active_conversation_id: None,
                             }),
                         }),
                     )],
@@ -304,11 +279,6 @@ fn test_config_with_active_tab_index_and_filtered_tabs() {
                                 is_active: true,
                                 is_read_only: false,
                                 shell_launch_data: None,
-                                input_config: None,
-                                llm_model_override: None,
-                                active_profile_id: None,
-                                conversation_ids_to_restore: vec![],
-                                active_conversation_id: None,
                             }),
                         }),
                     )],
@@ -346,11 +316,6 @@ fn test_config_with_active_tab_being_filtered() {
                                 is_active: true,
                                 is_read_only: false,
                                 shell_launch_data: None,
-                                input_config: None,
-                                llm_model_override: None,
-                                active_profile_id: None,
-                                conversation_ids_to_restore: vec![],
-                                active_conversation_id: None,
                             }),
                         }),
                     )],
@@ -386,4 +351,113 @@ fn test_config_with_active_tab_being_filtered() {
 
     let template = LaunchConfig::from_snapshot("Test".into(), &state);
     assert_eq!(template.windows[0].active_tab_index, None)
+}
+
+/// Launch configs written by older builds may carry the removed `pane_mode`
+/// field (`agent` / `cloud`). They must still load, as plain terminal panes.
+#[test]
+fn test_legacy_pane_mode_field_is_ignored() {
+    let yaml = r#"
+name: Legacy
+windows:
+  - tabs:
+      - title: Mixed
+        layout:
+          split_direction: horizontal
+          panes:
+            - cwd: /tmp/a
+              pane_mode: agent
+              commands:
+                - exec: echo hello
+            - cwd: /tmp/b
+              pane_mode: cloud
+            - cwd: /tmp/c
+              pane_mode: terminal
+              is_focused: true
+"#;
+    let config: LaunchConfig =
+        serde_yaml::from_str(yaml).expect("legacy launch config should still parse");
+
+    let PaneTemplateType::PaneBranchTemplate { panes, .. } = &config.windows[0].tabs[0].layout
+    else {
+        panic!("Expected a split layout");
+    };
+    assert_eq!(
+        panes,
+        &vec![
+            PaneTemplateType::PaneTemplate {
+                cwd: PathBuf::from("/tmp/a"),
+                commands: vec!["echo hello".into()],
+                is_focused: None,
+                shell: None,
+            },
+            PaneTemplateType::PaneTemplate {
+                cwd: PathBuf::from("/tmp/b"),
+                commands: vec![],
+                is_focused: None,
+                shell: None,
+            },
+            PaneTemplateType::PaneTemplate {
+                cwd: PathBuf::from("/tmp/c"),
+                commands: vec![],
+                is_focused: Some(true),
+                shell: None,
+            },
+        ]
+    );
+
+    // Saving the config again must not write the removed field back out.
+    let serialized = serde_yaml::to_string(&config).expect("should serialize");
+    assert!(!serialized.contains("pane_mode"));
+}
+
+/// Panes without a terminal session cannot be represented in a launch config
+/// and are skipped when saving one from a window.
+#[test]
+fn test_config_from_snapshot_skips_panes_without_a_terminal_session() {
+    let terminal_leaf = |cwd: &str, is_focused| {
+        PaneNodeSnapshot::Leaf(LeafSnapshot {
+            is_focused,
+            custom_vertical_tabs_title: None,
+            contents: LeafContents::Terminal(TerminalPaneSnapshot {
+                uuid: vec![],
+                cwd: Some(cwd.to_string()),
+                shell_launch_data: None,
+                is_active: is_focused,
+                is_read_only: false,
+            }),
+        })
+    };
+    let non_terminal_leaf = || {
+        PaneNodeSnapshot::Leaf(LeafSnapshot {
+            is_focused: false,
+            custom_vertical_tabs_title: None,
+            contents: LeafContents::GetStarted,
+        })
+    };
+
+    // A split with one terminal and one non-terminal pane collapses to the terminal.
+    let app_state = single_tab_snapshot(PaneNodeSnapshot::Branch(BranchSnapshot {
+        direction: SplitDirection::Horizontal,
+        children: vec![
+            (PaneFlex(0.5), terminal_leaf("/tmp/a", true)),
+            (PaneFlex(0.5), non_terminal_leaf()),
+        ],
+    }));
+    let config = LaunchConfig::from_snapshot("skips".to_string(), &app_state);
+    assert_eq!(config.windows[0].tabs.len(), 1);
+    assert_eq!(
+        config.windows[0].tabs[0].layout,
+        PaneTemplateType::PaneTemplate {
+            cwd: PathBuf::from("/tmp/a"),
+            commands: vec![],
+            is_focused: Some(true),
+            shell: None,
+        }
+    );
+
+    // A tab holding nothing but a non-terminal pane is dropped.
+    let app_state = single_tab_snapshot(non_terminal_leaf());
+    let config = LaunchConfig::from_snapshot("drops".to_string(), &app_state);
+    assert!(config.windows[0].tabs.is_empty());
 }

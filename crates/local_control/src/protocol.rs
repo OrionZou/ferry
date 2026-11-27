@@ -29,7 +29,10 @@ pub enum Direction {
 #[serde(rename_all = "snake_case")]
 pub enum TabType {
     Terminal,
+    /// Legacy: agent tabs no longer exist. The value is still decoded so that older clients
+    /// receive a precise `unsupported_action` error instead of a generic decode failure.
     Agent,
+    /// Legacy: cloud agent tabs no longer exist. See [`TabType::Agent`].
     CloudAgent,
     Default,
 }

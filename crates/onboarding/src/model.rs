@@ -1,388 +1,68 @@
-use ai::LLMId;
 use warp_core::send_telemetry_from_ctx;
 use warpui_core::{Entity, ModelContext};
 
-use crate::slides::{
-    AgentAutonomy, AgentDevelopmentSettings, OnboardingModelInfo, ProjectOnboardingSettings,
-};
 use crate::telemetry::OnboardingEvent;
-use crate::OnboardingIntention;
 
 /// UI customization settings chosen during the "Customize your UI" onboarding slide.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct UICustomizationSettings {
     pub use_vertical_tabs: bool,
     pub show_code_review_button: bool,
 }
 
-impl UICustomizationSettings {
-    /// Defaults for agent-first development (all features enabled).
-    pub fn agent_defaults() -> Self {
-        Self {
-            use_vertical_tabs: true,
-            show_code_review_button: true,
-        }
-    }
-
-    /// Defaults for terminal mode (all features disabled).
-    pub fn terminal_defaults() -> Self {
-        Self {
-            use_vertical_tabs: false,
-            show_code_review_button: false,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OnboardingAuthState {
-    LoggedOut,
-    FreeUser,
-    PayingUser,
-}
-
+/// The settings the user picked while going through the onboarding slides.
 #[derive(Clone, Debug)]
-pub enum SelectedSettings {
-    Terminal {
-        ui_customization: Option<UICustomizationSettings>,
-        cli_agent_toolbar_enabled: bool,
-        show_agent_notifications: bool,
-    },
-    AgentDrivenDevelopment {
-        agent_settings: AgentDevelopmentSettings,
-        project_settings: ProjectOnboardingSettings,
-        ui_customization: Option<UICustomizationSettings>,
-    },
-}
-
-impl SelectedSettings {
-    pub fn is_ai_enabled(&self) -> bool {
-        use warp_core::features::FeatureFlag;
-        match self {
-            SelectedSettings::AgentDrivenDevelopment { agent_settings, .. } => {
-                !agent_settings.disable_oz
-            }
-            SelectedSettings::Terminal { .. } => {
-                // With old onboarding (no OpenWarpNewSettingsModes), Terminal
-                // intent still leaves AI enabled; with new onboarding,
-                // Terminal intent explicitly disables AI.
-                !FeatureFlag::OpenWarpNewSettingsModes.is_enabled()
-            }
-        }
-    }
-
-    /// Whether the selected intention uses Warp Drive. Onboarding no longer
-    /// offers a Warp Drive choice, so this is the intention's default.
-    pub fn is_warp_drive_enabled(&self) -> bool {
-        match self {
-            SelectedSettings::AgentDrivenDevelopment { .. } => true,
-            SelectedSettings::Terminal { .. } => false,
-        }
-    }
+pub struct SelectedSettings {
+    pub ui_customization: UICustomizationSettings,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OnboardingStep {
     Intro,
-    Intention,
-    AiSetup,
     Customize,
-    Agent,
-    AiAccess,
-    ThirdParty,
-    Project,
     ThemePicker,
 }
 
-/// The AI setup selected on the "Choose your AI setup" slide.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum AiSetupChoice {
-    #[default]
-    WarpAgent,
-    ThirdParty,
-}
-
-impl std::fmt::Display for AiSetupChoice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl OnboardingStep {
+    /// Slide name reported in telemetry.
+    fn slide_name(self) -> &'static str {
         match self {
-            AiSetupChoice::WarpAgent => write!(f, "warp_agent"),
-            AiSetupChoice::ThirdParty => write!(f, "third_party"),
+            OnboardingStep::Intro => "intro",
+            OnboardingStep::Customize => "customize",
+            OnboardingStep::ThemePicker => "theme_picker",
         }
     }
-}
-
-/// The access method selected on the "Choose how to access AI" slide (Warp Agent path).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum AiAccessChoice {
-    #[default]
-    Subscription,
-    Byok,
-}
-
-impl std::fmt::Display for AiAccessChoice {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            AiAccessChoice::Subscription => write!(f, "subscription"),
-            AiAccessChoice::Byok => write!(f, "byok"),
-        }
-    }
-}
-
-/// Which opt-out entry point opened the "Are you sure you don't want AI?" modal.
-/// Determines where "Give me AI features" routes the user on cancel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NoAiConfirmationSource {
-    /// Triggered from the intention slide via "Just use the terminal" + Next.
-    Intention,
-    /// Triggered from the AI-setup slide via "I don't want AI".
-    AiSetup,
-    /// Triggered from the "Customize your Warp Agent" slide via "I don't want AI".
-    Agent,
-    /// Triggered from the "Choose how to access AI" slide via "I don't want AI".
-    AiAccess,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) enum OnboardingStateEvent {
-    ModelsUpdated,
     SelectedSlideChanged,
-    IntentionChanged,
     Completed,
-    UpgradeRequested,
-    AuthStateChanged,
-    NoAiConfirmationChanged,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct OnboardingStateModel {
     step: OnboardingStep,
-    intention: OnboardingIntention,
-    agent_settings: AgentDevelopmentSettings,
-    project_settings: ProjectOnboardingSettings,
     ui_customization: UICustomizationSettings,
-    models: Vec<OnboardingModelInfo>,
-    /// Whether the workspace enforces autonomy settings, hiding the user selection UI.
-    workspace_enforces_autonomy: bool,
-    /// Whether the AgentView feature flag is enabled.
-    agent_modality_enabled: bool,
-    /// The AI setup selected on the "Choose your AI setup" slide.
-    ai_setup_choice: AiSetupChoice,
-    /// The access method selected on the "Choose how to access AI" slide.
-    ai_access_choice: AiAccessChoice,
-    /// Auth / billing state of the user.
-    auth_state: OnboardingAuthState,
-    /// When set, the "Are you sure you don't want AI?" confirmation modal is
-    /// shown; the value records which entry point triggered it.
-    no_ai_confirmation: Option<NoAiConfirmationSource>,
 }
 
 impl OnboardingStateModel {
     /// Creates a new OnboardingStateModel.
-    pub(crate) fn new(
-        models: Vec<OnboardingModelInfo>,
-        default_model_id: LLMId,
-        workspace_enforces_autonomy: bool,
-        agent_modality_enabled: bool,
-        auth_state: OnboardingAuthState,
-    ) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             step: OnboardingStep::Intro,
-            intention: OnboardingIntention::AgentDrivenDevelopment,
-            agent_settings: AgentDevelopmentSettings::new(default_model_id),
-            project_settings: ProjectOnboardingSettings::default(),
-            ui_customization: UICustomizationSettings::agent_defaults(),
-            models,
-            workspace_enforces_autonomy,
-            agent_modality_enabled,
-            ai_setup_choice: AiSetupChoice::default(),
-            ai_access_choice: AiAccessChoice::default(),
-            auth_state,
-            no_ai_confirmation: None,
+            ui_customization: UICustomizationSettings::default(),
         }
-    }
-
-    pub(crate) fn auth_state(&self) -> OnboardingAuthState {
-        self.auth_state
-    }
-
-    pub(crate) fn set_auth_state(
-        &mut self,
-        auth_state: OnboardingAuthState,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        if self.auth_state == auth_state {
-            return;
-        }
-        self.auth_state = auth_state;
-        ctx.emit(OnboardingStateEvent::AuthStateChanged);
     }
 
     pub(crate) fn settings(&self) -> SelectedSettings {
-        use warp_core::features::FeatureFlag;
-        let ui_customization = if FeatureFlag::OpenWarpNewSettingsModes.is_enabled() {
-            Some(self.ui_customization.clone())
-        } else {
-            None
-        };
-
-        match &self.intention {
-            OnboardingIntention::Terminal => SelectedSettings::Terminal {
-                ui_customization,
-                cli_agent_toolbar_enabled: self.agent_settings.cli_agent_toolbar_enabled,
-                show_agent_notifications: self.agent_settings.show_agent_notifications,
-            },
-            OnboardingIntention::AgentDrivenDevelopment => {
-                SelectedSettings::AgentDrivenDevelopment {
-                    agent_settings: AgentDevelopmentSettings {
-                        selected_model_id: self.agent_settings.selected_model_id.clone(),
-                        autonomy: if self.workspace_enforces_autonomy {
-                            None
-                        } else {
-                            self.agent_settings.autonomy
-                        },
-                        cli_agent_toolbar_enabled: self.agent_settings.cli_agent_toolbar_enabled,
-                        session_default: self.agent_settings.session_default,
-                        disable_oz: self.agent_settings.disable_oz,
-                        // Agent intention always has notifications enabled (no toggle shown).
-                        show_agent_notifications: true,
-                    },
-                    project_settings: self.project_settings.clone(),
-                    ui_customization,
-                }
-            }
+        SelectedSettings {
+            ui_customization: self.ui_customization.clone(),
         }
     }
 
     pub(crate) fn step(&self) -> OnboardingStep {
         self.step
-    }
-
-    pub(crate) fn intention(&self) -> &OnboardingIntention {
-        &self.intention
-    }
-
-    pub(crate) fn agent_settings(&self) -> &AgentDevelopmentSettings {
-        &self.agent_settings
-    }
-
-    pub(crate) fn project_settings(&self) -> &ProjectOnboardingSettings {
-        &self.project_settings
-    }
-
-    pub(crate) fn workspace_enforces_autonomy(&self) -> bool {
-        self.workspace_enforces_autonomy
-    }
-
-    pub(crate) fn agent_modality_enabled(&self) -> bool {
-        self.agent_modality_enabled
-    }
-
-    /// Whether the DES-816 V3 onboarding flow (the "Choose your AI setup" fork on the
-    /// AI-first path) is active. True for all users when the new settings-modes flow
-    /// is enabled, since new users always enter a world where Warp-provided AI is not free.
-    pub(crate) fn ai_setup_flow_active(&self) -> bool {
-        use warp_core::features::FeatureFlag;
-        FeatureFlag::OpenWarpNewSettingsModes.is_enabled()
-    }
-
-    pub(crate) fn ai_setup_choice(&self) -> AiSetupChoice {
-        self.ai_setup_choice
-    }
-
-    pub(crate) fn ai_access_choice(&self) -> AiAccessChoice {
-        self.ai_access_choice
-    }
-
-    pub(crate) fn set_ai_setup_choice(
-        &mut self,
-        choice: AiSetupChoice,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        if self.ai_setup_choice == choice {
-            return;
-        }
-        send_telemetry_from_ctx!(
-            OnboardingEvent::SettingChanged {
-                setting: "ai_setup".to_string(),
-                value: choice.to_string(),
-            },
-            ctx
-        );
-        self.ai_setup_choice = choice;
-        self.agent_settings.disable_oz = matches!(choice, AiSetupChoice::ThirdParty);
-        ctx.notify();
-    }
-
-    pub(crate) fn set_ai_access_choice(
-        &mut self,
-        choice: AiAccessChoice,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        if self.ai_access_choice == choice {
-            return;
-        }
-        send_telemetry_from_ctx!(
-            OnboardingEvent::SettingChanged {
-                setting: "ai_access".to_string(),
-                value: choice.to_string(),
-            },
-            ctx
-        );
-        self.ai_access_choice = choice;
-        ctx.notify();
-    }
-
-    pub(crate) fn no_ai_confirmation(&self) -> Option<NoAiConfirmationSource> {
-        self.no_ai_confirmation
-    }
-
-    /// Shows the "Are you sure you don't want AI?" confirmation modal, recording
-    /// which opt-out entry point triggered it so cancel can route appropriately.
-    pub(crate) fn request_no_ai_confirmation(
-        &mut self,
-        source: NoAiConfirmationSource,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        send_telemetry_from_ctx!(OnboardingEvent::NoAiConfirmationShown, ctx);
-        self.no_ai_confirmation = Some(source);
-        ctx.emit(OnboardingStateEvent::NoAiConfirmationChanged);
-        ctx.notify();
-    }
-
-    /// "I don't want AI": commit to the terminal-only path (AI features off) and
-    /// continue the flow there, so declining AI never dead-ends onboarding.
-    pub(crate) fn confirm_no_ai(&mut self, ctx: &mut ModelContext<Self>) {
-        send_telemetry_from_ctx!(OnboardingEvent::NoAiConfirmed, ctx);
-        self.no_ai_confirmation = None;
-        self.set_intention(OnboardingIntention::Terminal, ctx);
-        self.set_step(OnboardingStep::Customize, ctx);
-    }
-
-    /// "Give me AI features": abort the opt-out. From the intention slide this is
-    /// an explicit request for AI, so route onto the AI path; from the AI-setup
-    /// slide the user is already on the AI path, so just close the modal.
-    pub(crate) fn cancel_no_ai(&mut self, ctx: &mut ModelContext<Self>) {
-        send_telemetry_from_ctx!(OnboardingEvent::NoAiConfirmationCancelled, ctx);
-        match self.no_ai_confirmation.take() {
-            Some(NoAiConfirmationSource::Intention) => {
-                self.set_intention(OnboardingIntention::AgentDrivenDevelopment, ctx);
-                self.set_step(OnboardingStep::AiSetup, ctx);
-            }
-            Some(NoAiConfirmationSource::AiSetup)
-            | Some(NoAiConfirmationSource::Agent)
-            | Some(NoAiConfirmationSource::AiAccess)
-            | None => {
-                ctx.emit(OnboardingStateEvent::NoAiConfirmationChanged);
-                ctx.notify();
-            }
-        }
-    }
-
-    /// Closes the confirmation modal without changing the user's path (ESC / X).
-    pub(crate) fn dismiss_no_ai(&mut self, ctx: &mut ModelContext<Self>) {
-        if self.no_ai_confirmation.take().is_some() {
-            ctx.emit(OnboardingStateEvent::NoAiConfirmationChanged);
-            ctx.notify();
-        }
     }
 
     pub fn ui_customization(&self) -> &UICustomizationSettings {
@@ -401,44 +81,6 @@ impl OnboardingStateModel {
             ctx
         );
         self.ui_customization.use_vertical_tabs = value;
-        ctx.notify();
-    }
-
-    pub(crate) fn set_cli_agent_toolbar_enabled(
-        &mut self,
-        value: bool,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        if self.agent_settings.cli_agent_toolbar_enabled == value {
-            return;
-        }
-        send_telemetry_from_ctx!(
-            OnboardingEvent::SettingChanged {
-                setting: "cli_agent_toolbar".to_string(),
-                value: if value { "enabled" } else { "disabled" }.to_string(),
-            },
-            ctx
-        );
-        self.agent_settings.cli_agent_toolbar_enabled = value;
-        ctx.notify();
-    }
-
-    pub(crate) fn set_show_agent_notifications(
-        &mut self,
-        value: bool,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        if self.agent_settings.show_agent_notifications == value {
-            return;
-        }
-        send_telemetry_from_ctx!(
-            OnboardingEvent::SettingChanged {
-                setting: "show_agent_notifications".to_string(),
-                value: if value { "enabled" } else { "disabled" }.to_string(),
-            },
-            ctx
-        );
-        self.agent_settings.show_agent_notifications = value;
         ctx.notify();
     }
 
@@ -461,258 +103,17 @@ impl OnboardingStateModel {
         ctx.notify();
     }
 
-    pub(crate) fn set_disable_oz(&mut self, value: bool, ctx: &mut ModelContext<Self>) {
-        if self.agent_settings.disable_oz == value {
-            return;
-        }
-        send_telemetry_from_ctx!(
-            OnboardingEvent::SettingChanged {
-                setting: "disable_oz".to_string(),
-                value: value.to_string(),
-            },
-            ctx
-        );
-        self.agent_settings.disable_oz = value;
-        ctx.notify();
-    }
-
-    pub(crate) fn set_workspace_enforces_autonomy(
-        &mut self,
-        value: bool,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        if self.workspace_enforces_autonomy == value {
-            return;
-        }
-        self.workspace_enforces_autonomy = value;
-        ctx.notify();
-    }
-
-    pub(crate) fn models(&self) -> &Vec<OnboardingModelInfo> {
-        &self.models
-    }
-
-    fn set_intention(&mut self, intention: OnboardingIntention, ctx: &mut ModelContext<Self>) {
-        if self.intention == intention {
-            return;
-        }
-
-        send_telemetry_from_ctx!(
-            OnboardingEvent::SettingChanged {
-                setting: "intention".to_string(),
-                value: intention.to_string(),
-            },
-            ctx
-        );
-
-        self.intention = intention;
-        // Reset UI customization to defaults for the new intention.
-        self.ui_customization = match intention {
-            OnboardingIntention::AgentDrivenDevelopment => {
-                UICustomizationSettings::agent_defaults()
-            }
-            OnboardingIntention::Terminal => UICustomizationSettings::terminal_defaults(),
-        };
-        // Reset notifications default based on intention.
-        self.agent_settings.show_agent_notifications =
-            matches!(intention, OnboardingIntention::AgentDrivenDevelopment);
-        ctx.emit(OnboardingStateEvent::IntentionChanged);
-        ctx.notify();
-    }
-
-    pub(crate) fn set_intention_terminal(&mut self, ctx: &mut ModelContext<Self>) {
-        self.set_intention(OnboardingIntention::Terminal, ctx);
-    }
-
-    pub(crate) fn set_intention_agent_driven_development(&mut self, ctx: &mut ModelContext<Self>) {
-        self.set_intention(OnboardingIntention::AgentDrivenDevelopment, ctx);
-    }
-
-    pub(crate) fn request_upgrade(&mut self, ctx: &mut ModelContext<Self>) {
-        ctx.emit(OnboardingStateEvent::UpgradeRequested);
-    }
-
-    pub(crate) fn on_user_selected_model(&mut self, model_id: LLMId, ctx: &mut ModelContext<Self>) {
-        if self.agent_settings.selected_model_id == model_id {
-            return;
-        }
-
-        send_telemetry_from_ctx!(
-            OnboardingEvent::SettingChanged {
-                setting: "model".to_string(),
-                value: model_id.to_string(),
-            },
-            ctx
-        );
-
-        self.agent_settings.selected_model_id = model_id;
-        ctx.notify();
-    }
-
-    /// Updates the list of available models.
-    pub(crate) fn set_models(
-        &mut self,
-        models: Vec<OnboardingModelInfo>,
-        default_model_id: LLMId,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        use warp_core::features::FeatureFlag;
-
-        // If the user is past the agent slide, don't change the agent model from underneath them.
-        // When the new settings modes flag is on, ThemePicker comes after the agent slides
-        // so it must also be guarded.
-        let is_past_agent_slide = if FeatureFlag::OpenWarpNewSettingsModes.is_enabled() {
-            matches!(
-                self.step,
-                OnboardingStep::ThirdParty | OnboardingStep::ThemePicker
-            )
-        } else {
-            matches!(self.step, OnboardingStep::Project)
-        };
-        if is_past_agent_slide {
-            return;
-        }
-
-        self.agent_settings.selected_model_id = default_model_id.clone();
-
-        self.models = models;
-        ctx.emit(OnboardingStateEvent::ModelsUpdated);
-        ctx.notify();
-    }
-
-    pub(crate) fn set_agent_autonomy(
-        &mut self,
-        autonomy: AgentAutonomy,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        if self.workspace_enforces_autonomy || self.agent_settings.autonomy == Some(autonomy) {
-            return;
-        }
-
-        send_telemetry_from_ctx!(
-            OnboardingEvent::SettingChanged {
-                setting: "autonomy".to_string(),
-                value: autonomy.to_string(),
-            },
-            ctx
-        );
-
-        self.agent_settings.autonomy = Some(autonomy);
-        ctx.notify();
-    }
-
-    pub(crate) fn set_project_selected_local_folder(
-        &mut self,
-        path: Option<String>,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        if path.is_some() {
-            send_telemetry_from_ctx!(OnboardingEvent::FolderSelected, ctx);
-        }
-        self.project_settings = ProjectOnboardingSettings::from_path(path);
-        ctx.notify();
-    }
-
-    pub(crate) fn toggle_project_initialize_projects_automatically(
-        &mut self,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        if let ProjectOnboardingSettings::Project {
-            initialize_projects_automatically,
-            ..
-        } = &mut self.project_settings
-        {
-            let new_value = !*initialize_projects_automatically;
-            send_telemetry_from_ctx!(
-                OnboardingEvent::SettingChanged {
-                    setting: "initialize_project".to_string(),
-                    value: new_value.to_string(),
-                },
-                ctx
-            );
-            *initialize_projects_automatically = new_value;
-            ctx.notify();
-        }
-    }
-
-    fn send_completion_telemetry(&self, ctx: &mut ModelContext<Self>) {
-        let (intention, model, autonomy) = match &self.intention {
-            OnboardingIntention::Terminal => (self.intention.to_string(), None, None),
-            OnboardingIntention::AgentDrivenDevelopment => (
-                self.intention.to_string(),
-                Some(self.agent_settings.selected_model_id.to_string()),
-                self.agent_settings.autonomy.map(|x| x.to_string()),
-            ),
-        };
-
-        let has_project_path = matches!(
-            self.project_settings,
-            ProjectOnboardingSettings::Project { .. }
-        );
-
-        send_telemetry_from_ctx!(
-            OnboardingEvent::OnboardingSlidesCompleted {
-                intention,
-                model,
-                autonomy,
-                has_project_path,
-            },
-            ctx
-        );
-    }
-
     pub(crate) fn complete(&mut self, ctx: &mut ModelContext<Self>) {
-        self.send_completion_telemetry(ctx);
+        send_telemetry_from_ctx!(OnboardingEvent::OnboardingSlidesCompleted, ctx);
         ctx.emit(OnboardingStateEvent::Completed);
         ctx.notify();
     }
 
     pub(crate) fn back(&mut self, ctx: &mut ModelContext<Self>) {
-        use warp_core::features::FeatureFlag;
-        let theme_picker_last = FeatureFlag::OpenWarpNewSettingsModes.is_enabled();
-        let ai_setup_flow = self.ai_setup_flow_active();
-        let agent_intention = matches!(self.intention, OnboardingIntention::AgentDrivenDevelopment);
-
-        let prev = if theme_picker_last {
-            match self.step {
-                OnboardingStep::Intro => None,
-                OnboardingStep::Intention => Some(OnboardingStep::Intro),
-                OnboardingStep::AiSetup => Some(OnboardingStep::Intention),
-                OnboardingStep::Customize => {
-                    if ai_setup_flow && agent_intention {
-                        match self.ai_setup_choice {
-                            AiSetupChoice::WarpAgent => Some(OnboardingStep::AiAccess),
-                            AiSetupChoice::ThirdParty => Some(OnboardingStep::ThirdParty),
-                        }
-                    } else {
-                        Some(OnboardingStep::Intention)
-                    }
-                }
-                OnboardingStep::AiAccess => Some(OnboardingStep::Agent),
-                OnboardingStep::Agent => {
-                    if ai_setup_flow {
-                        Some(OnboardingStep::AiSetup)
-                    } else {
-                        Some(OnboardingStep::Customize)
-                    }
-                }
-                OnboardingStep::ThirdParty => Some(OnboardingStep::AiSetup),
-                OnboardingStep::Project => Some(OnboardingStep::ThirdParty),
-                OnboardingStep::ThemePicker => Some(OnboardingStep::Customize),
-            }
-        } else {
-            match self.step {
-                OnboardingStep::Intro => None,
-                OnboardingStep::ThemePicker => Some(OnboardingStep::Intro),
-                OnboardingStep::Intention => Some(OnboardingStep::ThemePicker),
-                // Unreachable in the legacy flow.
-                OnboardingStep::AiSetup => None,
-                OnboardingStep::AiAccess => None,
-                OnboardingStep::Customize => None,
-                OnboardingStep::ThirdParty => None,
-                OnboardingStep::Agent => Some(OnboardingStep::Intention),
-                OnboardingStep::Project => Some(OnboardingStep::Agent),
-            }
+        let prev = match self.step {
+            OnboardingStep::Intro => None,
+            OnboardingStep::Customize => Some(OnboardingStep::Intro),
+            OnboardingStep::ThemePicker => Some(OnboardingStep::Customize),
         };
 
         if let Some(prev) = prev {
@@ -722,81 +123,15 @@ impl OnboardingStateModel {
     }
 
     pub(crate) fn next(&mut self, ctx: &mut ModelContext<Self>) {
-        use warp_core::features::FeatureFlag;
-        let theme_picker_last = FeatureFlag::OpenWarpNewSettingsModes.is_enabled();
-
-        let is_last_step = if theme_picker_last {
-            matches!(self.step, OnboardingStep::ThemePicker)
-        } else {
-            matches!(self.step, OnboardingStep::Project)
+        let next = match self.step {
+            OnboardingStep::Intro => Some(OnboardingStep::Customize),
+            OnboardingStep::Customize => Some(OnboardingStep::ThemePicker),
+            OnboardingStep::ThemePicker => None,
         };
-        if !is_last_step {
-            send_telemetry_from_ctx!(OnboardingEvent::SlideNavigatedNext, ctx);
-        }
 
-        if theme_picker_last {
-            let ai_setup_flow = self.ai_setup_flow_active();
-            match self.step {
-                OnboardingStep::Intro => self.set_step(OnboardingStep::Intention, ctx),
-                OnboardingStep::Intention => match self.intention {
-                    OnboardingIntention::Terminal => self.set_step(OnboardingStep::Customize, ctx),
-                    OnboardingIntention::AgentDrivenDevelopment => {
-                        if ai_setup_flow {
-                            self.set_step(OnboardingStep::AiSetup, ctx)
-                        } else {
-                            self.set_step(OnboardingStep::Customize, ctx)
-                        }
-                    }
-                },
-                OnboardingStep::AiSetup => match self.ai_setup_choice {
-                    AiSetupChoice::WarpAgent => self.set_step(OnboardingStep::Agent, ctx),
-                    AiSetupChoice::ThirdParty => self.set_step(OnboardingStep::ThirdParty, ctx),
-                },
-                OnboardingStep::Customize => match self.intention {
-                    OnboardingIntention::Terminal => {
-                        self.set_step(OnboardingStep::ThemePicker, ctx)
-                    }
-                    OnboardingIntention::AgentDrivenDevelopment => {
-                        if ai_setup_flow {
-                            self.set_step(OnboardingStep::ThemePicker, ctx)
-                        } else {
-                            self.set_step(OnboardingStep::Agent, ctx)
-                        }
-                    }
-                },
-                OnboardingStep::Agent => {
-                    if ai_setup_flow {
-                        self.set_step(OnboardingStep::AiAccess, ctx)
-                    } else {
-                        self.set_step(OnboardingStep::ThirdParty, ctx)
-                    }
-                }
-                OnboardingStep::AiAccess => self.set_step(OnboardingStep::Customize, ctx),
-                OnboardingStep::ThirdParty => {
-                    if ai_setup_flow
-                        && matches!(self.intention, OnboardingIntention::AgentDrivenDevelopment)
-                    {
-                        self.set_step(OnboardingStep::Customize, ctx)
-                    } else {
-                        self.set_step(OnboardingStep::ThemePicker, ctx)
-                    }
-                }
-                OnboardingStep::Project => self.set_step(OnboardingStep::ThemePicker, ctx),
-                OnboardingStep::ThemePicker => {}
-            }
-        } else {
-            match self.step {
-                OnboardingStep::Intro => self.set_step(OnboardingStep::ThemePicker, ctx),
-                OnboardingStep::ThemePicker => self.set_step(OnboardingStep::Intention, ctx),
-                OnboardingStep::Intention => self.set_step(OnboardingStep::Agent, ctx),
-                // Unreachable in the legacy flow.
-                OnboardingStep::AiSetup => {}
-                OnboardingStep::AiAccess => {}
-                OnboardingStep::Customize => {}
-                OnboardingStep::ThirdParty => {}
-                OnboardingStep::Agent => self.set_step(OnboardingStep::Project, ctx),
-                OnboardingStep::Project => {}
-            }
+        if let Some(next) = next {
+            send_telemetry_from_ctx!(OnboardingEvent::SlideNavigatedNext, ctx);
+            self.set_step(next, ctx);
         }
     }
 
@@ -806,137 +141,25 @@ impl OnboardingStateModel {
         }
 
         self.step = step;
-
-        match step {
-            OnboardingStep::Intro => {
-                send_telemetry_from_ctx!(
-                    OnboardingEvent::SlideViewed {
-                        slide_name: "intro".to_string(),
-                    },
-                    ctx
-                );
-            }
-            OnboardingStep::ThemePicker => {
-                send_telemetry_from_ctx!(
-                    OnboardingEvent::SlideViewed {
-                        slide_name: "theme_picker".to_string(),
-                    },
-                    ctx
-                );
-            }
-            OnboardingStep::Intention => {
-                send_telemetry_from_ctx!(
-                    OnboardingEvent::SlideViewed {
-                        slide_name: "intention".to_string(),
-                    },
-                    ctx
-                );
-            }
-            OnboardingStep::AiSetup => {
-                send_telemetry_from_ctx!(
-                    OnboardingEvent::SlideViewed {
-                        slide_name: "ai_setup".to_string(),
-                    },
-                    ctx
-                );
-            }
-            OnboardingStep::AiAccess => {
-                send_telemetry_from_ctx!(
-                    OnboardingEvent::SlideViewed {
-                        slide_name: "ai_access".to_string(),
-                    },
-                    ctx
-                );
-            }
-            OnboardingStep::Customize => {
-                send_telemetry_from_ctx!(
-                    OnboardingEvent::SlideViewed {
-                        slide_name: "customize".to_string(),
-                    },
-                    ctx
-                );
-            }
-            OnboardingStep::Agent => {
-                send_telemetry_from_ctx!(
-                    OnboardingEvent::SlideViewed {
-                        slide_name: "agent".to_string(),
-                    },
-                    ctx
-                );
-            }
-            OnboardingStep::ThirdParty => {
-                send_telemetry_from_ctx!(
-                    OnboardingEvent::SlideViewed {
-                        slide_name: "third_party".to_string(),
-                    },
-                    ctx
-                );
-            }
-            OnboardingStep::Project => {
-                send_telemetry_from_ctx!(
-                    OnboardingEvent::SlideViewed {
-                        slide_name: "project".to_string(),
-                    },
-                    ctx
-                );
-            }
-        }
+        send_telemetry_from_ctx!(
+            OnboardingEvent::SlideViewed {
+                slide_name: step.slide_name().to_string(),
+            },
+            ctx
+        );
 
         ctx.emit(OnboardingStateEvent::SelectedSlideChanged);
         ctx.notify();
     }
 
-    /// The `(step_index, step_count)` shown by the bottom-nav progress dots for the
-    /// current step, intention, and flow variant.
+    /// Returns (current step index, total step count) for the progress dots.
+    /// The intro slide has no progress dots, so it shares index 0.
     pub(crate) fn progress(&self) -> (usize, usize) {
-        use warp_core::features::FeatureFlag;
-
-        let is_terminal = matches!(self.intention, OnboardingIntention::Terminal);
-        if !FeatureFlag::OpenWarpNewSettingsModes.is_enabled() {
-            // Legacy flow: ThemePicker → Intention → Agent → Project.
-            return match self.step {
-                OnboardingStep::Intro | OnboardingStep::ThemePicker => (0, 4),
-                OnboardingStep::Intention | OnboardingStep::AiSetup | OnboardingStep::Customize => {
-                    (1, 4)
-                }
-                OnboardingStep::Agent | OnboardingStep::ThirdParty | OnboardingStep::AiAccess => {
-                    (2, 4)
-                }
-                OnboardingStep::Project => (3, 4),
-            };
-        }
-
-        // The Warp Agent path has the extra "Choose how to access AI" step, so it
-        // is one longer than the third-party-agent path.
-        let is_warp_agent_path =
-            !is_terminal && matches!(self.ai_setup_choice, AiSetupChoice::WarpAgent);
-        let step_count = if is_terminal {
-            3
-        } else if is_warp_agent_path {
-            6
-        } else {
-            5
-        };
         let step_index = match self.step {
-            OnboardingStep::Intro | OnboardingStep::Intention => 0,
-            OnboardingStep::AiSetup => 1,
-            OnboardingStep::Agent => 2,
-            OnboardingStep::AiAccess => 3,
-            OnboardingStep::Customize => {
-                if is_terminal {
-                    1
-                } else if is_warp_agent_path {
-                    4
-                } else {
-                    3
-                }
-            }
-            OnboardingStep::ThirdParty => 2,
-            // Unreachable in the new flow; keep the legacy position.
-            OnboardingStep::Project => 3,
-            OnboardingStep::ThemePicker => step_count - 1,
+            OnboardingStep::Intro | OnboardingStep::Customize => 0,
+            OnboardingStep::ThemePicker => 1,
         };
-        (step_index, step_count)
+        (step_index, 2)
     }
 }
 

@@ -19,7 +19,6 @@ use crate::features::FeatureFlag;
 use crate::local_control::resolver::{reject_target_families, require_active_window_id_for_action};
 use crate::local_control::LocalControlBridge;
 use crate::pane_group::{PaneGroup, PaneId};
-use crate::settings::AISettings;
 use crate::workspace::tab_settings::TabSettings;
 use crate::workspace::Workspace;
 
@@ -135,7 +134,6 @@ pub(crate) enum SurfaceDestination {
     ThemePicker,
     Keybindings,
     ResourceCenter,
-    AiAssistant,
     CodeReview,
     RightPanel,
     VerticalTabs,
@@ -149,7 +147,6 @@ impl SurfaceDestination {
         Self::ThemePicker,
         Self::Keybindings,
         Self::ResourceCenter,
-        Self::AiAssistant,
         Self::CodeReview,
         Self::RightPanel,
         Self::VerticalTabs,
@@ -163,7 +160,6 @@ impl SurfaceDestination {
             Self::ThemePicker => "theme_picker",
             Self::Keybindings => "keybindings",
             Self::ResourceCenter => "resource_center",
-            Self::AiAssistant => "ai_assistant",
             Self::CodeReview => "code_review",
             Self::RightPanel => "right_panel",
             Self::VerticalTabs => "vertical_tabs",
@@ -293,10 +289,6 @@ pub(crate) fn surface_unavailable_reason(
         | SurfaceDestination::ThemePicker
         | SurfaceDestination::Keybindings
         | SurfaceDestination::ResourceCenter => None,
-        SurfaceDestination::AiAssistant if !AISettings::as_ref(ctx).is_any_ai_enabled(ctx) => {
-            Some("AI features are disabled")
-        }
-        SurfaceDestination::AiAssistant => None,
         SurfaceDestination::CodeReview | SurfaceDestination::RightPanel
             if !cfg!(feature = "local_fs") =>
         {

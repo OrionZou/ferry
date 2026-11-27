@@ -163,7 +163,7 @@ impl IntroSlide {
 
         let subtitle_color = internal_colors::text_sub(theme, theme.background().into_solid());
         let subtitle = FormattedTextElement::from_str(
-            "A modern terminal with state of the art agents built in.",
+            "A modern terminal for developers.",
             appearance.ui_font_family(),
             16.,
         )

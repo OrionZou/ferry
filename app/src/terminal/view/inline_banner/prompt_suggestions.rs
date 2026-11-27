@@ -37,7 +37,6 @@ use crate::terminal::view::{ContextMenuAction, InputType, PromptSuggestion, Term
 use crate::ui_components::blended_colors;
 use crate::ui_components::icons::Icon as WarpUIIcon;
 use crate::util::bindings::keybinding_name_to_keystroke;
-use crate::workspace::WorkspaceAction;
 use crate::workspaces::user_workspaces::UserWorkspaces;
 
 const INLINE_BANNER_SPACING: f32 = 8.;
@@ -426,11 +425,7 @@ impl View for PromptSuggestionsView {
                     keybinding_name_to_keystroke(ACCEPT_PROMPT_SUGGESTION_KEYBINDING, app),
                     banner_state.accept_button_mouse_state.clone(),
                     Rc::new(move |ctx: &mut warpui::EventContext<'_>| {
-                        if open_unavailable_modal {
-                            ctx.dispatch_typed_action(
-                                WorkspaceAction::OpenPromptSuggestionsUnavailableModal,
-                            );
-                        } else {
+                        if !open_unavailable_modal {
                             ctx.dispatch_typed_action(TerminalAction::ResolvePromptSuggestion(
                                 PromptSuggestionResolution::Accept {
                                     interaction_source: InteractionSource::Button,

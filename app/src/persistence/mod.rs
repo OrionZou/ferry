@@ -23,7 +23,6 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use ai::project_context::model::ProjectRulePath;
-use ai::workspace::WorkspaceMetadata as CodeWorkspaceMetadata;
 use chrono::{DateTime, Local, Utc};
 use instant::Instant;
 use lsp::supported_servers::LSPServerType;
@@ -40,13 +39,15 @@ use warpui::{AppContext, Entity, SingletonEntity};
 use self::model::{AgentConversation, AgentConversationData, Project};
 use crate::ai::blocklist::PersistedAIInput;
 use crate::ai::mcp::TemplatableMCPServerInstallation;
-use crate::ai::persisted_workspace::EnablementState;
 use crate::app_state::AppState;
 use crate::auth::auth_manager::PersistedCurrentUserInformation;
 use crate::cloud_object::model::actions::ObjectAction;
 use crate::cloud_object::model::generic_string_model::CloudStringObject;
 use crate::cloud_object::{
     CloudObject, CloudObjectMetadata, ObjectIdType, RevisionAndLastEditor, ServerCreationInfo,
+};
+use crate::code::persisted_workspace::{
+    EnablementState, WorkspaceMetadata as CodeWorkspaceMetadata,
 };
 use crate::drive::folders::CloudFolder;
 use crate::notebooks::CloudNotebook;
@@ -335,24 +336,11 @@ pub enum ModelEvent {
     UpsertCodebaseIndexMetadata {
         index_metadata: Box<CodeWorkspaceMetadata>,
     },
-    DeleteCodebaseIndexMetadata {
-        repo_path: PathBuf,
-    },
     UpsertProject {
         project: Project,
     },
     DeleteProject {
         path: String,
-    },
-    UpsertMCPServerEnvironmentVariables {
-        mcp_server_uuid: Vec<u8>,
-        environment_variables: String,
-    },
-    UpsertProjectRules {
-        project_rule_paths: Vec<ProjectRulePath>,
-    },
-    DeleteProjectRules {
-        path: Vec<PathBuf>,
     },
     AddIgnoredSuggestion {
         suggestion: String,
@@ -367,9 +355,6 @@ pub enum ModelEvent {
     },
     DeleteMCPServerInstallations {
         installation_uuids: Vec<Uuid>,
-    },
-    DeleteMCPServerInstallationsByTemplateUuid {
-        template_uuid: Uuid,
     },
     UpdateMCPInstallationRunning {
         installation_uuid: Uuid,

@@ -60,14 +60,14 @@ use crate::ai::blocklist::telemetry::{
 };
 use crate::ai::blocklist::{BlocklistAIHistoryEvent, BlocklistAIHistoryModel};
 use crate::ai::harness_display;
+use crate::ai::icon_with_status::{
+    self, render_icon_with_status_with_badge_style, BadgeInnerShape, IconWithStatusVariant,
+    StatusBadgeStyle,
+};
 use crate::features::FeatureFlag;
 use crate::menu::{Event as MenuEvent, Menu, MenuItem, MenuItemFields};
 use crate::pane_group::pane::view::PaneHeaderAction;
 use crate::terminal::view::TerminalAction;
-use crate::ui_components::icon_with_status::{
-    self, render_icon_with_status_with_badge_style, BadgeInnerShape, IconWithStatusVariant,
-    StatusBadgeStyle,
-};
 use crate::ui_components::icons::Icon;
 use crate::workspace::WorkspaceAction;
 

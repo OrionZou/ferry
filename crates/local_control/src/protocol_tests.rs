@@ -26,14 +26,14 @@ fn strict_params_serialize_without_synthetic_discriminators() {
     let action = Action::with_params(
         ActionKind::TabCreate,
         TabCreateParams {
-            tab_type: Some(TabType::Agent),
+            tab_type: Some(TabType::Terminal),
             shell: Some("zsh".to_owned()),
         },
     )
     .expect("tab.create params serialize");
     assert_eq!(
         action.params,
-        serde_json::json!({ "tab_type": "agent", "shell": "zsh" })
+        serde_json::json!({ "tab_type": "terminal", "shell": "zsh" })
     );
     assert!(action.params.get("type").is_none());
 }
@@ -158,7 +158,7 @@ fn malformed_and_removed_action_names_are_not_deserialized() {
 
 #[test]
 fn catalog_has_exactly_77_retained_actions() {
-    assert_eq!(ActionKind::ALL.len(), 77);
+    assert_eq!(ActionKind::ALL.len(), 76);
 }
 
 #[test]

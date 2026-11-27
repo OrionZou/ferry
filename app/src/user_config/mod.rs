@@ -16,7 +16,6 @@ use lazy_static::lazy_static;
 use warp_core::ui::theme::WarpTheme;
 use warpui::{Entity, ModelContext, SingletonEntity};
 
-use crate::ai::custom_model_routers::{CustomModelRouter, ModelConfigError};
 use crate::launch_configs::launch_config::LaunchConfig;
 use crate::tab_configs::{TabConfig, TabConfigError};
 use crate::themes::theme::{ThemeKind, WarpThemeConfig};
@@ -62,12 +61,6 @@ pub enum WarpConfigUpdateEvent {
     /// Emitted when one or more tab config files failed to parse.
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
     TabConfigErrors(Vec<TabConfigError>),
-    /// The local `custom_model_routers/` custom model routers were created, modified, or deleted.
-    #[cfg_attr(not(feature = "local_fs"), allow(dead_code))]
-    ModelConfigs,
-    /// Emitted when one or more `custom_model_routers/` files failed to parse.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
-    ModelConfigErrors(Vec<ModelConfigError>),
     /// The settings file (`settings.toml`) was created, modified, or deleted.
     #[cfg_attr(not(feature = "local_fs"), expect(dead_code))]
     Settings,
@@ -94,12 +87,6 @@ pub struct WarpConfig {
     tab_config_errors: Vec<TabConfigError>,
     theme_config: WarpThemeConfig,
     local_user_workflows: Vec<Workflow>,
-    /// User-defined custom model routers loaded from `~/.warp/custom_model_routers/`.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
-    custom_model_routers: Vec<CustomModelRouter>,
-    /// Errors for `custom_model_routers/` files that failed to parse.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
-    custom_model_router_errors: Vec<ModelConfigError>,
 }
 
 /// Platform-independent parts of WarpConfig.
@@ -129,12 +116,6 @@ impl WarpConfig {
 
     pub fn local_user_workflows(&self) -> &Vec<Workflow> {
         &self.local_user_workflows
-    }
-
-    /// The local (YAML-sourced) custom model routers.
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
-    pub fn custom_model_routers(&self) -> &Vec<CustomModelRouter> {
-        &self.custom_model_routers
     }
 
     /// Saving the newly created launch configuration to the WarpConfig that we currently
@@ -210,35 +191,11 @@ pub fn tab_configs_dir() -> PathBuf {
     base_dir().join("tab_configs")
 }
 
-/// Returns the path to the directory containing the user's custom model router
-/// configs (`~/.warp/custom_model_routers/`). Each file defines a single router.
-#[cfg_attr(target_family = "wasm", expect(dead_code))]
-pub fn custom_model_routers_dir() -> PathBuf {
-    base_dir().join("custom_model_routers")
-}
-
 /// Returns the path to the directory containing the built-in default tab configs.
 /// These are shipped with Warp and user-editable (Warp does not overwrite modifications).
 #[cfg_attr(target_family = "wasm", expect(dead_code))]
 pub fn default_tab_configs_dir() -> PathBuf {
     base_dir().join("default_tab_configs")
-}
-
-/// Returns whether the path points to a tab config TOML file under one of Warp's
-/// tab config directories.
-#[cfg(feature = "local_fs")]
-pub fn is_tab_config_toml(path: &Path) -> bool {
-    let is_toml = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension == "toml");
-    if !is_toml {
-        return false;
-    }
-
-    [tab_configs_dir(), default_tab_configs_dir()]
-        .into_iter()
-        .any(|dir| path.starts_with(dir))
 }
 
 /// Ensures `~/.warp/default_tab_configs/worktree.toml` exists, creating it
@@ -270,7 +227,6 @@ pub(crate) fn materialize_default_worktree_config(
     template_toml: &str,
     config_name: &str,
     repo_path: &str,
-    pane_type: &str,
 ) -> Result<(String, TabConfig), String> {
     let worktree_path = crate::tab_configs::tab_config::generated_worktree_path_string(
         Path::new(repo_path),
@@ -286,12 +242,13 @@ pub(crate) fn materialize_default_worktree_config(
         );
     }
 
-    replace_default_worktree_placeholders(&mut toml_value, repo_path, pane_type, &worktree_path);
+    replace_default_worktree_placeholders(&mut toml_value, repo_path, &worktree_path);
 
     if let Some(doc) = toml_value.as_table_mut() {
         if let Some(params) = doc.get_mut("params").and_then(toml::Value::as_table_mut) {
             params.remove("repo");
-            params.remove("pane_type");
+            // Templates written to disk by older builds declare a `pane_type` param.
+            params.remove(LEGACY_PANE_TYPE_PARAM);
             if params.is_empty() {
                 doc.remove("params");
             }
@@ -306,11 +263,16 @@ pub(crate) fn materialize_default_worktree_config(
     Ok((toml_content, tab_config))
 }
 
+/// Name of the `pane_type` param that default worktree templates written by older builds
+/// declare (it selected between a terminal and an agent pane). Panes are always terminals now,
+/// but such templates may still exist on disk and must keep working.
+#[cfg(feature = "local_fs")]
+const LEGACY_PANE_TYPE_PARAM: &str = "pane_type";
+
 #[cfg(feature = "local_fs")]
 fn replace_default_worktree_placeholders(
     value: &mut toml::Value,
     repo_path: &str,
-    pane_type: &str,
     worktree_path: &str,
 ) {
     match value {
@@ -321,17 +283,17 @@ fn replace_default_worktree_placeholders(
                     worktree_path,
                 )
                 .replace("{{repo}}", repo_path)
-                .replace("{{pane_type}}", pane_type)
+                .replace("{{pane_type}}", "terminal")
                 .replace("{{worktree_path_prefix}}", "");
         }
         toml::Value::Array(array) => {
             for value in array {
-                replace_default_worktree_placeholders(value, repo_path, pane_type, worktree_path);
+                replace_default_worktree_placeholders(value, repo_path, worktree_path);
             }
         }
         toml::Value::Table(table) => {
             for (_, value) in table.iter_mut() {
-                replace_default_worktree_placeholders(value, repo_path, pane_type, worktree_path);
+                replace_default_worktree_placeholders(value, repo_path, worktree_path);
             }
         }
         toml::Value::Boolean(_)

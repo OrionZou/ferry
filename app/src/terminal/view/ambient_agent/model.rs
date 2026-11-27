@@ -111,7 +111,6 @@ pub enum SessionStartupKind {
 pub(crate) enum HandoffSubmissionState {
     #[default]
     Idle,
-    Queued,
     Starting,
 }
 
@@ -587,31 +586,12 @@ impl AmbientAgentViewModel {
             };
             handoff.touched_workspace.is_some()
                 && handoff.snapshot_upload.is_settled()
-                && matches!(
-                    handoff.submission_state,
-                    HandoffSubmissionState::Idle | HandoffSubmissionState::Queued
-                )
+                && matches!(handoff.submission_state, HandoffSubmissionState::Idle)
         }
         #[cfg(not(all(feature = "local_fs", not(target_family = "wasm"))))]
         {
             false
         }
-    }
-
-    /// Seeds the handoff context onto this pane. Called by the workspace bootstrap
-    /// after splitting in a fresh cloud-mode pane and entering agent view.
-    #[cfg(all(feature = "local_fs", not(target_family = "wasm")))]
-    pub(crate) fn set_pending_handoff(
-        &mut self,
-        pending: Option<PendingHandoff>,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        let previous_harness = self.selected_harness();
-        self.pending_handoff = pending;
-        if self.selected_harness() != previous_harness {
-            ctx.emit(AmbientAgentViewModelEvent::HarnessSelected);
-        }
-        ctx.emit(AmbientAgentViewModelEvent::PendingHandoffChanged);
     }
 
     /// Updates the touched workspace once async derivation completes and emits
@@ -729,48 +709,6 @@ impl AmbientAgentViewModel {
     }
 
     #[cfg(all(feature = "local_fs", not(target_family = "wasm")))]
-    pub(crate) fn queue_handoff_auto_submit(&mut self, ctx: &mut ModelContext<Self>) -> bool {
-        let Some((launch, forked_conversation_id, should_inject_continue)) = ({
-            let handoff = self.pending_handoff.as_mut();
-            handoff.and_then(|handoff| {
-                if !matches!(handoff.submission_state, HandoffSubmissionState::Idle) {
-                    return None;
-                }
-                let launch = handoff.auto_submit.as_ref()?.clone();
-                handoff.submission_state = HandoffSubmissionState::Queued;
-                Some((
-                    launch,
-                    handoff.forked_conversation_id.clone(),
-                    handoff.should_inject_continue,
-                ))
-            })
-        }) else {
-            return false;
-        };
-
-        // The queue path never has the snapshot token yet — `submit_handoff`
-        // is the only entry point that does. Empty prompts on this path resolve
-        // to either `"Continue"` (active source) or `None` (idle source).
-        let prompt = (!launch.prompt.is_empty()).then_some(launch.prompt);
-        self.request = Some(self.build_handoff_spawn_request(
-            prompt,
-            launch.attachments.request_attachments,
-            forked_conversation_id,
-            None,
-            should_inject_continue,
-            ctx,
-        ));
-        self.status = Status::WaitingForSession {
-            progress: AgentProgress::new(),
-            kind: SessionStartupKind::InitialRun,
-        };
-        self.start_progress_timer(ctx);
-        ctx.emit(AmbientAgentViewModelEvent::PendingHandoffChanged);
-        ctx.emit(AmbientAgentViewModelEvent::DispatchedAgent);
-        true
-    }
-
-    #[cfg(all(feature = "local_fs", not(target_family = "wasm")))]
     pub(crate) fn maybe_auto_submit_handoff(
         &mut self,
         ctx: &mut ModelContext<Self>,
@@ -778,10 +716,7 @@ impl AmbientAgentViewModel {
         let handoff = self.pending_handoff.as_mut()?;
         if handoff.touched_workspace.is_none()
             || !handoff.snapshot_upload.is_settled()
-            || !matches!(
-                handoff.submission_state,
-                HandoffSubmissionState::Idle | HandoffSubmissionState::Queued
-            )
+            || !matches!(handoff.submission_state, HandoffSubmissionState::Idle)
         {
             return None;
         }
@@ -1278,9 +1213,7 @@ impl AmbientAgentViewModel {
     /// events back through [`Self::handle_ambient_agent_event_result`]. Does NOT transition
     /// `status`, start the progress timer, or emit [`AmbientAgentViewModelEvent::DispatchedAgent`]
     /// — callers own those side effects. Used by [`Self::spawn_internal`] for the full
-    /// first-time dispatch and by [`Self::submit_handoff`] to start the stream once the
-    /// handoff snapshot has settled, without re-running the UI transition that
-    /// [`Self::queue_handoff_auto_submit`] already performed.
+    /// first-time dispatch.
     fn start_spawn_stream(&mut self, mut request: SpawnAgentRequest, ctx: &mut ModelContext<Self>) {
         request.interactive = Some(true);
         self.request = Some(request.clone());
@@ -1670,15 +1603,8 @@ impl AmbientAgentViewModel {
 
     /// Drive the local-to-cloud handoff submission for this pane. Reads the cached
     /// forked conversation id and snapshot upload result off the pending handoff,
-    /// then starts the spawn stream. Caller must check `is_handoff_ready_to_submit`.
-    ///
-    /// When [`Self::queue_handoff_auto_submit`] has already run (the `&` / `/handoff`
-    /// auto-submit path), the pane is already in [`Status::WaitingForSession`] with
-    /// progress timer running and [`AmbientAgentViewModelEvent::DispatchedAgent`] emitted;
-    /// we just start the network call via [`Self::start_spawn_stream`]. When it has
-    /// not (manual submit from a handoff pane that was opened without an auto-submit
-    /// launch — currently only reachable through defensive paths), we fall back to the
-    /// full [`Self::spawn_internal`] so the pane still transitions and emits.
+    /// then runs the full [`Self::spawn_internal`] so the pane transitions and emits.
+    /// Caller must check `is_handoff_ready_to_submit`.
     #[cfg(all(feature = "local_fs", not(target_family = "wasm")))]
     pub(crate) fn submit_handoff(
         &mut self,
@@ -1707,7 +1633,6 @@ impl AmbientAgentViewModel {
         }
         let initial_snapshot_token = handoff.snapshot_upload.initial_snapshot_token();
         let forked_conversation_id = handoff.forked_conversation_id.clone();
-        let already_dispatched = matches!(handoff.submission_state, HandoffSubmissionState::Queued);
         let should_inject_continue = handoff.should_inject_continue;
         handoff.submission_state = HandoffSubmissionState::Starting;
         ctx.emit(AmbientAgentViewModelEvent::PendingHandoffChanged);
@@ -1723,11 +1648,7 @@ impl AmbientAgentViewModel {
             should_inject_continue,
             ctx,
         );
-        if already_dispatched {
-            self.start_spawn_stream(request, ctx);
-        } else {
-            self.spawn_internal(request, ctx);
-        }
+        self.spawn_internal(request, ctx);
     }
 
     #[cfg(not(all(feature = "local_fs", not(target_family = "wasm"))))]

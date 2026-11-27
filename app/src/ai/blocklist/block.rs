@@ -131,6 +131,7 @@ use crate::ai::blocklist::inline_action::suggested_unit_tests::{
 };
 use crate::ai::blocklist::inline_action::web_fetch::WebFetchView;
 use crate::ai::blocklist::inline_action::web_search::WebSearchView;
+use crate::ai::blocklist::link_detection::*;
 use crate::ai::blocklist::permissions::{
     CommandExecutionPermission, CommandExecutionPermissionDeniedReason,
 };
@@ -138,11 +139,18 @@ use crate::ai::blocklist::suggestion_chip_view::{SuggestedChipViewEvent, Suggest
 use crate::ai::blocklist::{
     BlocklistAIContextEvent, BlocklistAIContextModel, SuggestionDismissButtonTheme,
 };
+use crate::ai::conversation_actions::ForkedConversationDestination;
 use crate::ai::document::ai_document_model::{AIDocumentId, AIDocumentModel, AIDocumentVersion};
 use crate::ai::execution_profiles::profiles::AIExecutionProfilesModel;
 use crate::ai::facts::{AIFact, AIMemory, CloudAIFactModel};
 use crate::ai::get_relevant_files::controller::{
     GetRelevantFilesController, GetRelevantFilesControllerEvent,
+};
+use crate::ai::review_comments::markdown_editor::create_readonly_comment_markdown_editor;
+use crate::ai::review_comments::rendering::{CommentViewCard, HeaderClickHandler};
+use crate::ai::review_comments::{
+    attach_pending_imported_comments, convert_insert_review_comments, AttachedReviewComment,
+    CommentId, CommentOrigin,
 };
 #[cfg(feature = "local_fs")]
 use crate::ai::skills::SkillOpenOrigin;
@@ -151,14 +159,8 @@ use crate::ai::{AIRequestUsageModel, AIRequestUsageModelEvent};
 use crate::auth::{AuthStateProvider, UserUid};
 use crate::cloud_object::model::generic_string_model::GenericStringObjectId;
 use crate::cloud_object::model::persistence::CloudModel;
-use crate::code::editor::comment_editor::create_readonly_comment_markdown_editor;
 use crate::code::editor::view::{CodeEditorEvent, CodeEditorRenderOptions, CodeEditorView};
 use crate::code::editor_management::CodeSource;
-use crate::code_review::comment_rendering::{CommentViewCard, HeaderClickHandler};
-use crate::code_review::comments::{
-    attach_pending_imported_comments, convert_insert_review_comments, AttachedReviewComment,
-    CommentId, CommentOrigin,
-};
 use crate::code_review::telemetry_event::CodeReviewPaneEntrypoint;
 use crate::code_review::CodeReviewTelemetryEvent;
 use crate::editor::InteractionState;
@@ -188,7 +190,6 @@ use crate::terminal::view::{
 };
 use crate::terminal::{ShellLaunchData, TerminalModel, TerminalView};
 use crate::ui_components::icons::Icon;
-use crate::util::link_detection::*;
 #[cfg(feature = "local_fs")]
 use crate::util::openable_file_type::{is_supported_image_file, FileTarget};
 use crate::view_components::action_button::{
@@ -198,7 +199,7 @@ use crate::view_components::action_button::{
 use crate::view_components::compactible_action_button::CompactibleActionButton;
 use crate::view_components::find::FindEvent;
 use crate::view_components::DismissibleToast;
-use crate::workspace::{ForkAIConversationParams, ForkedConversationDestination, WorkspaceAction};
+use crate::workspace::WorkspaceAction;
 use crate::workspaces::user_profiles::{UserProfileWithUID, UserProfiles};
 use crate::workspaces::user_workspaces::UserWorkspaces;
 use crate::{
@@ -4028,7 +4029,7 @@ impl AIBlock {
             AwsBedrockCredentialsErrorEvent::ConfigureLoginCommand => {
                 ctx.dispatch_typed_action(&WorkspaceAction::ShowSettingsPageWithSearch {
                     search_query: "aws bedrock".to_string(),
-                    section: Some(SettingsSection::WarpAgent),
+                    section: None,
                 });
             }
         });
@@ -6236,17 +6237,15 @@ impl TypedActionView for AIBlock {
                 if FeatureFlag::AgentView.is_enabled() && !is_read_only {
                     ctx.emit(AIBlockEvent::InsertForkSlashCommand);
                 } else {
-                    ctx.dispatch_global_action(
-                        "workspace:fork_ai_conversation",
-                        ForkAIConversationParams {
-                            conversation_id: self.client_ids.conversation_id,
-                            fork_from_exchange: None,
-                            summarize_after_fork: false,
-                            summarization_prompt: None,
-                            initial_prompt: None,
-                            destination: ForkedConversationDestination::SplitPane,
-                        },
-                    );
+                    ctx.dispatch_typed_action(&WorkspaceAction::ForkAIConversation {
+                        conversation_id: self.client_ids.conversation_id,
+                        fork_from_exchange: None,
+                        summarize_after_fork: false,
+                        summarization_prompt: None,
+                        initial_prompt: None,
+                        initial_attachments: vec![],
+                        destination: ForkedConversationDestination::SplitPane,
+                    });
                 }
                 ctx.notify();
             }
@@ -6714,7 +6713,7 @@ impl TypedActionView for AIBlock {
             AIBlockAction::ConfigureAwsLoginCommand => {
                 ctx.dispatch_typed_action(&WorkspaceAction::ShowSettingsPageWithSearch {
                     search_query: "aws bedrock".to_string(),
-                    section: Some(SettingsSection::WarpAgent),
+                    section: None,
                 });
             }
             AIBlockAction::ToggleImportedCommentCollapsed {

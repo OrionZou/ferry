@@ -22,10 +22,7 @@ use warpui::{Entity, EntityId, ModelContext, ModelHandle, ViewHandle};
 use crate::code::buffer_location::LocalOrRemotePath;
 #[cfg(feature = "local_fs")]
 use crate::code_review::code_review_view::CodeReviewView;
-use crate::code_review::comments::{
-    AttachedReviewComment, PendingImportedReviewComment, ReviewCommentBatch,
-};
-use crate::code_review::diff_state::{DiffMode, DiffStateModel};
+use crate::code_review::diff_state::DiffStateModel;
 
 /// Type-safe wrapper around the map of `LocalOrRemotePath` → `DiffStateModel`.
 ///
@@ -280,10 +277,6 @@ pub struct WorkingDirectoriesModel {
     /// Since git state is inherently tied to a repository (not a pane group),
     /// this is stored globally and shared across all pane groups viewing the same repo.
     diff_state_models: DiffStateModelMap,
-    /// Global mapping from repository locations to their CommentBatch.
-    /// Like the DiffStateModel mapping, comments are inherently tied to git diffs
-    /// and are shared across all pane groups viewing the same repo.
-    comment_models: HashMap<LocalOrRemotePath, ModelHandle<ReviewCommentBatch>>,
     /// Per-pane-group mapping from repository root locations to their CodeReviewView.
     /// This allows reusing code review views across multiple requests for the same repo.
     code_review_views: HashMap<EntityId, HashMap<LocalOrRemotePath, ViewHandle<CodeReviewView>>>,
@@ -433,21 +426,6 @@ impl WorkingDirectoriesModel {
                 views.remove(&repo_key);
             }
         }
-    }
-
-    /// Get or create a ReviewCommentBatch for a specific repository.
-    /// If the model doesn't exist, it will be created.
-    pub fn get_or_create_code_review_comments(
-        &mut self,
-        repo_path: &LocalOrRemotePath,
-        ctx: &mut ModelContext<Self>,
-    ) -> Option<ModelHandle<ReviewCommentBatch>> {
-        if let Some(existing) = self.comment_models.get(repo_path) {
-            return Some(existing.clone());
-        }
-        let model = ctx.add_model(|_ctx| ReviewCommentBatch::default());
-        self.comment_models.insert(repo_path.clone(), model.clone());
-        Some(model)
     }
 
     /// Store a CodeReviewView for a specific repository in a pane group.
@@ -901,51 +879,6 @@ impl WorkingDirectoriesModel {
             focused_repo,
         });
     }
-
-    pub(crate) fn insert_code_review_comments(
-        &mut self,
-        pane_group_id: EntityId,
-        repo_path: &LocalOrRemotePath,
-        comments: &Vec<PendingImportedReviewComment>,
-        diff_mode: &DiffMode,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        if let Some(code_review_view) = self.get_code_review_view(pane_group_id, repo_path) {
-            code_review_view.update(ctx, |code_review_view, ctx| {
-                code_review_view.set_diff_base(diff_mode.to_owned(), ctx);
-                code_review_view.expand_comment_list(ctx);
-            })
-        } else {
-            log::error!(
-                "WorkingDirectoriesModel did not find CodeReviewView for repo path {:?}",
-                repo_path
-            );
-        }
-
-        if let Some(comment_batch) = self.get_or_create_code_review_comments(repo_path, ctx) {
-            let comments = comments.to_owned();
-            comment_batch.update(ctx, |comment_batch, ctx| {
-                comment_batch.add_pending_imported_comments(comments, diff_mode.to_owned(), ctx);
-            })
-        }
-    }
-
-    /// Inserts pre-flattened (already attached) review comments into the comment batch for the
-    /// given repository, creating the batch if needed. Unlike `insert_code_review_comments`, these
-    /// comments have already been thread-flattened and converted to `AttachedReviewComment`, so
-    /// they are ready to be repositioned onto diff editors immediately.
-    pub(crate) fn upsert_flattened_code_review_comments(
-        &mut self,
-        repo_path: &LocalOrRemotePath,
-        comments: Vec<AttachedReviewComment>,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        if let Some(comment_batch) = self.get_or_create_code_review_comments(repo_path, ctx) {
-            comment_batch.update(ctx, |comment_batch, ctx| {
-                comment_batch.upsert_imported_comments(comments, ctx);
-            });
-        }
-    }
 }
 
 #[cfg(not(feature = "local_fs"))]
@@ -998,14 +931,6 @@ impl WorkingDirectoriesModel {
         None
     }
 
-    pub fn get_or_create_code_review_comments(
-        &mut self,
-        _repo_path: &LocalOrRemotePath,
-        _ctx: &mut ModelContext<Self>,
-    ) -> Option<ModelHandle<ReviewCommentBatch>> {
-        None
-    }
-
     pub fn store_code_review_view(
         &mut self,
         _pane_group_id: EntityId,
@@ -1036,24 +961,6 @@ impl WorkingDirectoriesModel {
     pub fn clear_selected_review_repo(&mut self, _pane_group_id: EntityId) {}
 
     pub fn remove_pane_group(&mut self, _pane_group_id: EntityId, _ctx: &mut ModelContext<Self>) {}
-
-    pub(crate) fn insert_code_review_comments(
-        &mut self,
-        _pane_group_id: EntityId,
-        _repo_path: &LocalOrRemotePath,
-        _comments: &Vec<PendingImportedReviewComment>,
-        _diff_mode: &DiffMode,
-        _ctx: &mut ModelContext<Self>,
-    ) {
-    }
-
-    pub(crate) fn upsert_flattened_code_review_comments(
-        &mut self,
-        _repo_path: &LocalOrRemotePath,
-        _comments: Vec<AttachedReviewComment>,
-        _ctx: &mut ModelContext<Self>,
-    ) {
-    }
 }
 
 impl Entity for WorkingDirectoriesModel {

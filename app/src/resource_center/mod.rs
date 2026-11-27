@@ -86,8 +86,13 @@ pub enum TipAction {
     ThemePicker,
     HistorySearch,
     CommandSearch,
+    // Note that this item is no longer in any section: AI command search has been removed.
+    // We are leaving it in this enum because we serialize it into the welcome tips, so old
+    // clients will have this value in their user defaults.
     AiCommandSearch,
     SaveNewLaunchConfig,
+    // Note that this item is no longer in any section: the Warp AI panel has been removed.
+    // It stays for the same serialization reason as `AiCommandSearch`.
     WarpAI,
     // Note that this item is no longer in any section: the Warp Drive panel it pointed at
     // has been removed. We are leaving it in this enum because we serialize it into the

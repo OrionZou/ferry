@@ -135,9 +135,6 @@ struct TooltipMouseStateHandles {
     mcp_denylist_editor_tooltip_mouse_state: MouseStateHandle,
 }
 
-pub mod manager;
-pub use manager::*;
-
 pub const HEADER_TEXT: &str = "Profile Editor";
 
 #[derive(Debug, Clone)]

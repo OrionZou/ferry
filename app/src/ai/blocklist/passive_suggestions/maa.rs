@@ -37,7 +37,7 @@ cfg_if::cfg_if! {
         use std::{path::PathBuf, time::Duration};
         use crate::ai::blocklist::{read_local_file_context, BlocklistAIPermissions};
         use warp_terminal::shell::ShellLaunchData;
-        use crate::util::link_detection::{detect_file_paths, DetectedLinkType};
+        use crate::ai::blocklist::link_detection::{detect_file_paths, DetectedLinkType};
         use crate::util::openable_file_type::is_binary_file;
         use ai::agent::FileLocations;
         use warpui::AppContext;

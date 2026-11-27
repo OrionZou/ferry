@@ -138,9 +138,6 @@ integration_tests! {
     test_open_input_context_menu,
     test_copy_all_from_input_context_menu,
     test_cut_paste_from_input_context_menu,
-    test_inline_model_selector_restores_prompt_on_dismissal,
-    test_inline_model_selector_restores_prompt_on_model_selection,
-    test_inline_model_selector_restores_prompt_on_chip_toggle_close,
     test_paste_and_type_characters_before_bootstrap,
     #[ignore = "Flaking on CI - KC looking into 3/31/26"]
     test_code_review_scroll_anchor_preserved_when_inserting_above,
@@ -185,7 +182,6 @@ integration_tests! {
     // For some reason, disabling the `AgentMode` flag does not actually disable Agent Mode in the test
     // run. Ignore for now.
     #[ignore]
-    test_ask_warp_ai_keybinding_for_selected_block,
 
     test_tab_behavior_setting,
 
@@ -205,7 +201,6 @@ integration_tests! {
     test_copy_secret_respects_safe_mode_setting,
     test_alt_screen_secret_detection,
     test_secret_case_sensitivity,
-    test_secrets_are_always_redacted_in_ai_inputs,
 
     test_active_session_follows_focus,
     test_tab_context_menu_copies_metadata,
@@ -262,55 +257,11 @@ integration_tests! {
     test_settings_error_banner_on_reload_with_invalid_toml,
     test_settings_error_banner_on_reload_with_invalid_value,
 
-    test_copy_selection_within_ai_block,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_first_to_last_through_ai_simple,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_copy_on_select_first_to_last_through_ai_simple,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_first_to_last_through_ai_semantic,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_first_to_last_through_ai_lines,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_last_to_first_through_ai_simple,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_last_to_first_through_ai_semantic,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_last_to_first_through_ai_lines,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_first_to_ai_simple,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_first_to_ai_semantic,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_first_to_ai_lines,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_ai_to_first_simple,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_ai_to_first_semantic,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_ai_to_first_lines,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_ai_to_last_simple,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_ai_to_last_semantic,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_ai_to_last_lines,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_last_to_ai_simple,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_last_to_ai_semantic,
-    #[ignore = "Affected by agent_view feature flag UI changes"]
-    test_selection_last_to_ai_lines,
-    test_restored_ai_block_renders_mermaid_and_local_images,
 
     // Middle-click-paste is only implemented for Linux right now.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     test_middle_click_paste,
-    test_agent_mode_pane_minimum_size,
 
-    test_rule_creation,
-    test_rule_update,
-    test_rule_pane_opening,
     test_undo_close_stack_timeout_cleanup,
 
     // Keyboard protocol tests
@@ -329,7 +280,5 @@ integration_tests! {
     test_video_recording,
 
     // Rich Input Ctrl+Enter submit toggle (issue #11588)
-    test_rich_input_toggle_on_enter_inserts_newline_and_ctrl_enter_submits,
     // Regression: Enter must accept inline menus (not insert newline) when toggle=true
-    test_rich_input_enter_accepts_menu_item_when_toggle_is_true,
 }

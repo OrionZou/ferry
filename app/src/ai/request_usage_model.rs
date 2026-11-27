@@ -695,6 +695,61 @@ impl AIRequestUsageModel {
 
 impl SingletonEntity for AIRequestUsageModel {}
 
+impl From<warp_graphql::ai::RequestLimitRefreshDuration> for RequestLimitRefreshDuration {
+    fn from(value: warp_graphql::ai::RequestLimitRefreshDuration) -> Self {
+        match value {
+            warp_graphql::ai::RequestLimitRefreshDuration::Monthly => {
+                RequestLimitRefreshDuration::Monthly
+            }
+            warp_graphql::ai::RequestLimitRefreshDuration::Weekly => {
+                RequestLimitRefreshDuration::Weekly
+            }
+            warp_graphql::ai::RequestLimitRefreshDuration::EveryTwoWeeks => {
+                RequestLimitRefreshDuration::EveryTwoWeeks
+            }
+        }
+    }
+}
+
+impl From<warp_graphql::ai::RequestLimitInfo> for RequestLimitInfo {
+    fn from(value: warp_graphql::ai::RequestLimitInfo) -> Self {
+        RequestLimitInfo {
+            is_unlimited: value.is_unlimited,
+            limit: value.request_limit as usize,
+            num_requests_used_since_refresh: value.requests_used_since_last_refresh as usize,
+            next_refresh_time: value.next_refresh_time,
+            request_limit_refresh_duration: value.request_limit_refresh_duration.into(),
+            is_unlimited_voice: value.is_unlimited_voice,
+            voice_request_limit: value.voice_request_limit as usize,
+            voice_requests_used_since_last_refresh: value.voice_requests_used_since_last_refresh
+                as usize,
+            is_unlimited_codebase_indices: value.is_unlimited_codebase_indices,
+            max_codebase_indices: value.max_codebase_indices as usize,
+            max_files_per_repo: value.max_files_per_repo as usize,
+            embedding_generation_batch_size: value.embedding_generation_batch_size as usize,
+        }
+    }
+}
+
+impl BonusGrant {
+    pub fn from_gql_bonus_grant(
+        bonus_grant: warp_graphql::billing::BonusGrant,
+        scope: BonusGrantScope,
+    ) -> Self {
+        Self {
+            created_at: bonus_grant.created_at.utc(),
+            cost_cents: bonus_grant.cost_cents,
+            expiration: bonus_grant.expiration.map(|exp| exp.utc()),
+            grant_type: bonus_grant.grant_type,
+            reason: bonus_grant.reason,
+            user_facing_message: bonus_grant.user_facing_message,
+            request_credits_granted: bonus_grant.request_credits_granted,
+            request_credits_remaining: bonus_grant.request_credits_remaining,
+            scope,
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "request_usage_model_tests.rs"]
 mod tests;

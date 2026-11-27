@@ -1980,3 +1980,54 @@ fn active_object_uids_matches_naive_with_empty_model() {
         });
     });
 }
+
+/// AI-only objects that the server may still send (rules, Agent Mode prompts) must be ignored
+/// rather than stored, while regular objects keep being upserted.
+#[test]
+fn test_upsert_from_server_ignores_ai_only_objects() {
+    use crate::cloud_object::{ServerAIFact, ServerCloudObject};
+
+    App::test((), |mut app| async move {
+        let cloud_model = create_cloud_model(&mut app, Vec::new());
+        let owner = Owner::mock_current_user();
+
+        let ai_fact_json = r#"{"memory":{"content":"always use tabs"}}"#;
+        let ai_fact = ServerAIFact::new(
+            SyncId::ServerId(1.into()),
+            GenericStringModel::new(
+                serde_json::from_str(ai_fact_json).expect("rule should deserialize"),
+            ),
+            mock_server_metadata(),
+            mock_server_permissions(owner),
+        );
+        let prompt = ServerWorkflow::new(
+            SyncId::ServerId(2.into()),
+            CloudWorkflowModel::new(Workflow::AgentMode {
+                name: "prompt".to_string(),
+                query: "do something".to_string(),
+                description: None,
+                arguments: Vec::new(),
+            }),
+            mock_server_metadata(),
+            mock_server_permissions(owner),
+        );
+        let workflow = mock_server_workflows(3, owner, 1).remove(0);
+
+        cloud_model.update(&mut app, |model, ctx| {
+            model.upsert_from_server_cloud_object(ServerCloudObject::AIFact(ai_fact), ctx);
+            model.upsert_from_server_cloud_object(
+                ServerCloudObject::Workflow(Box::new(prompt)),
+                ctx,
+            );
+            model.upsert_from_server_cloud_object(
+                ServerCloudObject::Workflow(Box::new(workflow)),
+                ctx,
+            );
+        });
+
+        cloud_model.read(&app, |model, _| {
+            assert_eq!(model.cloud_objects().count(), 1);
+            assert!(model.get_workflow(&SyncId::ServerId(3.into())).is_some());
+        });
+    });
+}

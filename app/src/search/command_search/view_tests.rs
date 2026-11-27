@@ -2,6 +2,8 @@ use warpui::platform::WindowStyle;
 use warpui::App;
 
 use super::*;
+use crate::auth::auth_manager::AuthManager;
+use crate::auth::AuthStateProvider;
 use crate::cloud_object::model::persistence::CloudModel;
 use crate::network::NetworkStatus;
 use crate::server::cloud_objects::listener::Listener;
@@ -35,8 +37,6 @@ fn initialize_app(app: &mut App) {
     app.add_singleton_model(|_| Appearance::mock());
     app.add_singleton_model(|_| ResizableData::default());
     app.add_singleton_model(|_| KeybindingChangedNotifier::mock());
-    #[cfg(feature = "voice_input")]
-    app.add_singleton_model(voice_input::VoiceInput::new);
 }
 
 #[test]
@@ -45,7 +45,7 @@ fn test_render_view() {
         initialize_app(&mut app);
 
         let (_window_id, _view) = app.add_window(WindowStyle::NotStealFocus, |ctx| {
-            CommandSearchView::new(ServerApiProvider::as_ref(ctx).get_ai_client(), ctx)
+            CommandSearchView::new(ctx)
         });
 
         app.update(|_| {

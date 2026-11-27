@@ -1,7 +1,7 @@
 use warpui::elements::{ChildView, Element, Empty};
 use warpui::{AppContext, Entity, SingletonEntity, TypedActionView, View, ViewContext, ViewHandle};
 
-use crate::settings_view::handoff_environment_creation_modal::{
+use crate::ai::handoff_environment_creation_modal::{
     HandoffEnvironmentCreationModal, HandoffEnvironmentCreationModalEvent,
 };
 use crate::view_components::DismissibleToast;

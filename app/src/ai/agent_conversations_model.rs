@@ -29,6 +29,7 @@ use crate::ai::ambient_agents::{
 };
 use crate::ai::artifacts::Artifact;
 use crate::ai::blocklist::{BlocklistAIHistoryEvent, BlocklistAIHistoryModel};
+use crate::ai::conversation_actions::RestoreConversationLayout;
 use crate::ai::conversation_navigation::ConversationNavigationData;
 use crate::auth::auth_manager::{AuthManager, AuthManagerEvent};
 use crate::auth::AuthStateProvider;
@@ -41,7 +42,7 @@ use crate::server::server_api::presigned_upload::HttpStatusError;
 use crate::server::server_api::ServerApiProvider;
 use crate::settings::AISettings;
 use crate::ui_components::icons::Icon;
-use crate::workspace::{RestoreConversationLayout, WorkspaceAction};
+use crate::workspace::WorkspaceAction;
 
 const INITIAL_TASK_AMOUNT: i32 = 100;
 
@@ -507,12 +508,6 @@ impl AgentConversationsModel {
             me.sync_conversations(ctx);
         });
 
-        // Subscribe to UpdateManager for RTC task updates
-        if FeatureFlag::AmbientAgentsRTC.is_enabled() {
-            let update_manager = UpdateManager::handle(ctx);
-            ctx.subscribe_to_model(&update_manager, Self::handle_update_manager_event);
-        }
-
         let mut model = Self {
             tasks: HashMap::new(),
             conversations: HashMap::new(),
@@ -544,25 +539,6 @@ impl AgentConversationsModel {
             && AppExecutionMode::as_ref(ctx).can_fetch_agent_runs_for_management()
         {
             self.fetch_ambient_agent_tasks_and_cloud_convo_metadata(ctx);
-        }
-    }
-
-    fn handle_update_manager_event(
-        &mut self,
-        _: ModelHandle<UpdateManager>,
-        event: &UpdateManagerEvent,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        let UpdateManagerEvent::AmbientTaskUpdated { task_id } = event else {
-            return;
-        };
-
-        let has_open_tab = ActiveAgentViewsModel::as_ref(ctx)
-            .get_terminal_view_id_for_ambient_task(*task_id)
-            .is_some();
-        if has_open_tab {
-            // If this task has an open tab (any window), force a re-fetch.
-            self.async_fetch_task(task_id, ctx);
         }
     }
 
@@ -848,13 +824,7 @@ impl AgentConversationsModel {
                 .and_then(|entry| model.resolve_entry_open_action(&entry, restore_layout, app)),
             AgentConversationNavigationSubject::ServerToken(server_token) => model
                 .entry_for_server_token(&server_token, app)
-                .and_then(|entry| model.resolve_entry_open_action(&entry, restore_layout, app))
-                .or_else(|| {
-                    Some(WorkspaceAction::OpenConversationTranscriptViewer {
-                        ambient_agent_task_id: model.task_id_for_server_token(&server_token),
-                        conversation_id: server_token,
-                    })
-                }),
+                .and_then(|entry| model.resolve_entry_open_action(&entry, restore_layout, app)),
         }
     }
 
@@ -872,12 +842,7 @@ impl AgentConversationsModel {
                 .get(&task_id)
                 .map(AmbientAgentTask::active_live_session_state)
             {
-                Some(AmbientAgentLiveSessionState::Attachable { session_id }) => {
-                    return Some(WorkspaceAction::OpenOrAttachAmbientAgentConversation {
-                        session_id,
-                        task_id,
-                    });
-                }
+                Some(AmbientAgentLiveSessionState::Attachable { .. }) => return None,
                 Some(AmbientAgentLiveSessionState::ActiveUnattachable) => {
                     return active_views_model
                         .get_terminal_view_id_for_ambient_task(task_id)
@@ -899,20 +864,6 @@ impl AgentConversationsModel {
 
         if let Some(conversation_id) = entry.identity.local_conversation_id {
             if active_views_model.is_conversation_open(conversation_id, app) {
-                if let Some(nav_data) = self
-                    .conversations
-                    .get(&conversation_id)
-                    .map(|metadata| &metadata.nav_data)
-                {
-                    return Some(WorkspaceAction::RestoreOrNavigateToConversation {
-                        conversation_id,
-                        window_id: nav_data.window_id,
-                        pane_view_locator: nav_data.pane_view_locator,
-                        terminal_view_id: nav_data.terminal_view_id,
-                        restore_layout,
-                    });
-                }
-
                 if let Some(terminal_view_id) =
                     active_views_model.get_terminal_view_id_for_conversation(conversation_id, app)
                 {
@@ -923,34 +874,7 @@ impl AgentConversationsModel {
             }
         }
 
-        if let Some(conversation_id) = entry.identity.local_conversation_id {
-            let nav_data = self
-                .conversations
-                .get(&conversation_id)
-                .map(|metadata| &metadata.nav_data);
-            if !entry.backing.has_cloud_data
-                || entry.backing.has_local_persisted_data
-                || entry.backing.has_loaded_conversation
-                || nav_data.is_some()
-            {
-                return Some(WorkspaceAction::RestoreOrNavigateToConversation {
-                    conversation_id,
-                    window_id: nav_data.and_then(|nav_data| nav_data.window_id),
-                    pane_view_locator: None,
-                    terminal_view_id: nav_data.and_then(|nav_data| nav_data.terminal_view_id),
-                    restore_layout,
-                });
-            }
-        }
-
-        entry
-            .identity
-            .server_conversation_token
-            .as_ref()
-            .map(|token| WorkspaceAction::OpenConversationTranscriptViewer {
-                conversation_id: token.clone(),
-                ambient_agent_task_id: entry.identity.ambient_agent_task_id,
-            })
+        None
     }
 
     fn entry_for_server_token(

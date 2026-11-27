@@ -1,16 +1,13 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::mem;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ai::project_context::model::ProjectContextModel;
 use indexmap::IndexMap;
-use itertools::Itertools;
 #[cfg(feature = "local_fs")]
 use num_traits::SaturatingSub;
-use pathfinder_geometry::rect::RectF;
 use pathfinder_geometry::vector::{vec2f, Vector2F};
 use rand::distributions::Alphanumeric;
 use rand::Rng;
@@ -25,7 +22,6 @@ use warp_editor::model::CoreEditorModel;
 use warp_editor::render::element::VerticalExpansionBehavior;
 #[cfg(not(target_family = "wasm"))]
 use warp_editor::render::model::AutoScrollMode;
-use warp_editor::render::model::LineCount;
 use warp_util::content_version::ContentVersion;
 use warp_util::path::LineAndColumnArg;
 use warp_util::standardized_path::StandardizedPath;
@@ -38,9 +34,8 @@ use warpui::elements::{
     ClippedScrollStateHandle, ConstrainedBox, Container, CornerRadius, CrossAxisAlignment,
     DispatchEventResult, DragBarSide, Element, Empty, EventHandler, Flex, Hoverable, List,
     ListState, MainAxisAlignment, MainAxisSize, MouseStateHandle, OffsetPositioning, ParentAnchor,
-    ParentElement, ParentOffsetBounds, Percentage, PositionedElementAnchor,
-    PositionedElementOffsetBounds, Radius, Rect, Resizable, ResizableStateHandle, SavePosition,
-    ScrollOffset, ScrollStateHandle, ScrollbarWidth, Shrinkable, Stack, Text,
+    ParentElement, ParentOffsetBounds, Percentage, Radius, Rect, Resizable, ResizableStateHandle,
+    SavePosition, ScrollOffset, ScrollStateHandle, ScrollbarWidth, Shrinkable, Stack, Text,
     DEFAULT_UI_LINE_HEIGHT_RATIO,
 };
 use warpui::fonts::{Properties, Weight};
@@ -56,24 +51,14 @@ use warpui::{
 };
 
 use super::code_review_header::CodeReviewHeader;
-use super::comment_list_view::{CommentListDebugState, CommentListEvent, CommentListView};
-use super::comments::{attach_pending_imported_comments, AttachedReviewComment, CommentOrigin};
 use super::diff_size_limits::DiffSize;
 use super::git_dialog::{GitDialog, GitDialogEvent, GitDialogKind};
 use super::{GlobalCodeReviewEvent, GlobalCodeReviewModel};
-use crate::ai::agent::{
-    AIAgentAttachment, AgentReviewCommentBatch, CurrentHead, DiffBase, DiffSetHunk,
-};
-use crate::ai::blocklist::agent_view::AgentViewEntryOrigin;
 use crate::appearance::Appearance;
 use crate::code::buffer_location::LocalOrRemotePath;
-use crate::code::editor::comment_editor::DEFAULT_COMMENT_MAX_WIDTH;
 use crate::code::editor::line::EditorLineLocation;
 use crate::code::editor::view::{CodeEditorEvent, CodeEditorRenderOptions, CodeEditorView};
-use crate::code::editor::{
-    add_color, remove_color, CommentEditor, CommentEditorEvent, EditorCommentsModel,
-    EditorReviewComment, GutterHoverTarget,
-};
+use crate::code::editor::{add_color, remove_color, GutterHoverTarget};
 use crate::code::editor_management::CodeEditorStatus;
 use crate::code::footer::{CodeFooterView, CodeFooterViewEvent};
 use crate::code::global_buffer_model::GlobalBufferModel;
@@ -81,17 +66,8 @@ use crate::code::local_code_editor::{
     render_unsaved_circle_with_tooltip, LocalCodeEditorEvent, LocalCodeEditorView,
 };
 use crate::code::view::PendingSaveIntent;
-use crate::code::ShowCommentEditorProvider;
 #[cfg(not(target_family = "wasm"))]
 use crate::code::ShowFindReferencesCard;
-use crate::code_review::comments::{
-    AttachedReviewCommentTarget, CommentId, ReviewCommentBatch, ReviewCommentBatchEvent,
-};
-use crate::code_review::context::convert_file_diffs_to_diffset_hunks;
-#[cfg(feature = "local_fs")]
-use crate::code_review::context::{
-    create_attachment_reference_and_key, register_diffset_attachment,
-};
 use crate::code_review::diff_selector::{DiffSelector, DiffSelectorEvent, DiffTarget};
 use crate::code_review::diff_state::{
     DiffHunk, DiffLineType, DiffMode, DiffState, DiffStateModel, DiffStateModelEvent, DiffStats,
@@ -102,13 +78,9 @@ use crate::code_review::find_model::CodeReviewFindModel;
 use crate::code_review::git_repo_model::{GitRepoModels, GitRepoStatusEvent, GitRepoStatusModel};
 use crate::code_review::github_repo_model::{GitHubRepoEvent, GitHubRepoModel};
 use crate::code_review::hidden_lines::calculate_hidden_lines;
-#[cfg(feature = "local_fs")]
-use crate::code_review::telemetry_event::DiffSetContextScope;
 use crate::code_review::telemetry_event::{
-    AddToContextOrigin, CodeReviewContextDestination, CodeReviewTelemetryEvent, GitButtonKind,
-    PaneStateChange,
+    CodeReviewTelemetryEvent, GitButtonKind, PaneStateChange,
 };
-use crate::code_review::DiffSetScope;
 use crate::coding_panel_enablement_state::CodingPanelEnablementState;
 use crate::editor::InteractionState;
 use crate::menu::{Event as MenuEvent, Menu, MenuItem, MenuItemFields};
@@ -119,13 +91,9 @@ use crate::quit_warning::UnsavedStateSummary;
 use crate::send_telemetry_from_ctx;
 #[cfg(feature = "local_fs")]
 use crate::server::telemetry::CodePanelsFileOpenEntrypoint;
-use crate::settings::AISettings;
 use crate::settings_view::SettingsSection;
-use crate::terminal::cli_agent::{
-    build_selection_line_range_prompt, build_selection_substring_prompt,
-};
 use crate::terminal::input::MenuPositioning;
-use crate::terminal::view::{CliAgentRouting, InitProjectModel, TerminalAction, TerminalView};
+use crate::terminal::view::{TerminalAction, TerminalView};
 use crate::themes::theme::WarpTheme;
 use crate::ui_components::blended_colors::{neutral_2, neutral_3};
 use crate::ui_components::buttons::icon_button_with_color;
@@ -147,8 +115,6 @@ use crate::view_components::action_button::{
     NakedTheme, PaneHeaderTheme, SecondaryTheme, TooltipAlignment,
 };
 use crate::view_components::find::{Event as FindViewEvent, Find, FindEvent, FindWithinBlockState};
-use crate::view_components::DismissibleToast;
-use crate::workspace::view::right_panel::{ReviewDestination, ReviewSubmissionResult};
 use crate::workspace::{ToastStack, Workspace, WorkspaceAction};
 #[cfg(feature = "local_fs")]
 use crate::TelemetryEvent;
@@ -168,13 +134,6 @@ pub struct CodeReviewHeaderFields {
     pub git_operations_chevron: ViewHandle<ActionButton>,
     pub git_operations_menu: ViewHandle<Menu<CodeReviewAction>>,
     pub git_operations_menu_open: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct CodeReviewCommentDebugState {
-    pub repo_path: Option<LocalOrRemotePath>,
-    pub has_active_comment_model: bool,
-    pub comment_list: CommentListDebugState,
 }
 
 /// Renders a file navigation button (sidebar toggle) that can be reused across views.
@@ -262,8 +221,6 @@ pub(super) const CONTENT_TOP_MARGIN: f32 = 4.;
 pub(crate) const CONTENT_LEFT_MARGIN: f32 = 16.;
 pub(crate) const CONTENT_RIGHT_MARGIN: f32 = 4.;
 const CODE_REVIEW_EDITOR_LINE_HEIGHT_RATIO: f32 = 1.4;
-/// Extra scroll buffer (in pixels) added when scrolling to a line that has a comment editor below it.
-const COMMENT_EDITOR_SCROLL_BUFFER: f32 = 200.0;
 
 pub const CODE_REVIEW_TOOLTIP_TEXT: &str = "View changes";
 const REMOTE_TEXT: &str = "Diffs only work for local workspaces.";
@@ -337,12 +294,9 @@ pub enum CodeReviewAction {
     CancelDiscardFile,
     ToggleStashChanges,
     ToggleFileSelection(String),
-    AddDiffSetAsContext(DiffSetScope),
     CopyFilePath(String),
-    OpenCommentComposerFromHeader,
     ShowFindBar,
     FocusView,
-    InitProjectForCurrentDirectory,
     OpenRepository,
     OpenCommitDialog,
     ToggleGitOperationsMenu,
@@ -361,7 +315,6 @@ pub struct FileState {
     chevron_button: ViewHandle<ActionButton>,
     open_in_tab_button: ViewHandle<ActionButton>,
     discard_button: ViewHandle<ActionButton>,
-    add_context_button: ViewHandle<ActionButton>,
     copy_path_button: ViewHandle<ActionButton>,
 }
 
@@ -381,22 +334,6 @@ impl LoadedState {
             total_additions: self.total_additions,
             total_deletions: self.total_deletions,
         }
-    }
-
-    /// Returns a list of pairs of code editor views and the host-aware
-    /// absolute paths of their underlying files.
-    fn editor_absolute_file_paths(
-        &self,
-        repo_path: &LocalOrRemotePath,
-    ) -> Vec<(ViewHandle<LocalCodeEditorView>, LocalOrRemotePath)> {
-        self.file_states
-            .values()
-            .filter_map(|file_state| {
-                let editor = file_state.editor_state.as_ref()?.editor().clone();
-                let file_location = repo_path.join(&file_state.file_diff.file_path);
-                Some((editor, file_location))
-            })
-            .collect()
     }
 }
 
@@ -437,13 +374,6 @@ pub enum CodeReviewViewEvent {
         path: PathBuf,
         target: FileTarget,
         line_col: Option<LineAndColumnArg>,
-    },
-    ReviewSubmitted,
-    /// Emitted when review comments are ready to be submitted.
-    /// A higher-level view (RightPanelView) handles routing to an available terminal.
-    SubmitReviewComments {
-        comments: AgentReviewCommentBatch,
-        repo_path: LocalOrRemotePath,
     },
     /// Request to open a file in a new tab (e.g. goto-definition).
     OpenFileInNewTab {
@@ -579,28 +509,12 @@ impl RepositoryState {
     }
 }
 
-struct RelocateCommentsResult {
-    comments: Vec<AttachedReviewComment>,
-    fallback_count: usize,
-}
-
 /// Resolves which terminal code review actions should target.
 ///
 /// Injected by the hosting view (`RightPanelView`) so target selection is
-/// late-bound: actions land in the conversation the user is currently focused
-/// on rather than a terminal handle captured when the view was constructed.
+/// late-bound: actions use the terminal the user is currently focused on
+/// rather than a terminal handle captured when the view was constructed.
 pub trait ReviewActionTargetProvider {
-    /// The terminal that should receive attach-as-context payloads. Uses the
-    /// same selection as review comment submission (focused > repo-preferred >
-    /// any available), falling back to the focused terminal inside `repo_path`
-    /// when none are available so per-action handling for busy terminals still
-    /// targets the focused conversation.
-    fn attach_terminal(
-        &self,
-        repo_path: &LocalOrRemotePath,
-        app: &AppContext,
-    ) -> Option<ViewHandle<TerminalView>>;
-
     /// The focused (or active) terminal of the hosting pane group, regardless
     /// of repo. Used for environment checks and terminal-targeted actions.
     fn focused_terminal(&self, app: &AppContext) -> Option<ViewHandle<TerminalView>>;
@@ -629,30 +543,21 @@ pub struct CodeReviewView {
     undo_action_button: ViewHandle<ActionButton>,
     last_revert: Option<(ViewHandle<CodeEditorView>, ContentVersion)>,
     containing_pane_id: Option<PaneId>,
-    // Header-specific dropdown menu ("Add diff set as context" / "Add comment")
+    // Header-specific dropdown menu
     header_menu: ViewHandle<Menu<CodeReviewAction>>,
     header_menu_open: bool,
     view_position_id: String,
     /// Position ID of the code review list within this view.
     code_review_list_position_id: String,
-    /// Position ID of the header (used for anchoring overlays like the comment composer).
+    /// Position ID of the header.
     header_position_id: String,
     discard_dialog_state: DiscardDialogState,
 
     find_model: ModelHandle<CodeReviewFindModel>,
     find_bar: ViewHandle<Find<CodeReviewFindModel>>,
-    comment_list_view: ViewHandle<crate::code_review::comment_list_view::CommentListView>,
-    /// Optional overlay composer for creating a new review-level comment.
-    comment_composer: Option<ViewHandle<CommentEditor>>,
 
     /// Precise position to auto-scroll to once editor layout completes
     pending_precise_scroll: Option<PendingPreciseScroll>,
-    /// Comment to scroll to once the view finishes loading.
-    pending_jump_to_comment: Option<CommentId>,
-
-    active_comment_model: Option<ModelHandle<ReviewCommentBatch>>,
-
-    init_project_button: ViewHandle<ActionButton>,
     #[cfg(not(target_family = "wasm"))]
     open_repository_button: ViewHandle<ActionButton>,
 
@@ -740,7 +645,9 @@ impl CodeReviewView {
             // UI after LSP installation succeeds or fails.
             #[cfg(feature = "local_fs")]
             {
-                use crate::ai::persisted_workspace::{PersistedWorkspace, PersistedWorkspaceEvent};
+                use crate::code::persisted_workspace::{
+                    PersistedWorkspace, PersistedWorkspaceEvent,
+                };
 
                 // PersistedWorkspace handles spawning the server after install;
                 // we only subscribe to refresh the footer UI.
@@ -801,7 +708,6 @@ impl CodeReviewView {
         ctx: &mut ViewContext<Self>,
     ) {
         match event {
-            CodeFooterViewEvent::RunTabConfigSkill { .. } => {}
             CodeFooterViewEvent::RestartAllServers { servers } => {
                 for server in servers {
                     server.update(ctx, |server, ctx| {
@@ -875,7 +781,7 @@ impl CodeReviewView {
         server_type: Option<lsp::supported_servers::LSPServerType>,
         ctx: &mut ViewContext<Self>,
     ) {
-        use crate::ai::persisted_workspace::{LspTask, PersistedWorkspace};
+        use crate::code::persisted_workspace::{LspTask, PersistedWorkspace};
 
         let server_type =
             server_type.or_else(|| lsp::LanguageId::from_path(path).map(|id| id.server_type()));
@@ -920,7 +826,7 @@ impl CodeReviewView {
         server_type: Option<lsp::supported_servers::LSPServerType>,
         ctx: &mut ViewContext<Self>,
     ) {
-        use crate::ai::persisted_workspace::{LspTask, PersistedWorkspace};
+        use crate::code::persisted_workspace::{LspTask, PersistedWorkspace};
 
         let server_type =
             server_type.or_else(|| lsp::LanguageId::from_path(path).map(|id| id.server_type()));
@@ -972,86 +878,6 @@ impl CodeReviewView {
     ) {
     }
 
-    fn set_active_repo_comment_model(
-        &mut self,
-        new_handle: Option<ModelHandle<ReviewCommentBatch>>,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        if self.active_comment_model == new_handle {
-            return;
-        }
-
-        if let Some(old_model) = &self.active_comment_model {
-            ctx.unsubscribe_to_model(old_model);
-        }
-
-        self.active_comment_model = new_handle.clone();
-
-        if let Some(new_model) = new_handle.clone() {
-            ctx.subscribe_to_model(&new_model, Self::handle_comment_model_event);
-        }
-
-        self.comment_list_view.update(ctx, |view, ctx| {
-            view.set_comment_model(new_handle, ctx);
-        });
-
-        self.update_editor_comment_markers(ctx);
-    }
-
-    fn handle_comment_model_event(
-        &mut self,
-        model: ModelHandle<ReviewCommentBatch>,
-        event: &ReviewCommentBatchEvent,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        if self.active_comment_model.as_ref() != Some(&model) {
-            return;
-        }
-
-        self.update_editor_comment_markers(ctx);
-
-        if let ReviewCommentBatchEvent::Changed {
-            should_reposition_comments: true,
-        } = event
-        {
-            if self.all_editors_loaded() {
-                let diff_mode = self.diff_state_model.as_ref(ctx).diff_mode(ctx);
-                self.reposition_comments_in_file(&diff_mode, ctx);
-            }
-        }
-    }
-
-    fn clear_comment_locations(
-        &self,
-        editor_file_paths: &[(ViewHandle<LocalCodeEditorView>, LocalOrRemotePath)],
-        ctx: &mut ViewContext<Self>,
-    ) {
-        for (editor, _) in editor_file_paths {
-            editor.update(ctx, |local_editor, ctx| {
-                local_editor.editor().update(ctx, |code_editor, ctx| {
-                    code_editor.clear_comment_locations(ctx);
-                });
-            });
-        }
-    }
-
-    fn collect_comments_by_file(
-        &self,
-        model: &ModelHandle<ReviewCommentBatch>,
-        editor_file_paths: &[(ViewHandle<LocalCodeEditorView>, LocalOrRemotePath)],
-        ctx: &mut ViewContext<Self>,
-    ) -> HashMap<LocalOrRemotePath, Vec<EditorReviewComment>> {
-        model.read(ctx, |batch, _| {
-            editor_file_paths
-                .iter()
-                .map(|(_, file_location)| {
-                    let comments = batch.editor_comments_for_file(file_location);
-                    (file_location.clone(), comments)
-                })
-                .collect::<HashMap<_, _>>()
-        })
-    }
-
     /// Creates a new `ListState` with scroll preservation and sets up debounced
     /// scroll tracking. Used during construction and full invalidation.
     fn create_list_state(ctx: &mut ViewContext<Self>) -> ListState<RelocatableScrollContext> {
@@ -1081,42 +907,9 @@ impl CodeReviewView {
         list_state
     }
 
-    fn update_editor_comment_markers(&mut self, ctx: &mut ViewContext<Self>) {
-        let CodeReviewViewState::Loaded(state) = self.state() else {
-            return;
-        };
-
-        let Some(repo_path) = self.repo_path().cloned() else {
-            return;
-        };
-
-        let editor_file_paths = state.editor_absolute_file_paths(&repo_path);
-
-        let Some(model) = self.active_comment_model.as_ref() else {
-            self.clear_comment_locations(&editor_file_paths, ctx);
-            return;
-        };
-
-        let comments_by_file = self.collect_comments_by_file(model, &editor_file_paths, ctx);
-
-        for (editor, file_location) in editor_file_paths {
-            let comments = comments_by_file
-                .get(&file_location)
-                .cloned()
-                .unwrap_or_default();
-
-            editor.update(ctx, |local_editor, ctx| {
-                local_editor.editor().update(ctx, |code_editor, ctx| {
-                    code_editor.set_comment_locations(comments.into_iter(), ctx);
-                });
-            });
-        }
-    }
-
     pub fn new(
         repo_path: Option<LocalOrRemotePath>,
         diff_state_model: ModelHandle<DiffStateModel>,
-        comment_batch_model: Option<ModelHandle<ReviewCommentBatch>>,
         action_target_provider: Option<Box<dyn ReviewActionTargetProvider>>,
         ctx: &mut ViewContext<Self>,
     ) -> Self {
@@ -1286,30 +1079,14 @@ impl CodeReviewView {
             me.handle_find_model_event(event, ctx);
         });
 
-        let comment_list_view = ctx
-            .add_typed_action_view(|ctx| CommentListView::new(repo_path.clone(), self_handle, ctx));
-        ctx.subscribe_to_view(&comment_list_view, |me, _, event, ctx| {
-            me.handle_comment_list_event(event, ctx);
-        });
-
         let ui_state_handles = UiStateHandles::default();
         let header = CodeReviewHeader::new();
-
-        let init_project_button = ctx.add_typed_action_view(|_ctx| {
-            ActionButton::new("Initialize codebase", NakedTheme)
-                .with_size(ButtonSize::Small)
-                .with_tooltip("Enables codebase indexing and WARP.md")
-                .with_tooltip_alignment(TooltipAlignment::Center)
-                .on_click(|ctx| {
-                    ctx.dispatch_typed_action(CodeReviewAction::InitProjectForCurrentDirectory)
-                })
-        });
 
         #[cfg(not(target_family = "wasm"))]
         let open_repository_button = ctx.add_typed_action_view(|_ctx| {
             ActionButton::new("Open repository", NakedTheme)
                 .with_size(ButtonSize::Small)
-                .with_tooltip("Navigate to a repo and initialize it for coding")
+                .with_tooltip("Navigate to a repo and open it")
                 .with_tooltip_alignment(TooltipAlignment::Center)
                 .on_click(|ctx| ctx.dispatch_typed_action(CodeReviewAction::OpenRepository))
         });
@@ -1349,12 +1126,7 @@ impl CodeReviewView {
             header,
             find_model,
             find_bar,
-            comment_list_view,
-            comment_composer: None,
             pending_precise_scroll: None,
-            pending_jump_to_comment: None,
-            active_comment_model: None,
-            init_project_button,
             #[cfg(not(target_family = "wasm"))]
             open_repository_button,
             is_open: false,
@@ -1363,7 +1135,6 @@ impl CodeReviewView {
             git_repo_status: None,
             github_repo_model: None,
         };
-        view.set_active_repo_comment_model(comment_batch_model, ctx);
         if has_repo {
             view.fetch_branches_and_setup_dropdown(ctx);
         }
@@ -1375,27 +1146,6 @@ impl CodeReviewView {
         }
 
         view
-    }
-
-    pub fn set_review_destination(
-        &mut self,
-        destination: ReviewDestination,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        self.comment_list_view
-            .update(ctx, |comment_list_view, ctx| {
-                comment_list_view.set_review_destination(destination, ctx);
-            });
-    }
-
-    pub fn debug_review_comment_state(&self, ctx: &AppContext) -> CodeReviewCommentDebugState {
-        let comment_list = self.comment_list_view.as_ref(ctx).debug_state(ctx);
-
-        CodeReviewCommentDebugState {
-            repo_path: self.repo_path().cloned(),
-            has_active_comment_model: self.active_comment_model.is_some(),
-            comment_list,
-        }
     }
 
     fn handle_focus_state_event(
@@ -1653,30 +1403,6 @@ impl CodeReviewView {
         }
     }
 
-    fn handle_comment_list_event(&mut self, event: &CommentListEvent, ctx: &mut ViewContext<Self>) {
-        match event {
-            CommentListEvent::Submitted => {
-                self.handle_submit_review_with_comments(ctx);
-                ctx.notify();
-            }
-            CommentListEvent::Cancelled => {
-                self.clear_review_comments(ctx);
-                ctx.notify();
-            }
-            CommentListEvent::DeleteComment { comment_id } => {
-                self.delete_comment_by_id(*comment_id, ctx);
-            }
-            CommentListEvent::EditComment(comment_id) => {
-                self.handle_edit_comment(comment_id, ctx);
-                ctx.notify();
-            }
-            CommentListEvent::JumpToCommentLocation(comment_id) => {
-                self.handle_jump_to_comment_location(comment_id, ctx);
-                ctx.notify();
-            }
-        }
-    }
-
     #[cfg(not(target_family = "wasm"))]
     fn update_search_decorations(&mut self, ctx: &mut ViewContext<Self>) {
         let CodeReviewViewState::Loaded(state) = self.state() else {
@@ -1709,248 +1435,6 @@ impl CodeReviewView {
     #[cfg(target_family = "wasm")]
     fn update_search_decorations(&mut self, _ctx: &mut ViewContext<Self>) {
         unreachable!("Code review is not available on wasm")
-    }
-
-    fn open_review_comment_composer(
-        &mut self,
-        existing_comment: Option<AttachedReviewComment>,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        if self.comment_composer.is_some() {
-            return;
-        }
-
-        let comment_model = ctx.add_model(EditorCommentsModel::new);
-        let comment_model_handle = comment_model.clone();
-
-        let composer = ctx.add_typed_action_view(move |ctx| {
-            CommentEditor::new(ctx, comment_model_handle.clone())
-        });
-
-        if let Some(comment) = &existing_comment {
-            composer.update(ctx, |editor, ctx| {
-                editor.reopen_saved_comment(
-                    &comment.id,
-                    None,
-                    &comment.content,
-                    &comment.origin,
-                    ctx,
-                );
-            });
-        }
-
-        ctx.subscribe_to_view(&composer, |me, _, event, ctx| match event {
-            CommentEditorEvent::CommentSaved {
-                id, comment_text, ..
-            } => {
-                if let Some(id) = id {
-                    if let Some(comment) = me.get_comment_by_id(*id, ctx) {
-                        let mut updated = comment;
-                        updated.content = comment_text.clone();
-                        updated.last_update_time = chrono::Local::now();
-                        me.update_review_comment(updated, ctx);
-                    }
-                } else {
-                    let base = me.get_diff_base(ctx).ok();
-                    let head = me.get_current_head(ctx);
-                    let new_comment = AttachedReviewComment {
-                        id: CommentId::new(),
-                        content: comment_text.clone(),
-                        target: AttachedReviewCommentTarget::General,
-                        last_update_time: chrono::Local::now(),
-                        base,
-                        head,
-                        outdated: false,
-                        origin: CommentOrigin::Native,
-                    };
-
-                    me.update_review_comment(new_comment, ctx);
-                }
-            }
-            CommentEditorEvent::DeleteComment { id } => {
-                me.delete_comment_by_id(*id, ctx);
-                me.comment_composer = None;
-                me.update_header_dropdown_active_state(ctx);
-                ctx.notify();
-            }
-            CommentEditorEvent::CloseEditor => {
-                me.comment_composer = None;
-                me.update_header_dropdown_active_state(ctx);
-                ctx.notify();
-            }
-            _ => {}
-        });
-
-        self.comment_composer = Some(composer.clone());
-
-        // Focus the comment editor when the composer opens
-        ctx.focus(&composer);
-
-        self.update_header_dropdown_active_state(ctx);
-        ctx.notify();
-    }
-
-    fn handle_edit_comment(&mut self, comment_id: &CommentId, ctx: &mut ViewContext<Self>) {
-        let Some(comment) = self.get_comment_by_id(*comment_id, ctx) else {
-            log::error!("Couldn't find code review comment by ID");
-            return;
-        };
-
-        let CodeReviewViewState::Loaded(state) = self.state() else {
-            return;
-        };
-        match &comment.target {
-            AttachedReviewCommentTarget::Line {
-                absolute_file_path,
-                line,
-                ..
-            } => {
-                let Some((editor_index, file_state)) = self.editor_for_comment(&comment, state)
-                else {
-                    log::warn!(
-                        "Couldn't find editor for file: {}",
-                        absolute_file_path.display_path()
-                    );
-                    return;
-                };
-
-                let Some(editor_state) = &file_state.editor_state.as_ref() else {
-                    log::error!(
-                        "CodeReviewView could not fetch editor for file {:?}",
-                        file_state.file_diff.file_path
-                    );
-                    return;
-                };
-
-                editor_state.editor().update(ctx, |local_editor, ctx| {
-                    local_editor.editor().update(ctx, |editor, ctx| {
-                        editor.open_existing_comment(
-                            &comment.id,
-                            line,
-                            &comment.content,
-                            comment.origin(),
-                            ctx,
-                        );
-                    });
-                });
-
-                self.scroll_to_line(editor_index, line, COMMENT_EDITOR_SCROLL_BUFFER, ctx);
-            }
-            AttachedReviewCommentTarget::General => {
-                self.open_review_comment_composer(Some(comment), ctx);
-            }
-            AttachedReviewCommentTarget::File { .. } => {
-                log::error!(
-                    "Attempted to edit a file-level comment; file-level comments are not editable"
-                );
-            }
-        }
-    }
-
-    pub fn handle_jump_to_comment_location(
-        &mut self,
-        comment_id: &CommentId,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        let Some(comment) = self.get_comment_by_id(*comment_id, ctx) else {
-            if !matches!(self.state(), CodeReviewViewState::Loaded(_)) {
-                self.pending_jump_to_comment = Some(*comment_id);
-            } else {
-                log::warn!("CodeReviewView couldn't find code review comment by ID");
-            }
-            return;
-        };
-
-        self.comment_list_view.update(ctx, |comment_list, ctx| {
-            comment_list.scroll_to_comment(*comment_id, ctx);
-        });
-
-        let CodeReviewViewState::Loaded(state) = &self.state() else {
-            self.pending_jump_to_comment = Some(*comment_id);
-            return;
-        };
-
-        match &comment.target {
-            AttachedReviewCommentTarget::Line {
-                absolute_file_path, ..
-            }
-            | AttachedReviewCommentTarget::File { absolute_file_path } => {
-                let Some((editor_index, _file_state)) = self.editor_for_comment(&comment, state)
-                else {
-                    log::warn!(
-                        "Couldn't find editor for file: {}",
-                        absolute_file_path.display_path()
-                    );
-                    return;
-                };
-
-                if let AttachedReviewCommentTarget::Line { line, .. } = &comment.target {
-                    self.scroll_to_line(editor_index, line, 0.0, ctx);
-                } else {
-                    self.viewported_list_state
-                        .scroll_to_with_offset(editor_index, Pixels::new(0.0));
-                }
-            }
-            AttachedReviewCommentTarget::General => {
-                // Review-level comments only need to be scrolled into view in the comment list.
-            }
-        }
-    }
-
-    fn editor_for_comment<'a>(
-        &self,
-        comment: &AttachedReviewComment,
-        state: &'a LoadedState,
-    ) -> Option<(usize, &'a FileState)> {
-        let file_path = match &comment.target {
-            AttachedReviewCommentTarget::Line {
-                absolute_file_path, ..
-            }
-            | AttachedReviewCommentTarget::File { absolute_file_path } => absolute_file_path,
-            AttachedReviewCommentTarget::General => return None,
-        };
-        let repo_path = self.repo_path()?;
-
-        state
-            .file_states
-            .values()
-            .enumerate()
-            .find(|(_, file_state)| {
-                let editor_file = repo_path.join(&file_state.file_diff.file_path);
-                file_path == &editor_file
-            })
-    }
-
-    fn scroll_to_line(
-        &mut self,
-        editor_index: usize,
-        line: &EditorLineLocation,
-        buffer: f32,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        let CodeReviewViewState::Loaded(state) = self.state() else {
-            return;
-        };
-
-        let Some(editor_state) = state
-            .file_states
-            .get_index(editor_index)
-            .map(|(_, fs)| fs)
-            .and_then(|fs| fs.editor_state.as_ref())
-        else {
-            log::warn!("No editor state found for index {editor_index}");
-            return;
-        };
-
-        let (start_offset, end_offset) = editor_state
-            .editor
-            .as_ref(ctx)
-            .editor()
-            .read(ctx, |code_editor_view, ctx| {
-                code_editor_view.line_location_to_offsets(line, ctx)
-            });
-
-        self.scroll_to_position(editor_index, start_offset, end_offset, buffer, ctx);
     }
 
     fn scroll_to_selected_match(&mut self, ctx: &mut ViewContext<Self>) {
@@ -2373,7 +1857,6 @@ impl CodeReviewView {
                 self.update_diff_selector_selection(ctx);
             }
             DiffStateModelEvent::GitOpCompleted(_)
-            | DiffStateModelEvent::CommitMessageGenerated(_)
             | DiffStateModelEvent::BranchCommittedFilesReceived(_) => {
                 // Handled by GitDialog's own subscription.
             }
@@ -2381,7 +1864,7 @@ impl CodeReviewView {
     }
 
     fn update_header_dropdown_active_state(&mut self, ctx: &mut ViewContext<Self>) {
-        let is_active = self.header_menu_open || self.comment_composer.is_some();
+        let is_active = self.header_menu_open;
         self.header_dropdown_button.update(ctx, |button, ctx| {
             button.set_active(is_active, ctx);
         });
@@ -2459,7 +1942,6 @@ impl CodeReviewView {
             repo.state = CodeReviewViewState::Loaded(diff_data);
         }
 
-        self.update_editor_comment_markers(ctx);
         GlobalBufferModel::handle(ctx).update(ctx, |model, ctx| {
             model.remove_deallocated_buffers(ctx);
         });
@@ -2568,17 +2050,6 @@ impl CodeReviewView {
             ctx
         );
 
-        if self.all_editors_loaded() {
-            let diff_mode = self.diff_state_model.as_ref(ctx).diff_mode(ctx);
-            self.reposition_comments_in_file(&diff_mode, ctx);
-        }
-
-        self.update_editor_comment_markers(ctx);
-
-        if let Some(comment_id) = self.pending_jump_to_comment.take() {
-            self.handle_jump_to_comment_location(&comment_id, ctx);
-        }
-
         ctx.notify();
     }
 
@@ -2678,19 +2149,6 @@ impl CodeReviewView {
                 button
             });
 
-            let context_path = file.file_diff.file_path.clone();
-            let add_context_button = ctx.add_typed_action_view(move |_ctx| {
-                ActionButton::new("", NakedTheme)
-                    .with_icon(Icon::Paperclip)
-                    .with_size(ButtonSize::InlineActionHeader)
-                    .with_tooltip("Add file diff as context")
-                    .on_click(move |ctx| {
-                        ctx.dispatch_typed_action(CodeReviewAction::AddDiffSetAsContext(
-                            DiffSetScope::File(context_path.clone()),
-                        ))
-                    })
-            });
-
             let copy_path = file.file_diff.file_path.clone();
             let copy_path_button = ctx.add_typed_action_view(move |_ctx| {
                 ActionButton::new("", NakedTheme)
@@ -2709,7 +2167,6 @@ impl CodeReviewView {
                 chevron_button,
                 open_in_tab_button,
                 discard_button,
-                add_context_button,
                 copy_path_button,
                 sidebar_mouse_state: MouseStateHandle::default(),
                 header_mouse_state: MouseStateHandle::default(),
@@ -2749,81 +2206,6 @@ impl CodeReviewView {
             .unwrap_or(false)
     }
 
-    fn get_existing_diffset_comment(&self, app: &AppContext) -> Option<AttachedReviewComment> {
-        self.active_comment_model
-            .as_ref()
-            .and_then(|model| model.read(app, |batch, _| batch.diffset_comment().cloned()))
-    }
-
-    /// Updates or adds a review comment.
-    fn update_review_comment(
-        &mut self,
-        comment: AttachedReviewComment,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        let Some(model) = self.active_comment_model.clone() else {
-            return;
-        };
-
-        let is_existing = model.read(ctx, |batch, _| {
-            batch.get_review_comment_by_id(comment.id).is_some()
-        });
-
-        model.update(ctx, move |batch, ctx| {
-            batch.upsert_comment(comment.clone(), ctx);
-        });
-
-        // Telemetry: record whether this was a new comment or an edit.
-        if is_existing {
-            send_telemetry_from_ctx!(
-                CodeReviewTelemetryEvent::CommentEdited {
-                    is_local: self.repo_is_local(),
-                },
-                ctx
-            );
-        } else {
-            send_telemetry_from_ctx!(
-                CodeReviewTelemetryEvent::CommentAdded {
-                    is_local: self.repo_is_local(),
-                },
-                ctx
-            );
-        }
-    }
-
-    /// Clears all review comments.
-    fn clear_review_comments(&mut self, ctx: &mut ViewContext<Self>) {
-        if let Some(model) = self.active_comment_model.clone() {
-            model.update(ctx, |batch, ctx| {
-                batch.clear_all(ctx);
-            });
-        }
-    }
-
-    fn delete_comment_by_id(&mut self, id: CommentId, ctx: &mut ViewContext<Self>) {
-        if let Some(model) = self.active_comment_model.clone() {
-            let is_imported = model
-                .read(ctx, |batch, _| {
-                    batch
-                        .get_review_comment_by_id(id)
-                        .map(|c| c.origin.is_imported_from_github())
-                })
-                .unwrap_or(false);
-
-            model.update(ctx, |batch, ctx| {
-                batch.delete_comment(id, ctx);
-            });
-
-            send_telemetry_from_ctx!(
-                CodeReviewTelemetryEvent::CommentDeleted {
-                    is_local: self.repo_is_local(),
-                    is_imported,
-                },
-                ctx
-            );
-        }
-    }
-
     pub fn editor_lens_for_location(
         &self,
         path: &LocalOrRemotePath,
@@ -2838,16 +2220,6 @@ impl CodeReviewView {
                 .as_ref(ctx)
                 .lens_for_line_range(line, ctx),
         )
-    }
-
-    /// The terminal that attach-as-context actions should target, resolved at
-    /// action time for the current repo. Returns None if no repo, no provider,
-    /// or no suitable terminal.
-    fn attach_target_terminal(&self, app: &AppContext) -> Option<ViewHandle<TerminalView>> {
-        let repo_path = self.repo_path()?;
-        self.action_target_provider
-            .as_ref()?
-            .attach_terminal(repo_path, app)
     }
 
     /// The focused terminal of the hosting pane group, if any.
@@ -3007,14 +2379,13 @@ impl CodeReviewView {
             // populates the editor with content_at_head.
             self.create_code_review_model(file, ctx)
         } else {
-            let self_handle = ctx.handle();
             // Join host-aware: for local repos this yields a local absolute
             // PathBuf; for remote repos this yields a `RemotePath` with the
             // same host id as `repo_path`.
             let full_file_location = repo_path.join(&file.file_diff.file_path);
 
             let local_code_view = ctx.add_typed_action_view(|ctx| {
-                let editor = LocalCodeEditorView::new_with_global_buffer(
+                LocalCodeEditorView::new_with_global_buffer(
                     full_file_location.clone(),
                     |buffer_state, ctx| {
                         ctx.add_typed_action_view(|ctx| {
@@ -3026,12 +2397,6 @@ impl CodeReviewView {
                                 )
                                 .lazy_layout()
                                 .line_height_override(CODE_REVIEW_EDITOR_LINE_HEIGHT_RATIO)
-                                .with_show_comment_editor_provider(ShowCommentEditor {
-                                    comment_list_save_position_id: self
-                                        .code_review_list_position_id
-                                        .clone(),
-                                    window_id: ctx.window_id(),
-                                })
                                 .with_show_find_references_provider(ShowFindReferencesCard {
                                     editor_window_id: ctx.window_id(),
                                     parent_scrollable_position_id: Some(
@@ -3040,9 +2405,7 @@ impl CodeReviewView {
                                 }),
                                 ctx,
                             )
-                            .with_add_context_button() // Enable add context button for code review
                             .with_revert_diff_hunk_button() // Enable revert diff button for code review
-                            .with_comment_button() // Enable comment button for code review
                             .with_collapsible_diffs(false) // Disable collapsible diffs
                             .disable_diff_indicator_expansion_on_hover()
                             .with_gutter_hover_target(GutterHoverTarget::Line) // Show gutter element when hovering the line.
@@ -3059,13 +2422,6 @@ impl CodeReviewView {
                     None,
                     ctx,
                 )
-                .with_selection_as_context(Box::new(move |_, app| {
-                    self_handle.upgrade(app).and_then(|code_review_view| {
-                        code_review_view.as_ref(app).attach_target_terminal(app)
-                    })
-                }));
-
-                editor
             });
 
             let inner_editor = local_code_view.as_ref(ctx).editor().clone();
@@ -3076,18 +2432,12 @@ impl CodeReviewView {
                 }
             });
 
-            Self::apply_diff_to_code_editor(
-                &local_code_view,
-                file,
-                true,
-                &self.comment_line_numbers_for_file(&full_file_location, ctx),
-                ctx,
-            );
+            Self::apply_diff_to_code_editor(&local_code_view, file, true, ctx);
 
             ctx.subscribe_to_view(&local_code_view, {
                 let file_location = full_file_location.clone();
-                move |me, editor, event, ctx| {
-                    me.handle_local_code_editor_events(editor, event, &file_location, ctx);
+                move |me, _, event, ctx| {
+                    me.handle_local_code_editor_events(event, &file_location, ctx);
                 }
             });
 
@@ -3106,25 +2456,16 @@ impl CodeReviewView {
         if file.file_diff.is_binary {
             None
         } else {
-            let self_handle = ctx.handle();
             let code_editor_view = ctx.add_typed_action_view(|ctx| {
                 let mut editor_view = CodeEditorView::new(
                     None,
                     None,
                     CodeEditorRenderOptions::new(VerticalExpansionBehavior::InfiniteHeight)
                         .lazy_layout()
-                        .line_height_override(CODE_REVIEW_EDITOR_LINE_HEIGHT_RATIO)
-                        .with_show_comment_editor_provider(ShowCommentEditor {
-                            comment_list_save_position_id: self
-                                .code_review_list_position_id
-                                .clone(),
-                            window_id: ctx.window_id(),
-                        }),
+                        .line_height_override(CODE_REVIEW_EDITOR_LINE_HEIGHT_RATIO),
                     ctx,
                 )
-                .with_add_context_button() // Enable add context button for code review
                 .with_revert_diff_hunk_button() // Enable revert diff button for code review
-                .with_comment_button() // Enable comment button for code review
                 .with_collapsible_diffs(false) // Disable collapsible diffs
                 .disable_diff_indicator_expansion_on_hover()
                 .with_gutter_hover_target(GutterHoverTarget::Line) // Show gutter element when hovering the line.
@@ -3148,37 +2489,19 @@ impl CodeReviewView {
             });
 
             let local_code_view = ctx.add_typed_action_view(|ctx| {
-                let mut local_code_view =
-                    LocalCodeEditorView::new(code_editor_view, None, false, None, ctx);
-                if FeatureFlag::HoaCodeReview.is_enabled() {
-                    local_code_view =
-                        local_code_view.with_selection_as_context(Box::new(move |_, app| {
-                            self_handle.upgrade(app).and_then(|code_review_view| {
-                                code_review_view.as_ref(app).attach_target_terminal(app)
-                            })
-                        }));
-                }
                 // Deleted files have no file backing — no FileModel, no GlobalBufferModel.
                 // file_id() will be None for these editors; no downstream code in code_review
                 // relies on file_id for deleted entries (save/conflict flows early-return on None).
                 // Content is populated via reset_with_state in apply_diff_to_code_editor.
-                local_code_view
+                LocalCodeEditorView::new(code_editor_view, None, false, None, ctx)
             });
 
-            let comment_line_numbers = self.comment_line_numbers_for_file(&full_file_location, ctx);
-
-            Self::apply_diff_to_code_editor(
-                &local_code_view,
-                file,
-                true,
-                &comment_line_numbers,
-                ctx,
-            );
+            Self::apply_diff_to_code_editor(&local_code_view, file, true, ctx);
 
             ctx.subscribe_to_view(&local_code_view, {
                 let file_location = full_file_location.clone();
-                move |me, editor, event, ctx| {
-                    me.handle_local_code_editor_events(editor, event, &file_location, ctx);
+                move |me, _, event, ctx| {
+                    me.handle_local_code_editor_events(event, &file_location, ctx);
                 }
             });
 
@@ -3190,7 +2513,6 @@ impl CodeReviewView {
 
     fn handle_local_code_editor_events(
         &mut self,
-        editor: ViewHandle<LocalCodeEditorView>,
         event: &LocalCodeEditorEvent,
         file_location: &LocalOrRemotePath,
         ctx: &mut ViewContext<Self>,
@@ -3210,81 +2532,14 @@ impl CodeReviewView {
             | LocalCodeEditorEvent::FailedToLoad { .. } => {
                 // Mark the editor as loaded so we can render it.
                 // This is only relevant for global buffer mode.
-                self.mark_editor_loaded_for_file(file_location, ctx);
+                self.mark_editor_loaded_for_file(file_location);
                 ctx.notify();
-            }
-            LocalCodeEditorEvent::SelectionAddedAsContext {
-                relative_file_path,
-                line_range,
-                selected_text,
-            } => {
-                self.insert_selection_as_context(
-                    relative_file_path.clone(),
-                    line_range.start.as_usize(),
-                    line_range.end.as_usize(),
-                    selected_text.clone(),
-                    ctx,
-                );
             }
             LocalCodeEditorEvent::DiscardUnsavedChanges { path: _path } => {
                 #[cfg(feature = "local_fs")]
                 GlobalBufferModel::handle(ctx).update(ctx, |global_buffer, ctx| {
                     global_buffer.discard_unsaved_changes(_path, ctx);
                 });
-            }
-            LocalCodeEditorEvent::CommentSaved { comment } => {
-                // Use `file_location()` to preserve host identity for
-                // remote editors. The comment batch is already host-scoped
-                // (keyed by the repo `LocalOrRemotePath` in
-                // `WorkingDirectoriesModel.comment_models`), but encoding
-                // the host on the comment target keeps later helpers
-                // honest.
-                let Some(file_location) = editor.as_ref(ctx).file_location().cloned() else {
-                    log::error!(
-                        "Attempted to attach code review comment to a LocalCodeEditorView without a file path"
-                    );
-                    return;
-                };
-                let base = self.get_diff_base(ctx).ok();
-                let head = self.get_current_head(ctx);
-                let comment_with_file_context = AttachedReviewComment::from_editor_review_comment(
-                    comment.clone(),
-                    file_location,
-                    base,
-                    head,
-                );
-                self.update_review_comment(comment_with_file_context, ctx);
-                ctx.notify();
-            }
-            LocalCodeEditorEvent::DeleteComment { id } => {
-                self.delete_comment_by_id(*id, ctx);
-            }
-            LocalCodeEditorEvent::RequestOpenComment(comment_id) => {
-                let Some(existing_comment) = self.get_comment_by_id(*comment_id, ctx) else {
-                    log::warn!("Tried to reopen non-existent comment with ID {comment_id:?}");
-                    return;
-                };
-                match &existing_comment.target {
-                    AttachedReviewCommentTarget::Line { line, .. } => {
-                        let comment_text = &existing_comment.content;
-                        let origin = &existing_comment.origin;
-                        editor.update(ctx, |local_code_editor, ctx| {
-                            local_code_editor.editor().update(ctx, |code_editor, ctx| {
-                                code_editor.open_existing_comment(
-                                    comment_id,
-                                    line,
-                                    comment_text,
-                                    origin,
-                                    ctx,
-                                );
-                            });
-                        });
-                    }
-                    AttachedReviewCommentTarget::File { .. }
-                    | AttachedReviewCommentTarget::General => {
-                        log::error!("Tried to reopen a non-line review comment.");
-                    }
-                }
             }
             LocalCodeEditorEvent::DiffStatusUpdated => {}
             LocalCodeEditorEvent::ViewportUpdated => {}
@@ -3330,27 +2585,6 @@ impl CodeReviewView {
         }
     }
 
-    fn get_comment_by_id(&self, id: CommentId, app: &AppContext) -> Option<AttachedReviewComment> {
-        self.active_comment_model.as_ref().and_then(|model| {
-            model.read(app, |batch, _| batch.get_review_comment_by_id(id).cloned())
-        })
-    }
-
-    fn comment_line_numbers_for_file(
-        &self,
-        file_path: &LocalOrRemotePath,
-        app: &AppContext,
-    ) -> Vec<LineCount> {
-        self.active_comment_model
-            .as_ref()
-            .map(|model| {
-                model.read(app, |batch, _| {
-                    batch.comment_line_numbers_for_file(file_path).collect_vec()
-                })
-            })
-            .unwrap_or_default()
-    }
-
     fn file_state_index_for_location(&self, file_location: &LocalOrRemotePath) -> Option<usize> {
         let repo_path = self.repo_path()?;
         let CodeReviewViewState::Loaded(loaded_state) = self.state() else {
@@ -3364,11 +2598,7 @@ impl CodeReviewView {
 
     /// Marks the editor for the given file location as loaded.
     /// This is called when LocalCodeEditorEvent::DelayedRenderingFlushed or FailedToLoad fires.
-    fn mark_editor_loaded_for_file(
-        &mut self,
-        file_location: &LocalOrRemotePath,
-        ctx: &mut ViewContext<Self>,
-    ) {
+    fn mark_editor_loaded_for_file(&mut self, file_location: &LocalOrRemotePath) {
         let Some(file_index) = self.file_state_index_for_location(file_location) else {
             return;
         };
@@ -3384,11 +2614,6 @@ impl CodeReviewView {
             if let Some(editor_state) = &mut file_state.editor_state {
                 editor_state.set_loaded();
             }
-        }
-
-        if self.all_editors_loaded() {
-            let diff_mode = self.diff_state_model.as_ref(ctx).diff_mode(ctx);
-            self.reposition_comments_in_file(&diff_mode, ctx);
         }
     }
 
@@ -3416,7 +2641,6 @@ impl CodeReviewView {
         code_editor_view: &ViewHandle<LocalCodeEditorView>,
         file: &FileDiffAndContent,
         is_initial_setup: bool,
-        comment_line_numbers: &[LineCount],
         ctx: &mut ViewContext<Self>,
     ) {
         if let Some(file_content) = &file.content_at_head {
@@ -3444,11 +2668,7 @@ impl CodeReviewView {
                 // For deleted files or when global buffer is disabled, we need to populate the buffer directly.
                 if is_deleted_file {
                     let line_count = file_content.lines().count();
-                    range = Some(calculate_hidden_lines(
-                        &diff_deltas,
-                        line_count,
-                        comment_line_numbers,
-                    ));
+                    range = Some(calculate_hidden_lines(&diff_deltas, line_count));
                     let state = InitialBufferState::plain_text(file_content).with_version(version);
                     // Reset editor state with incoming content.
                     local_editor.reset_with_state(state, ctx);
@@ -3494,184 +2714,6 @@ impl CodeReviewView {
                 });
             });
         }
-    }
-
-    /// Relocates comments by updating their line locations based on the current state of editors.
-    ///
-    /// This is a pure function that takes comments and returns updated comments without mutation.
-    /// For each `Line` comment, it finds the matching editor via file path and computes the new
-    /// target location. Comments without matching editors or without matching line content are
-    /// marked as outdated.
-    ///
-    /// Returns a tuple of (all_comments_with_updated_targets, fallback_count).
-    fn relocate_comments(
-        comments: impl IntoIterator<Item = AttachedReviewComment>,
-        state: &LoadedState,
-        repo_path: &LocalOrRemotePath,
-        ctx: &mut ViewContext<Self>,
-    ) -> RelocateCommentsResult {
-        let mut fallback_count = 0;
-        let editor_file_paths = state.editor_absolute_file_paths(repo_path);
-
-        let relocated_comments = comments
-            .into_iter()
-            .map(|mut comment| {
-                if comment.target.absolute_file_path().is_none() {
-                    // General comments pass through unchanged.
-                    return comment;
-                };
-
-                let matching_editor = match &comment.target {
-                    AttachedReviewCommentTarget::Line {
-                        absolute_file_path, ..
-                    }
-                    | AttachedReviewCommentTarget::File { absolute_file_path } => editor_file_paths
-                        .iter()
-                        .find(|(_, editor_path)| editor_path == absolute_file_path)
-                        .map(|(editor, _)| editor),
-                    AttachedReviewCommentTarget::General => None,
-                };
-
-                let Some(editor_view) = matching_editor else {
-                    // If there's no matching editor, mark the comment as outdated.
-                    // The comment retains its original content so it can still be displayed.
-                    if FeatureFlag::PRCommentsSlashCommand.is_enabled() {
-                        comment.outdated = true;
-                    }
-                    return comment;
-                };
-
-                let AttachedReviewCommentTarget::Line {
-                    absolute_file_path,
-                    line,
-                    content,
-                } = &comment.target
-                else {
-                    // File-level comments with matching editors pass through unchanged.
-                    return comment;
-                };
-
-                let (new_location, new_content, used_fallback) =
-                    editor_view.update(ctx, |local_editor, ctx| {
-                        local_editor.editor().update(ctx, |editor, ctx| {
-                            editor.model.update(ctx, |model, ctx| {
-                                model.get_new_line_location(line, content.original_text(), ctx)
-                            })
-                        })
-                    });
-
-                if used_fallback {
-                    fallback_count += 1;
-                    if FeatureFlag::PRCommentsSlashCommand.is_enabled() {
-                        comment.outdated = true;
-                    }
-                } else {
-                    comment.outdated = false;
-                    comment.target = AttachedReviewCommentTarget::Line {
-                        absolute_file_path: absolute_file_path.clone(),
-                        line: new_location,
-                        content: new_content,
-                    };
-                }
-
-                comment
-            })
-            .collect();
-
-        RelocateCommentsResult {
-            comments: relocated_comments,
-            fallback_count,
-        }
-    }
-
-    fn reposition_comments_in_file(&mut self, diff_mode: &DiffMode, ctx: &mut ViewContext<Self>) {
-        let Some(model) = &self.active_comment_model else {
-            log::error!("Failed to relocate PR comments: CodeReviewView diff state not loaded",);
-            return;
-        };
-
-        let Some(repo_path) = self.repo_path().cloned() else {
-            log::error!("Failed to relocate PR comments: CodeReviewView has no repo path");
-            return;
-        };
-
-        let CodeReviewViewState::Loaded(state) = self.state() else {
-            log::warn!("Failed to relocate PR comments: CodeReviewView diff state not loaded");
-            return;
-        };
-
-        let mut comments = model.update(ctx, |batch, _| batch.take_comments());
-        let pending_imported = model.update(ctx, |batch, _| {
-            batch.take_pending_imported_comments_for_branch(diff_mode)
-        });
-
-        let newly_imported = attach_pending_imported_comments(pending_imported, &repo_path);
-        let newly_imported_ids: HashSet<CommentId> = newly_imported.iter().map(|c| c.id).collect();
-        comments.extend(newly_imported);
-
-        if comments.is_empty() {
-            return;
-        }
-
-        let RelocateCommentsResult {
-            comments: relocated_comments,
-            fallback_count,
-        } = Self::relocate_comments(comments, state, &repo_path, ctx);
-
-        if fallback_count > 0 {
-            send_telemetry_from_ctx!(
-                CodeReviewTelemetryEvent::CommentRelocationFailed {
-                    is_local: self.repo_is_local(),
-                    fallback_count,
-                },
-                ctx
-            );
-        }
-
-        if !newly_imported_ids.is_empty() {
-            let (active_count, outdated_count) = relocated_comments
-                .iter()
-                .filter(|c| newly_imported_ids.contains(&c.id))
-                .fold((0usize, 0usize), |(active, outdated), c| {
-                    if c.outdated {
-                        (active, outdated + 1)
-                    } else {
-                        (active + 1, outdated)
-                    }
-                });
-            send_telemetry_from_ctx!(
-                CodeReviewTelemetryEvent::CommentsAttached {
-                    is_local: self.repo_is_local(),
-                    active_count,
-                    outdated_count,
-                },
-                ctx
-            );
-        }
-
-        model.update(ctx, |batch, ctx| {
-            batch.upsert_comments(relocated_comments, ctx);
-        });
-
-        ctx.notify();
-    }
-
-    /// Opens the comment list tray to display comments.
-    pub(crate) fn expand_comment_list(&mut self, ctx: &mut ViewContext<Self>) {
-        self.comment_list_view.update(ctx, |comment_list, ctx| {
-            comment_list.expand(ctx);
-        });
-    }
-    /// Opens the comment list tray and scrolls to the given comment.
-    pub(crate) fn expand_comment_list_and_scroll_to_comment(
-        &mut self,
-        comment_id: CommentId,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        self.comment_list_view.update(ctx, |comment_list, ctx| {
-            comment_list.expand(ctx);
-            comment_list.scroll_to_comment(comment_id, ctx);
-        });
     }
 
     fn render_placeholder_header(appearance: &Appearance) -> Box<dyn Element> {
@@ -4008,7 +3050,7 @@ impl CodeReviewView {
             .with_cross_axis_alignment(CrossAxisAlignment::Start)
             .with_main_axis_alignment(MainAxisAlignment::Start)
             .with_child(self.render_header(state, appearance, is_in_split_pane, app))
-            .with_child(self.render_content(state, appearance, app));
+            .with_child(self.render_content(state, appearance));
 
         let top_section_with_margin = ConstrainedBox::new(
             Container::new(Shrinkable::new(1., top_section.finish()).finish())
@@ -4020,11 +3062,7 @@ impl CodeReviewView {
         .with_min_width(180.)
         .finish();
 
-        // Bottom section: comment list view
-        // The view handles its own resizable logic internally
-        let bottom_section = ChildView::new(&self.comment_list_view).finish();
-
-        // Global LSP footer (below comment list)
+        // Global LSP footer
         // Only show the footer if there are changes and all editors have finished loading.
         let footer_section = if !state.file_states.is_empty() && self.all_editors_loaded() {
             self.code_review_footer
@@ -4037,8 +3075,7 @@ impl CodeReviewView {
         // Wrap all sections in a vertical flex that takes full height
         let mut col = Flex::column()
             .with_main_axis_size(MainAxisSize::Max)
-            .with_child(Shrinkable::new(1., top_section_with_margin).finish())
-            .with_child(bottom_section);
+            .with_child(Shrinkable::new(1., top_section_with_margin).finish());
 
         if let Some(footer) = footer_section {
             col.add_child(footer);
@@ -4048,11 +3085,7 @@ impl CodeReviewView {
     }
 
     /// Renders the state when there are no changes on the current branch.
-    fn render_no_changes_state(
-        &self,
-        appearance: &Appearance,
-        app: &AppContext,
-    ) -> Box<dyn Element> {
+    fn render_no_changes_state(&self, appearance: &Appearance) -> Box<dyn Element> {
         let theme = appearance.theme();
 
         let mut main_row = Flex::row()
@@ -4060,7 +3093,7 @@ impl CodeReviewView {
             .with_cross_axis_alignment(CrossAxisAlignment::Center)
             .with_main_axis_size(MainAxisSize::Max);
 
-        let mut zero_state_column = Flex::column()
+        let zero_state_column = Flex::column()
             .with_main_axis_alignment(MainAxisAlignment::Center)
             .with_cross_axis_alignment(CrossAxisAlignment::Center)
             .with_child(
@@ -4088,7 +3121,7 @@ impl CodeReviewView {
             .with_child(
                 Container::new(
                     Text::new(
-                        "As you or the Agent make changes, you'll be able to track them here.",
+                        "As you make changes, you'll be able to track them here.",
                         appearance.ui_font_family(),
                         14.,
                     )
@@ -4098,52 +3131,6 @@ impl CodeReviewView {
                 .with_margin_top(8.)
                 .finish(),
             );
-
-        let should_show_init = self
-            .repo_path()
-            .and_then(LocalOrRemotePath::to_local_path)
-            .map(|path| {
-                let has_steps = InitProjectModel::should_have_available_steps(path, app);
-                let is_terminal_in_correct_dir = self
-                    .focused_terminal(app)
-                    .and_then(|view| {
-                        view.read(app, |t, _| t.pwd().map(|pwd| pwd == path.to_string_lossy()))
-                    })
-                    .unwrap_or(false);
-                has_steps && is_terminal_in_correct_dir
-            })
-            .unwrap_or(false);
-
-        if should_show_init {
-            zero_state_column.add_child(
-                Container::new(ChildView::new(&self.init_project_button).finish())
-                    .with_margin_top(16.)
-                    .finish(),
-            );
-        } else if let Some(repo_path) = self.repo_path() {
-            // Check for initialized project-scoped rules.
-            if let Some(rules) =
-                ProjectContextModel::as_ref(app).find_applicable_project_rules(repo_path)
-            {
-                if let Some(first_rule) = rules.active_rules.first() {
-                    if let Some(file_name) = first_rule.path.file_name() {
-                        zero_state_column.add_child(
-                            Container::new(
-                                Text::new(
-                                    format!("Repo is initialized with a {file_name} file."),
-                                    appearance.ui_font_family(),
-                                    12.,
-                                )
-                                .with_color(theme.sub_text_color(theme.surface_2()).into())
-                                .finish(),
-                            )
-                            .with_margin_top(8.)
-                            .finish(),
-                        );
-                    }
-                }
-            }
-        }
 
         let zero_state_content = Container::new(zero_state_column.finish()).finish();
 
@@ -4172,12 +3159,10 @@ impl CodeReviewView {
         is_in_split_pane: bool,
         app: &AppContext,
     ) -> Box<dyn Element> {
-        let has_menu_flags = FeatureFlag::DiscardPerFileAndAllChanges.is_enabled()
-            || FeatureFlag::DiffSetAsContext.is_enabled()
-            || FeatureFlag::FileAndDiffSetComments.is_enabled();
         let has_changes = matches!(self.state(), CodeReviewViewState::Loaded(loaded) if !loaded.to_diff_stats().has_no_changes());
-        let has_header_menu_items =
-            has_menu_flags && (!FeatureFlag::GitOperationsInCodeReview.is_enabled() || has_changes);
+        let has_header_menu_items = FeatureFlag::DiscardPerFileAndAllChanges.is_enabled()
+            && FeatureFlag::GitOperationsInCodeReview.is_enabled()
+            && has_changes;
 
         let code_review_header_fields = CodeReviewHeaderFields {
             is_in_split_pane,
@@ -4210,149 +3195,6 @@ impl CodeReviewView {
                 .render(state, appearance, &code_review_header_fields, app)
         };
         SavePosition::new(header, &self.header_position_id).finish()
-    }
-
-    /// Prepares review comments and emits an event for a higher-level view to route
-    /// them to an available terminal.
-    fn handle_submit_review_with_comments(&mut self, ctx: &mut ViewContext<Self>) {
-        let Some(model) = self.active_comment_model.as_ref() else {
-            return;
-        };
-
-        let review_comments = model.read(ctx, |batch, _| batch.clone());
-
-        let active_comments: Vec<_> = review_comments
-            .comments
-            .into_iter()
-            .filter(|c| !c.outdated)
-            .collect();
-
-        if active_comments.is_empty() {
-            log::info!("No review comments to submit");
-            return;
-        }
-
-        let Some(repo_path) = self.repo_path().cloned() else {
-            log::warn!("No active repo path for submitting review");
-            return;
-        };
-
-        let active_batch = ReviewCommentBatch::from_comments(active_comments);
-        let diff_set = self.collect_diff_set(&active_batch);
-        let agent_comment_batch = AgentReviewCommentBatch {
-            comments: active_batch.comments,
-            diff_set,
-        };
-
-        ctx.emit(CodeReviewViewEvent::SubmitReviewComments {
-            comments: agent_comment_batch,
-            repo_path,
-        });
-    }
-
-    /// Called by the routing layer (RightPanelView) after attempting to submit review
-    /// comments to a terminal.
-    pub fn handle_review_submission_result(
-        &mut self,
-        result: ReviewSubmissionResult,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        match result {
-            ReviewSubmissionResult::Success {
-                comment_count,
-                file_count,
-                destination,
-            } => {
-                log::info!("Successfully submitted review comments to terminal");
-
-                send_telemetry_from_ctx!(
-                    CodeReviewTelemetryEvent::ReviewSubmitted {
-                        is_local: self.repo_is_local(),
-                        comment_count,
-                        file_count,
-                        destination,
-                    },
-                    ctx
-                );
-
-                self.clear_review_comments(ctx);
-                ToastStack::handle(ctx).update(ctx, |stack, ctx| {
-                    let toast = DismissibleToast::default("Comments sent to agent".into());
-                    stack.add_ephemeral_toast(toast, self.window_id, ctx);
-                });
-                ctx.emit(CodeReviewViewEvent::ReviewSubmitted);
-                ctx.notify();
-            }
-            ReviewSubmissionResult::Error => {
-                log::error!("Failed to submit review comments");
-                let error_message = "Could not submit comments to the agent".to_string();
-                ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
-                    let toast = DismissibleToast::error(error_message);
-                    toast_stack.add_ephemeral_toast(toast, self.window_id, ctx);
-                });
-            }
-        }
-    }
-
-    /// TODO(CODE-1649): de-duplicate entries in the diff set.
-    fn collect_diff_set(
-        &self,
-        review_comments: &ReviewCommentBatch,
-    ) -> HashMap<String, Vec<DiffSetHunk>> {
-        let mut diff_set: HashMap<String, Vec<DiffSetHunk>> = HashMap::new();
-        let repo_path = self.repo_path();
-
-        for comment in &review_comments.comments {
-            match &comment.target {
-                AttachedReviewCommentTarget::Line {
-                    absolute_file_path,
-                    line,
-                    content,
-                } => {
-                    if let Some(line_number) = line.line_number() {
-                        let hunk = DiffSetHunk {
-                            line_range: line_number..line_number + 1,
-                            diff_content: content.content.clone(),
-                            lines_added: content.lines_added.as_u32(),
-                            lines_removed: content.lines_removed.as_u32(),
-                        };
-
-                        // Build a host-aware repo-relative key when possible;
-                        // fall back to the display path for cross-host or
-                        // out-of-repo edge cases.
-                        let file_key = repo_path
-                            .and_then(|repo_path| repo_path.strip_repo_prefix(absolute_file_path))
-                            .unwrap_or_else(|| absolute_file_path.display_path());
-
-                        diff_set.entry(file_key).or_default().push(hunk);
-                    }
-                }
-                AttachedReviewCommentTarget::File { absolute_file_path } => {
-                    if let (Some(repo_path), CodeReviewViewState::Loaded(loaded_state)) =
-                        (repo_path, self.state())
-                    {
-                        let file_diffs = loaded_state
-                            .file_states
-                            .values()
-                            .filter(|fs| {
-                                let editor_file = repo_path.join(&fs.file_diff.file_path);
-                                absolute_file_path == &editor_file
-                            })
-                            .map(|fs| &fs.file_diff);
-                        let hunks = convert_file_diffs_to_diffset_hunks(file_diffs);
-                        diff_set.extend(hunks);
-                    }
-                }
-                AttachedReviewCommentTarget::General => {
-                    if let CodeReviewViewState::Loaded(loaded_state) = self.state() {
-                        let file_diffs = loaded_state.file_states.values().map(|fs| &fs.file_diff);
-                        let hunks = convert_file_diffs_to_diffset_hunks(file_diffs);
-                        diff_set.extend(hunks);
-                    }
-                }
-            }
-        }
-        diff_set
     }
 
     /// Renders additions and deletions counts
@@ -4466,14 +3308,9 @@ impl CodeReviewView {
     }
 
     /// Renders the content area with all file diffs
-    fn render_content(
-        &self,
-        state: &LoadedState,
-        appearance: &Appearance,
-        app: &AppContext,
-    ) -> Box<dyn Element> {
+    fn render_content(&self, state: &LoadedState, appearance: &Appearance) -> Box<dyn Element> {
         if state.file_states.is_empty() {
-            return self.render_no_changes_state(appearance, app);
+            return self.render_no_changes_state(appearance);
         }
 
         let mut sidebar_and_diffs_row =
@@ -4979,20 +3816,6 @@ impl CodeReviewView {
             .with_main_axis_alignment(MainAxisAlignment::End)
             .with_cross_axis_alignment(CrossAxisAlignment::Center);
 
-        // Add file diff as context button (before remove button)
-        if FeatureFlag::DiffSetAsContext.is_enabled() {
-            right_row.add_child(
-                EventHandler::new(
-                    Container::new(ChildView::new(&file.add_context_button).finish())
-                        .with_margin_left(4.)
-                        .finish(),
-                )
-                .on_left_mouse_up(|_, _, _| DispatchEventResult::StopPropagation)
-                .on_left_mouse_down(|_, _, _| DispatchEventResult::StopPropagation)
-                .finish(),
-            );
-        }
-
         if FeatureFlag::DiscardPerFileAndAllChanges.is_enabled() {
             right_row.add_child(
                 EventHandler::new(
@@ -5264,15 +4087,6 @@ impl CodeReviewView {
 
     fn revert_hunk_toast_id(&self, ctx: &mut ViewContext<Self>) -> String {
         format!("diff_removed_{}", ctx.view_id())
-    }
-
-    #[cfg(feature = "local_fs")]
-    fn attach_diff_not_allowed_toast_id(&self, ctx: &mut ViewContext<Self>) -> String {
-        format!("attach_diff_not_allowed_{}", ctx.view_id())
-    }
-
-    fn attach_context_not_allowed_toast_id(&self, ctx: &mut ViewContext<Self>) -> String {
-        format!("attach_context_not_allowed_{}", ctx.view_id())
     }
 
     fn render_stats_fallback(appearance: &Appearance) -> Box<dyn Element> {
@@ -5611,9 +4425,6 @@ impl CodeReviewView {
         ctx: &mut ViewContext<Self>,
     ) {
         match event {
-            CodeEditorEvent::DiffHunkContextAdded { line_range } => {
-                self.insert_diff_hunk_as_context(file_path, line_range.clone(), ctx);
-            }
             CodeEditorEvent::DiffReverted => {
                 send_telemetry_from_ctx!(
                     CodeReviewTelemetryEvent::RevertHunkClicked {
@@ -5651,14 +4462,6 @@ impl CodeReviewView {
             CodeEditorEvent::Focused => {
                 ctx.emit(CodeReviewViewEvent::Pane(PaneEvent::FocusSelf));
             }
-            CodeEditorEvent::CommentEditorOpened => {
-                send_telemetry_from_ctx!(
-                    CodeReviewTelemetryEvent::CommentEditorOpened {
-                        is_local: self.repo_is_local(),
-                    },
-                    ctx
-                );
-            }
             CodeEditorEvent::ContentChanged { origin, .. } => {
                 if origin.from_user() {
                     if let Some((view_handle, content_version)) = self.last_revert.take() {
@@ -5687,78 +4490,6 @@ impl CodeReviewView {
         }
     }
 
-    fn insert_selection_as_context(
-        &mut self,
-        file_path: String,
-        start_line: usize,
-        end_line: usize,
-        selected_text: String,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        if let Some(terminal_view) = self.attach_target_terminal(ctx) {
-            // If a CLI agent is active, send appropriate content to the PTY.
-            let prompt = if start_line == end_line {
-                // Single-line: send the literal text with file/line context.
-                build_selection_substring_prompt(&file_path, start_line, &selected_text)
-            } else {
-                // Multi-line: send a line-range reference with format note.
-                build_selection_line_range_prompt(&file_path, start_line, end_line)
-            };
-            if let Some(routing) = terminal_view.update(ctx, |tv, ctx| {
-                tv.try_send_text_to_cli_agent_or_rich_input(prompt, ctx)
-            }) {
-                let destination = match routing {
-                    CliAgentRouting::RichInput => CodeReviewContextDestination::RichInput,
-                    CliAgentRouting::Pty => CodeReviewContextDestination::Pty,
-                };
-                send_telemetry_from_ctx!(
-                    CodeReviewTelemetryEvent::AddToContext {
-                        is_local: self.repo_is_local(),
-                        origin: AddToContextOrigin::SelectedText,
-                        destination,
-                        diff_set_scope: None,
-                    },
-                    ctx
-                );
-                return;
-            }
-
-            let is_long_running =
-                terminal_view.read(ctx, |terminal_view, _| terminal_view.is_long_running());
-
-            if is_long_running {
-                let toast_id = self.attach_context_not_allowed_toast_id(ctx);
-                crate::workspace::ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
-                    let toast = crate::view_components::DismissibleToast::default(
-                        "Cannot attach context when terminal is running".to_string(),
-                    )
-                    .with_object_id(toast_id);
-                    toast_stack.add_ephemeral_toast(toast, self.window_id, ctx);
-                });
-                return;
-            }
-
-            // Otherwise insert the location snippet into the input buffer (original behavior).
-            let location = format!("{file_path}:{start_line}-{end_line} ");
-            send_telemetry_from_ctx!(
-                CodeReviewTelemetryEvent::AddToContext {
-                    is_local: self.repo_is_local(),
-                    origin: AddToContextOrigin::SelectedText,
-                    destination: CodeReviewContextDestination::AgentInput,
-                    diff_set_scope: None,
-                },
-                ctx
-            );
-            terminal_view.update(ctx, |terminal_view, ctx| {
-                terminal_view.input().update(ctx, |input, ctx| {
-                    input.append_to_buffer(&location, ctx);
-                    // Ensure agent mode for AI features
-                    input.ensure_agent_mode_for_ai_features(true, None, ctx);
-                });
-            });
-        }
-    }
-
     fn maybe_undo_revert(&mut self, ctx: &mut ViewContext<Self>) {
         if let Some((editor, _)) = self.last_revert.take() {
             editor.update(ctx, |editor, ctx| {
@@ -5780,469 +4511,6 @@ impl CodeReviewView {
 
     pub fn has_unsaved_changes(&self, ctx: &AppContext) -> bool {
         !self.get_unsaved_file_paths(ctx).is_empty()
-    }
-
-    /// Insert diff set as context in the terminal input (either all files or a specific file)
-    #[cfg(feature = "local_fs")]
-    fn insert_diff_as_context(&mut self, scope: DiffSetScope, ctx: &mut ViewContext<Self>) {
-        if let Some(terminal_view) = self.attach_target_terminal(ctx) {
-            let active_cli_agent = terminal_view.read(ctx, |tv, ctx| tv.active_cli_agent(ctx));
-
-            let diff_set_scope = match &scope {
-                DiffSetScope::All => DiffSetContextScope::All,
-                DiffSetScope::File(_) => DiffSetContextScope::File,
-            };
-            // CLI agent path: write per-file hunk ranges to the PTY (or rich input if open).
-            if active_cli_agent.is_some() {
-                if let CodeReviewViewState::Loaded(state) = self.state() {
-                    let files_to_process = match &scope {
-                        DiffSetScope::All => state
-                            .file_states
-                            .values()
-                            .map(|fs| &fs.file_diff)
-                            .collect_vec(),
-                        DiffSetScope::File(target_path) => state
-                            .file_states
-                            .values()
-                            .filter(|fs| fs.file_diff.file_path == *target_path)
-                            .map(|fs| &fs.file_diff)
-                            .collect_vec(),
-                    };
-                    let file_diffs =
-                        convert_file_diffs_to_diffset_hunks(files_to_process.into_iter());
-                    let routing = terminal_view.update(ctx, |tv, ctx| {
-                        tv.send_diff_context_to_cli_agent_or_rich_input(&file_diffs, ctx)
-                    });
-                    let destination = match routing {
-                        Some(CliAgentRouting::RichInput) => CodeReviewContextDestination::RichInput,
-                        _ => CodeReviewContextDestination::Pty,
-                    };
-                    send_telemetry_from_ctx!(
-                        CodeReviewTelemetryEvent::AddToContext {
-                            is_local: self.repo_is_local(),
-                            origin: AddToContextOrigin::CodeReviewHeader,
-                            destination,
-                            diff_set_scope: Some(diff_set_scope),
-                        },
-                        ctx
-                    );
-                }
-                return;
-            }
-
-            let is_input_box_visible = terminal_view.read(ctx, |terminal_view, _| {
-                terminal_view.is_input_box_visible(&terminal_view.model.lock(), ctx)
-            });
-
-            if !is_input_box_visible {
-                let toast_id = self.attach_diff_not_allowed_toast_id(ctx);
-                ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
-                    let toast = DismissibleToast::default(
-                        "Cannot attach diff while input is not available".to_string(),
-                    )
-                    .with_object_id(toast_id);
-                    toast_stack.add_ephemeral_toast(toast, self.window_id, ctx);
-                });
-                return;
-            }
-
-            if let CodeReviewViewState::Loaded(state) = self.state() {
-                // Filter files based on scope
-                let files_to_process = match &scope {
-                    DiffSetScope::All => state
-                        .file_states
-                        .values()
-                        .map(|fs| &fs.file_diff)
-                        .collect_vec(),
-                    DiffSetScope::File(target_path) => state
-                        .file_states
-                        .get(target_path)
-                        .into_iter()
-                        .map(|fs| &fs.file_diff)
-                        .collect_vec(),
-                };
-
-                if files_to_process.is_empty() {
-                    if let DiffSetScope::File(path) = &scope {
-                        log::warn!("Could not find file state for path: {path}");
-                    }
-                    return;
-                }
-
-                // Use the shared function to convert diff data with relative paths
-                let file_diffs = convert_file_diffs_to_diffset_hunks(files_to_process.into_iter());
-
-                let base = match self.get_diff_base(ctx) {
-                    Ok(base) => base,
-                    Err(err) => {
-                        log::error!(
-                            "CodeReviewView could not find diff base when attaching diff as context: {err:?}"
-                        );
-                        return;
-                    }
-                };
-
-                // Create attachment reference and key based on scope
-                let main_branch_name = self.diff_state_model.as_ref(ctx).get_main_branch_name(ctx);
-                let (attachment_reference, attachment_key) = create_attachment_reference_and_key(
-                    &scope,
-                    &self.diff_state_model.as_ref(ctx).diff_mode(ctx),
-                    main_branch_name.as_deref(),
-                );
-
-                // Insert the reference into the terminal input
-                terminal_view.update(ctx, |terminal_view, ctx| {
-                    terminal_view.input().update(ctx, |input, ctx| {
-                        input.append_to_buffer(&format!("{attachment_reference} "), ctx);
-                        input.ensure_agent_mode_for_ai_features(true, None, ctx);
-                    });
-                });
-
-                send_telemetry_from_ctx!(
-                    CodeReviewTelemetryEvent::AddToContext {
-                        is_local: self.repo_is_local(),
-                        origin: AddToContextOrigin::CodeReviewHeader,
-                        destination: CodeReviewContextDestination::AgentAttachment,
-                        diff_set_scope: Some(diff_set_scope),
-                    },
-                    ctx
-                );
-
-                // Register the DiffSet attachment in the terminal view's AI context model.
-                let current = self.get_current_head(ctx);
-                terminal_view.update(ctx, |terminal_view, ctx| {
-                    register_diffset_attachment(
-                        terminal_view.ai_context_model(),
-                        attachment_key,
-                        file_diffs,
-                        current,
-                        base,
-                        ctx,
-                    );
-
-                    // Enter agent view if enabled and not already active
-                    if FeatureFlag::AgentView.is_enabled()
-                        && !terminal_view
-                            .agent_view_controller()
-                            .as_ref(ctx)
-                            .is_active()
-                    {
-                        terminal_view.enter_agent_view_for_new_conversation(
-                            None,
-                            AgentViewEntryOrigin::CodeReviewContext,
-                            ctx,
-                        );
-                    }
-                });
-            }
-        }
-    }
-
-    #[cfg(not(feature = "local_fs"))]
-    fn insert_diff_as_context(&mut self, _scope: DiffSetScope, _ctx: &mut ViewContext<Self>) {
-        log::error!("insert_diff_as_context is not supported without the local_fs feature");
-    }
-
-    fn get_current_head(&self, ctx: &ViewContext<Self>) -> Option<CurrentHead> {
-        self.diff_state_model
-            .as_ref(ctx)
-            .get_current_branch_name(ctx)
-            .map(CurrentHead::BranchName)
-    }
-
-    fn get_diff_base(&self, ctx: &ViewContext<Self>) -> anyhow::Result<DiffBase> {
-        match self.diff_state_model.as_ref(ctx).diff_mode(ctx) {
-            DiffMode::Head => Ok(DiffBase::UncommittedChanges),
-            DiffMode::MainBranch => {
-                let main_branch_name = self.diff_state_model.as_ref(ctx).get_main_branch_name(ctx);
-                match main_branch_name {
-                    Some(name) => Ok(DiffBase::BranchName(name)),
-                    None => Err(anyhow::anyhow!("unable to determine main branch name")),
-                }
-            }
-            DiffMode::OtherBranch(branch_name) => Ok(DiffBase::BranchName(branch_name)),
-        }
-    }
-
-    /// Configures the code review view to display and scroll to a specific imported comment.
-    /// Sets the diff base, expands the comment list, and queues a jump to the comment location.
-    pub(crate) fn navigate_to_imported_comment(
-        &mut self,
-        comment_id: CommentId,
-        diff_mode: DiffMode,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        self.set_diff_base(diff_mode, ctx);
-        self.expand_comment_list_and_scroll_to_comment(comment_id, ctx);
-        self.pending_jump_to_comment = Some(comment_id);
-    }
-
-    pub(crate) fn set_diff_base(&mut self, diff_mode: DiffMode, ctx: &mut ViewContext<Self>) {
-        let preferred_session = self.preferred_review_session(ctx);
-        self.diff_state_model.update(ctx, |diff_state_model, ctx| {
-            diff_state_model.set_diff_mode_and_fetch_base(diff_mode, preferred_session, ctx);
-        });
-        self.update_diff_selector_selection(ctx);
-        self.invalidate_all(None, None, ctx);
-    }
-
-    /// Insert diff hunk as an inline attachment in the terminal input
-    fn insert_diff_hunk_as_context(
-        &mut self,
-        file_path: String,
-        line_range: Range<warp_editor::render::model::LineCount>,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        let Some(repo_path) = self.repo_path().map(LocalOrRemotePath::path_component) else {
-            return;
-        };
-        // Try to get the terminal view and insert the context
-        if let Some(terminal_view) = self.attach_target_terminal(ctx) {
-            let is_long_running =
-                terminal_view.read(ctx, |terminal_view, _| terminal_view.is_long_running());
-            let active_cli_agent = terminal_view.read(ctx, |tv, ctx| tv.active_cli_agent(ctx));
-
-            // Case 1: CLI agent — send location + change stats to PTY or rich input
-            if active_cli_agent.is_some() {
-                if let Some((_, lines_added, lines_removed)) =
-                    self.extract_diff_hunk_data(&file_path, &line_range)
-                {
-                    // Use repo-relative path strings so the prompt avoids machine-specific paths.
-                    let start_line = line_range.start.as_usize() + 1;
-                    let end_line = line_range.end.as_usize();
-                    let routing = terminal_view.update(ctx, |tv, ctx| {
-                        tv.send_diff_hunk_to_cli_agent_or_rich_input(
-                            &file_path,
-                            start_line,
-                            end_line,
-                            lines_added,
-                            lines_removed,
-                            ctx,
-                        )
-                    });
-                    let destination = match routing {
-                        Some(CliAgentRouting::RichInput) => CodeReviewContextDestination::RichInput,
-                        _ => CodeReviewContextDestination::Pty,
-                    };
-                    send_telemetry_from_ctx!(
-                        CodeReviewTelemetryEvent::AddToContext {
-                            is_local: self.repo_is_local(),
-                            origin: AddToContextOrigin::Gutter,
-                            destination,
-                            diff_set_scope: None,
-                        },
-                        ctx
-                    );
-                }
-                return;
-            }
-
-            // Case 2: Generic long-running (non-CLI-agent) — insert file path + line range as text
-            if is_long_running {
-                // When a command is running, just insert the file path and line range as text
-                // (similar to file tree drag/drop behavior)
-                let full_path = repo_path.join(&file_path);
-                let start_line = line_range.start.as_usize() + 1;
-                let end_line = line_range.end.as_usize();
-                let path_with_range = format!("{full_path}:{start_line}-{end_line} ");
-                terminal_view.update(ctx, |terminal_view, ctx| {
-                    terminal_view.handle_file_tree_drop_on_active_command(&path_with_range, ctx);
-                });
-                send_telemetry_from_ctx!(
-                    CodeReviewTelemetryEvent::AddToContext {
-                        is_local: self.repo_is_local(),
-                        origin: AddToContextOrigin::Gutter,
-                        destination: CodeReviewContextDestination::ActiveCommandBuffer,
-                        diff_set_scope: None,
-                    },
-                    ctx
-                );
-                return;
-            }
-            if let Some((hunk, lines_added, lines_removed)) =
-                self.extract_diff_hunk_data(&file_path, &line_range)
-            {
-                // Create a descriptive key using filename and line range
-                let filename = file_path.clone();
-                // Use 1-indexed, inclusive line numbers for the user visible range.
-
-                let diff_hunk_key =
-                    format!("{filename}:{}-{}", line_range.start + 1, line_range.end);
-
-                let attachment_reference = format!("<change:{diff_hunk_key}>",);
-
-                // Insert the reference into the terminal input and lock into agent mode
-                terminal_view.update(ctx, |terminal_view, ctx| {
-                    terminal_view.input().update(ctx, |input, ctx| {
-                        input.append_to_buffer(&format!("{attachment_reference} "), ctx);
-                        input.ensure_agent_mode_for_ai_features(true, None, ctx);
-                    });
-                });
-
-                // Convert the diff hunk to a formatted diff string
-                let diff_content = self.format_diff_hunk_content(&hunk);
-
-                // Determine the diff base from the current diff state
-                let diff_base = match self
-                    .diff_state_model
-                    .read(ctx, |model, ctx| model.diff_mode(ctx))
-                {
-                    DiffMode::Head => DiffBase::UncommittedChanges,
-                    DiffMode::MainBranch => {
-                        let main_branch_name = self
-                            .diff_state_model
-                            .read(ctx, |model, ctx| model.get_main_branch_name(ctx));
-
-                        match main_branch_name {
-                            Some(name) => DiffBase::BranchName(name),
-                            None => {
-                                log::warn!(
-                                    "Unable to determine main branch name when inserting diff hunk context."
-                                );
-                                return;
-                            }
-                        }
-                    }
-                    DiffMode::OtherBranch(branch_name) => DiffBase::BranchName(branch_name),
-                };
-
-                send_telemetry_from_ctx!(
-                    CodeReviewTelemetryEvent::AddToContext {
-                        is_local: self.repo_is_local(),
-                        origin: AddToContextOrigin::Gutter,
-                        destination: CodeReviewContextDestination::AgentAttachment,
-                        diff_set_scope: None,
-                    },
-                    ctx
-                );
-                // Create the DiffHunk attachment
-                let attachment = AIAgentAttachment::DiffHunk {
-                    file_path: filename.clone(),
-                    line_range: line_range.clone(),
-                    diff_content,
-                    lines_added,
-                    lines_removed,
-                    current: None, // We don't have current branch info here
-                    base: diff_base,
-                };
-
-                // Register the attachment with the terminal's AI controller using the new key format
-                terminal_view.update(ctx, |terminal_view, ctx| {
-                    terminal_view
-                        .ai_context_model()
-                        .update(ctx, |context_model, _| {
-                            context_model.register_diff_hunk_attachment(diff_hunk_key, attachment);
-                        });
-
-                    // Enter agent view if enabled and not already active
-                    if FeatureFlag::AgentView.is_enabled()
-                        && !terminal_view
-                            .agent_view_controller()
-                            .as_ref(ctx)
-                            .is_active()
-                    {
-                        terminal_view.enter_agent_view_for_new_conversation(
-                            None,
-                            AgentViewEntryOrigin::CodeReviewContext,
-                            ctx,
-                        );
-                    }
-                });
-            }
-        }
-    }
-
-    /// Extract diff hunk data for the given file and line range
-    fn extract_diff_hunk_data(
-        &self,
-        repo_relative_path: &str,
-        line_range: &Range<warp_editor::render::model::LineCount>,
-    ) -> Option<(DiffHunk, u32, u32)> {
-        if let CodeReviewViewState::Loaded(state) = self.state() {
-            // Find the file state that matches the given file path
-            let file_state = state.file_states.get(repo_relative_path)?;
-
-            let file_diff = &file_state.file_diff;
-
-            // Convert editor line range to 1-indexed, exclusive line numbers
-            let requested_start = line_range.start.as_usize() + 1;
-            let requested_end = line_range.end.as_usize() + 1;
-
-            // Find the diff hunk that contains this line range
-            for hunk in file_diff.hunks.iter() {
-                // Check if this hunk overlaps with the requested line range
-                let hunk_start = hunk.new_start_line;
-                let hunk_end = hunk_start + hunk.lines.len();
-
-                if requested_start <= hunk_end && requested_end >= hunk_start {
-                    // Filter the hunk lines to only include those within the requested range
-                    let mut filtered_lines = Vec::new();
-                    let mut current_line = hunk.new_start_line;
-                    let mut lines_added = 0u32;
-                    let mut lines_removed = 0u32;
-
-                    for line in &hunk.lines {
-                        // For additions and context lines, check if they're in the requested range
-                        let include_line = match line.line_type {
-                            DiffLineType::Add | DiffLineType::Context => {
-                                current_line >= requested_start && current_line < requested_end
-                            }
-                            DiffLineType::Delete => {
-                                // Include deletions if they're relevant to the range.
-                                // CODE-1638: Deletion hunks are anchored to the line after the removed line,
-                                // so allow one extra line past requested_end.
-                                current_line >= requested_start && current_line <= requested_end
-                            }
-                            DiffLineType::HunkHeader => false,
-                        };
-
-                        if include_line {
-                            filtered_lines.push(line.clone());
-                            match line.line_type {
-                                DiffLineType::Add => lines_added += 1,
-                                DiffLineType::Delete => lines_removed += 1,
-                                _ => {}
-                            }
-                        }
-
-                        // Advance line counter for non-deletion lines
-                        if !matches!(line.line_type, DiffLineType::Delete) {
-                            current_line += 1;
-                        }
-                    }
-
-                    // Create a filtered hunk with only the relevant lines
-                    let filtered_hunk = DiffHunk {
-                        old_start_line: hunk.old_start_line,
-                        old_line_count: hunk.old_line_count,
-                        new_start_line: requested_start,
-                        new_line_count: filtered_lines.len(),
-                        lines: filtered_lines,
-                        unified_diff_start: hunk.unified_diff_start,
-                        unified_diff_end: hunk.unified_diff_end,
-                    };
-
-                    return Some((filtered_hunk, lines_added, lines_removed));
-                }
-            }
-        }
-        None
-    }
-
-    /// Format a diff hunk into a standard diff format string
-    fn format_diff_hunk_content(&self, hunk: &DiffHunk) -> String {
-        let mut diff_lines = Vec::new();
-
-        for line in &hunk.lines {
-            match line.line_type {
-                DiffLineType::Add => diff_lines.push(format!("+{}", line.text)),
-                DiffLineType::Delete => diff_lines.push(format!("-{}", line.text)),
-                DiffLineType::Context => diff_lines.push(line.text.clone()),
-                DiffLineType::HunkHeader => continue,
-            }
-        }
-
-        diff_lines.join("\n")
     }
 
     fn save_files(&mut self, paths: &[String], ctx: &mut ViewContext<Self>) {
@@ -6728,91 +4996,15 @@ impl CodeReviewView {
     }
 
     /// Items for the header overflow menu (three-dots button).
-    fn header_menu_items(&self, ctx: &mut ViewContext<Self>) -> Vec<MenuItem<CodeReviewAction>> {
-        if FeatureFlag::GitOperationsInCodeReview.is_enabled() {
-            self.header_menu_items_new(ctx)
-        } else {
-            self.header_menu_items_legacy(ctx)
-        }
-    }
-
-    /// Legacy menu items — gated on FileAndDiffSetComments only.
-    fn header_menu_items_legacy(
-        &self,
-        ctx: &mut ViewContext<Self>,
-    ) -> Vec<MenuItem<CodeReviewAction>> {
-        let mut items = Vec::new();
-
-        if !FeatureFlag::FileAndDiffSetComments.is_enabled() {
-            return items;
-        }
-
-        let mut has_changes = false;
-        if let CodeReviewViewState::Loaded(loaded) = self.state() {
-            has_changes = !loaded.to_diff_stats().has_no_changes();
-        }
-
-        if FeatureFlag::DiffSetAsContext.is_enabled() && has_changes {
-            items.push(
-                MenuItemFields::new("Add diff set as context")
-                    .with_icon(Icon::Paperclip)
-                    .with_on_select_action(CodeReviewAction::AddDiffSetAsContext(DiffSetScope::All))
-                    .into_item(),
-            );
-        }
-
-        let (comment_label, comment_icon) = if self.get_existing_diffset_comment(ctx).is_some() {
-            ("Show saved comment", Icon::MessageText)
-        } else {
-            ("Add comment", Icon::MessagePlusSquare)
-        };
-
-        items.push(
-            MenuItemFields::new(comment_label)
-                .with_icon(comment_icon)
-                .with_on_select_action(CodeReviewAction::OpenCommentComposerFromHeader)
-                .into_item(),
-        );
-
-        items
-    }
-
-    /// New menu items — individually gated, includes discard and AI check.
-    fn header_menu_items_new(
-        &self,
-        ctx: &mut ViewContext<Self>,
-    ) -> Vec<MenuItem<CodeReviewAction>> {
+    fn header_menu_items(&self) -> Vec<MenuItem<CodeReviewAction>> {
         let mut items = Vec::new();
 
         let has_changes = matches!(self.state(), CodeReviewViewState::Loaded(loaded) if !loaded.to_diff_stats().has_no_changes());
 
-        let is_ai_enabled = AISettings::as_ref(ctx).is_any_ai_enabled(ctx);
-        if is_ai_enabled && FeatureFlag::DiffSetAsContext.is_enabled() && has_changes {
-            items.push(
-                MenuItemFields::new("Add diff set as context")
-                    .with_icon(Icon::Paperclip)
-                    .with_on_select_action(CodeReviewAction::AddDiffSetAsContext(DiffSetScope::All))
-                    .into_item(),
-            );
-        }
-
-        if FeatureFlag::FileAndDiffSetComments.is_enabled() && has_changes {
-            let (comment_label, comment_icon) = if self.get_existing_diffset_comment(ctx).is_some()
-            {
-                ("Show saved comment", Icon::MessageText)
-            } else {
-                ("Add comment", Icon::MessagePlusSquare)
-            };
-
-            items.push(
-                MenuItemFields::new(comment_label)
-                    .with_icon(comment_icon)
-                    .with_on_select_action(CodeReviewAction::OpenCommentComposerFromHeader)
-                    .into_item(),
-            );
-        }
-
-        if FeatureFlag::DiscardPerFileAndAllChanges.is_enabled() && has_changes {
+        if FeatureFlag::DiscardPerFileAndAllChanges.is_enabled()
+            && FeatureFlag::GitOperationsInCodeReview.is_enabled()
+            && has_changes
+        {
             items.push(
                 MenuItemFields::new("Discard all")
                     .with_icon(Icon::ReverseLeft)
@@ -7028,31 +5220,6 @@ impl View for CodeReviewView {
             .with_child(content_with_handler)
             .with_constrain_absolute_children();
 
-        // Pane-level comment composer overlay, anchored to the header position.
-        if let Some(composer) = &self.comment_composer {
-            let editor = ChildView::new(composer).finish();
-            let styled_composer = Container::new(
-                ConstrainedBox::new(editor)
-                    .with_max_width(DEFAULT_COMMENT_MAX_WIDTH)
-                    .with_max_height(260.)
-                    .finish(),
-            )
-            .with_margin_left(32.)
-            .with_margin_right(32.)
-            .finish();
-
-            stack.add_positioned_child(
-                styled_composer,
-                OffsetPositioning::offset_from_save_position_element(
-                    self.header_position_id.as_str(),
-                    vec2f(0., -40.),
-                    PositionedElementOffsetBounds::ParentByPosition,
-                    PositionedElementAnchor::BottomRight,
-                    ChildAnchor::TopRight,
-                ),
-            );
-        }
-
         // Header dropdown menu is rendered inline with the header button in CodeReviewHeader
 
         if self.find_model.as_ref(ctx).is_find_bar_open() {
@@ -7103,15 +5270,13 @@ impl View for CodeReviewView {
 
         // Suppress pane-level shortcuts (e.g. `F`) when a descendant text editor
         // is focused; otherwise the binding fires before the editor receives
-        // the keystroke as text input. Covers the three text-input surfaces in
-        // this pane: diff editor (`CodeEditorView`), comment composers
-        // (`RichTextEditorView`), and the find bar (`EditorView`).
+        // the keystroke as text input. Covers the text-input surfaces in
+        // this pane: diff editor (`CodeEditorView`) and the find bar
+        // (`EditorView`).
         let editor_focused = ctx
             .focused_view_id(self.window_id)
             .and_then(|view_id| ctx.view_name(self.window_id, view_id))
-            .is_some_and(|name| {
-                matches!(name, "EditorView" | "RichTextEditorView" | "CodeEditorView")
-            });
+            .is_some_and(|name| matches!(name, "EditorView" | "CodeEditorView"));
         if !editor_focused {
             context.set.insert("CodeReviewView_NotEditing");
         }
@@ -7292,7 +5457,7 @@ impl TypedActionView for CodeReviewView {
             }
             CodeReviewAction::OpenHeaderMenu => {
                 // Header dropdown: build items and toggle the menu open/closed.
-                let items = self.header_menu_items(ctx);
+                let items = self.header_menu_items();
                 if items.is_empty() {
                     return;
                 }
@@ -7313,11 +5478,6 @@ impl TypedActionView for CodeReviewView {
                 }
                 self.update_header_dropdown_active_state(ctx);
                 ctx.notify();
-            }
-            CodeReviewAction::OpenCommentComposerFromHeader => {
-                // Show the review comment composer overlay if it's not already open.
-                let existing_comment = self.get_existing_diffset_comment(ctx);
-                self.open_review_comment_composer(existing_comment, ctx);
             }
             CodeReviewAction::EmitPaneEvent(event) => {
                 ctx.emit(CodeReviewViewEvent::Pane(event.clone()));
@@ -7437,9 +5597,6 @@ impl TypedActionView for CodeReviewView {
                     ctx.notify();
                 }
             }
-            CodeReviewAction::AddDiffSetAsContext(scope) => {
-                self.insert_diff_as_context(scope.clone(), ctx);
-            }
             CodeReviewAction::CopyFilePath(path) => {
                 if let Some(repo_path) = self.repo_path() {
                     let absolute_path = repo_path.join(path);
@@ -7455,13 +5612,6 @@ impl TypedActionView for CodeReviewView {
                 if let Some(terminal_view) = self.focused_terminal(ctx) {
                     terminal_view.update(ctx, |terminal, ctx| {
                         terminal.handle_action(&TerminalAction::PickRepoToOpen, ctx);
-                    });
-                }
-            }
-            CodeReviewAction::InitProjectForCurrentDirectory => {
-                if let Some(terminal_view) = self.focused_terminal(ctx) {
-                    terminal_view.update(ctx, |terminal, ctx| {
-                        terminal.handle_action(&TerminalAction::InitProject, ctx);
                     });
                 }
             }
@@ -7652,26 +5802,6 @@ impl BackingView for CodeReviewView {
             },
         );
         self.focus_handle = Some(focus_handle);
-    }
-}
-
-#[derive(Debug)]
-struct ShowCommentEditor {
-    comment_list_save_position_id: String,
-    window_id: WindowId,
-}
-
-impl ShowCommentEditorProvider for ShowCommentEditor {
-    fn should_show_comment_editor(&self, editor_line_location: RectF, app: &AppContext) -> bool {
-        let Some(comment_list_view_position) = app.element_position_by_id_at_last_frame(
-            self.window_id,
-            &self.comment_list_save_position_id,
-        ) else {
-            return false;
-        };
-
-        comment_list_view_position.contains_point(editor_line_location.upper_right())
-            || comment_list_view_position.contains_point(editor_line_location.lower_left())
     }
 }
 

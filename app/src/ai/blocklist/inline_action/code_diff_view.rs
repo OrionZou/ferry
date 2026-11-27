@@ -73,6 +73,7 @@ use crate::ai::skills::{
 use crate::code::diff_viewer::{DiffViewer, DisplayMode};
 use crate::code::editor::view::{CodeEditorEvent, CodeEditorRenderOptions, CodeEditorView};
 use crate::code::editor::{add_color, remove_color};
+pub use crate::code::inline_diff::DiffSessionType;
 use crate::code::inline_diff::{InlineDiffView, InlineDiffViewEvent};
 use crate::code::DiffResult;
 use crate::code_review::telemetry_event::CodeReviewPaneEntrypoint;
@@ -439,13 +440,6 @@ enum AcceptSelection {
     Only,
     AndAutoExecute,
     AndContinueWithAgent,
-}
-
-/// Whether a code diff targets the local filesystem or a remote host.
-#[derive(Clone, Debug)]
-pub enum DiffSessionType {
-    Local,
-    Remote(HostId),
 }
 
 #[derive(Clone)]

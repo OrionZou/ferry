@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use warpui::{AppContext, Entity, SingletonEntity};
 
-use crate::ai::persisted_workspace::PersistedWorkspace;
+use crate::code::persisted_workspace::PersistedWorkspace;
 use crate::search::data_source::{Query, QueryResult};
 use crate::search::mixer::{AsyncDataSource, BoxFuture, DataSourceRunErrorWrapper};
 use crate::terminal::input::repos::AcceptRepo;

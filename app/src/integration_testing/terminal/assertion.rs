@@ -8,7 +8,8 @@ use warpui::windowing::WindowManager;
 use warpui::{async_assert, async_assert_eq, App, SingletonEntity, ViewHandle, WindowId};
 
 use super::util::ExpectedOutput;
-use crate::ai::blocklist::agent_view::AgentViewState;
+// Block-list queries on the terminal model still take the agent view state.
+pub use crate::ai::blocklist::agent_view::AgentViewState;
 use crate::integration_testing::view_getters::{
     single_input_view_for_tab, single_terminal_view, single_terminal_view_for_tab, terminal_view,
 };

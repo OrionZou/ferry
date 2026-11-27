@@ -213,13 +213,13 @@ impl ConversationEndedTombstoneView {
 
         #[cfg(not(target_family = "wasm"))]
         let continue_locally_button = match tombstone_cta {
-            Some(TombstoneCta::ContinueLocally { conversation_id }) => {
+            Some(TombstoneCta::ContinueLocally { .. }) => {
                 Some(ctx.add_typed_action_view(move |_| {
                     ActionButton::new("Continue locally", PrimaryTheme)
                         .with_tooltip("Fork this conversation locally")
                         .on_click(move |ctx| {
                             ctx.dispatch_typed_action(
-                                ConversationEndedTombstoneAction::ContinueLocally(conversation_id),
+                                ConversationEndedTombstoneAction::ContinueLocally,
                             );
                         })
                 }))
@@ -551,7 +551,7 @@ pub enum ConversationEndedTombstoneAction {
         task_id: AmbientAgentTaskId,
     },
     #[cfg(not(target_family = "wasm"))]
-    ContinueLocally(AIConversationId),
+    ContinueLocally,
     #[cfg(target_family = "wasm")]
     OpenInWarp(AIConversationId),
 }
@@ -643,14 +643,11 @@ impl TypedActionView for ConversationEndedTombstoneView {
                 ctx.emit(ConversationEndedTombstoneEvent::ContinueInCloud { task_id: *task_id });
             }
             #[cfg(not(target_family = "wasm"))]
-            ConversationEndedTombstoneAction::ContinueLocally(conversation_id) => {
+            ConversationEndedTombstoneAction::ContinueLocally => {
                 send_telemetry_from_ctx!(
                     AgentManagementTelemetryEvent::TombstoneContinueLocally,
                     ctx
                 );
-                ctx.dispatch_typed_action(&WorkspaceAction::ContinueConversationLocally {
-                    conversation_id: *conversation_id,
-                });
             }
             #[cfg(target_family = "wasm")]
             ConversationEndedTombstoneAction::OpenInWarp(conversation_id) => {

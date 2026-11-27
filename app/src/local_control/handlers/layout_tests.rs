@@ -1,5 +1,5 @@
 use ::local_control::protocol::TargetSelector;
-use ::local_control::InstanceId;
+use ::local_control::{ErrorCode, InstanceId};
 use warpui::App;
 
 use super::create_tab;
@@ -37,5 +37,42 @@ fn tab_create_handler_adds_and_activates_terminal_tab() {
         assert_eq!(response["tab"]["count"], previous_count + 1);
         assert_eq!(response["tab"]["active_index"], previous_count);
         assert!(response["tab"]["id"].is_string());
+    });
+}
+
+/// Agent and cloud-agent tabs no longer exist. An older client that still asks for one gets a
+/// structured `unsupported_action` error, and no tab is created.
+#[test]
+fn tab_create_handler_rejects_removed_agent_tab_types() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+        let previous_count = workspace.read(&app, |workspace, _| workspace.tab_count());
+        let bridge = app.add_singleton_model(LocalControlBridge::new);
+        let instance_id = InstanceId("inst_test".to_owned());
+
+        for params in [
+            serde_json::json!({ "tab_type": "agent" }),
+            serde_json::json!({ "tab_type": "cloud_agent" }),
+            serde_json::json!({ "tab_type": "agent", "shell": "zsh" }),
+            serde_json::json!({ "tab_type": "cloud_agent", "shell": "zsh" }),
+        ] {
+            let error = bridge.update(&mut app, |bridge, ctx| {
+                bridge.set_instance_id(instance_id.clone());
+                create_tab(
+                    &Some(instance_id.clone()),
+                    &params,
+                    &TargetSelector::default(),
+                    ctx,
+                )
+                .expect_err("removed tab types are rejected")
+            });
+            assert_eq!(error.code, ErrorCode::UnsupportedAction, "{params}");
+            assert!(error.message.contains("tab.create"), "{}", error.message);
+        }
+
+        workspace.read(&app, |workspace, _| {
+            assert_eq!(workspace.tab_count(), previous_count);
+        });
     });
 }

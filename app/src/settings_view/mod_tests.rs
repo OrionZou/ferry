@@ -5,91 +5,18 @@ use super::*;
 // ── SettingsSection classification ──────────────────────────────────────────
 
 #[test]
-fn ai_subpages_are_identified() {
-    assert!(SettingsSection::WarpAgent.is_ai_subpage());
-    assert!(SettingsSection::AgentProfiles.is_ai_subpage());
-    assert!(SettingsSection::AgentMCPServers.is_ai_subpage());
-    assert!(SettingsSection::Knowledge.is_ai_subpage());
-    assert!(SettingsSection::ThirdPartyCLIAgents.is_ai_subpage());
-
-    assert!(!SettingsSection::AI.is_ai_subpage());
-    assert!(!SettingsSection::Account.is_ai_subpage());
-    assert!(!SettingsSection::CodeIndexing.is_ai_subpage());
-}
-
-#[test]
 fn code_subpages_are_identified() {
-    assert!(SettingsSection::CodeIndexing.is_code_subpage());
     assert!(SettingsSection::EditorAndCodeReview.is_code_subpage());
+    assert!(SettingsSection::EditorAndCodeReview.is_subpage());
 
     assert!(!SettingsSection::Code.is_code_subpage());
-    assert!(!SettingsSection::WarpAgent.is_code_subpage());
-}
-
-#[test]
-fn cloud_platform_subpages_are_identified() {
-    assert!(SettingsSection::CloudEnvironments.is_cloud_platform_subpage());
-    assert!(SettingsSection::OzCloudAPIKeys.is_cloud_platform_subpage());
-
-    assert!(!SettingsSection::Account.is_cloud_platform_subpage());
-    assert!(!SettingsSection::WarpAgent.is_cloud_platform_subpage());
-}
-
-#[test]
-fn is_subpage_covers_all_umbrella_types() {
-    // All subpages under any umbrella should return true.
-    for section in SettingsSection::ai_subpages() {
-        assert!(section.is_subpage(), "{section:?} should be a subpage");
-    }
-    assert!(SettingsSection::CodeIndexing.is_subpage());
-    assert!(SettingsSection::EditorAndCodeReview.is_subpage());
-    assert!(SettingsSection::CloudEnvironments.is_subpage());
-    assert!(SettingsSection::OzCloudAPIKeys.is_subpage());
-
-    // Top-level pages should not be subpages.
-    assert!(!SettingsSection::Account.is_subpage());
-    assert!(!SettingsSection::AI.is_subpage());
     assert!(!SettingsSection::Code.is_subpage());
-    assert!(!SettingsSection::Privacy.is_subpage());
-}
-
-// ── parent_page_section mapping ─────────────────────────────────────────────
-
-#[test]
-fn ai_subpages_map_to_ai_backing_page() {
-    assert_eq!(
-        SettingsSection::WarpAgent.parent_page_section(),
-        SettingsSection::AI
-    );
-    assert_eq!(
-        SettingsSection::AgentProfiles.parent_page_section(),
-        SettingsSection::AI
-    );
-    assert_eq!(
-        SettingsSection::Knowledge.parent_page_section(),
-        SettingsSection::AI
-    );
-    assert_eq!(
-        SettingsSection::ThirdPartyCLIAgents.parent_page_section(),
-        SettingsSection::AI
-    );
-}
-
-#[test]
-fn agent_mcp_servers_maps_to_mcp_servers_page() {
-    // AgentMCPServers renders the standalone MCPServers page, not the AI page.
-    assert_eq!(
-        SettingsSection::AgentMCPServers.parent_page_section(),
-        SettingsSection::MCPServers
-    );
+    assert!(!SettingsSection::Account.is_subpage());
+    assert!(!SettingsSection::Appearance.is_subpage());
 }
 
 #[test]
 fn code_subpages_map_to_code_backing_page() {
-    assert_eq!(
-        SettingsSection::CodeIndexing.parent_page_section(),
-        SettingsSection::Code
-    );
     assert_eq!(
         SettingsSection::EditorAndCodeReview.parent_page_section(),
         SettingsSection::Code
@@ -97,51 +24,26 @@ fn code_subpages_map_to_code_backing_page() {
 }
 
 #[test]
-fn cloud_platform_subpages_map_to_their_backing_pages() {
-    assert_eq!(
-        SettingsSection::CloudEnvironments.parent_page_section(),
-        SettingsSection::CloudEnvironments
-    );
-    assert_eq!(
-        SettingsSection::OzCloudAPIKeys.parent_page_section(),
-        SettingsSection::OzCloudAPIKeys
-    );
-}
-
-#[test]
 fn non_subpage_sections_map_to_themselves() {
-    assert_eq!(
-        SettingsSection::Account.parent_page_section(),
-        SettingsSection::Account
-    );
-    assert_eq!(
-        SettingsSection::AI.parent_page_section(),
-        SettingsSection::AI
-    );
-    assert_eq!(
-        SettingsSection::Privacy.parent_page_section(),
-        SettingsSection::Privacy
-    );
-}
-
-// ── ai_subpages list ────────────────────────────────────────────────────────
-
-#[test]
-fn ai_subpages_list_contains_all_ai_subpage_variants() {
-    let subpages = SettingsSection::ai_subpages();
-    assert!(subpages.contains(&SettingsSection::WarpAgent));
-    assert!(subpages.contains(&SettingsSection::AgentProfiles));
-    assert!(subpages.contains(&SettingsSection::AgentMCPServers));
-    assert!(subpages.contains(&SettingsSection::Knowledge));
-    assert!(subpages.contains(&SettingsSection::ThirdPartyCLIAgents));
+    for section in [
+        SettingsSection::About,
+        SettingsSection::Account,
+        SettingsSection::Appearance,
+        SettingsSection::Features,
+        SettingsSection::Keybindings,
+        SettingsSection::Privacy,
+        SettingsSection::Teams,
+        SettingsSection::Code,
+    ] {
+        assert_eq!(section.parent_page_section(), section);
+    }
 }
 
 #[test]
-fn ai_subpages_list_does_not_contain_non_subpages() {
-    let subpages = SettingsSection::ai_subpages();
-    assert!(!subpages.contains(&SettingsSection::AI));
-    assert!(!subpages.contains(&SettingsSection::Account));
-    assert!(!subpages.contains(&SettingsSection::Code));
+fn code_subpages_list_contains_only_code_subpages() {
+    let subpages = SettingsSection::code_subpages();
+    assert_eq!(subpages, [SettingsSection::EditorAndCodeReview]);
+    assert!(subpages.iter().all(SettingsSection::is_code_subpage));
 }
 
 // ── MatchData behavior ──────────────────────────────────────────────────────
@@ -171,67 +73,80 @@ fn match_data_countable_zero_is_not_truthy() {
 
 #[test]
 fn subpage_display_names_are_correct() {
-    assert_eq!(SettingsSection::WarpAgent.to_string(), "Warp Agent");
-    assert_eq!(SettingsSection::AgentProfiles.to_string(), "Profiles");
-    assert_eq!(SettingsSection::AgentMCPServers.to_string(), "MCP servers");
-    assert_eq!(SettingsSection::Knowledge.to_string(), "Knowledge");
-    assert_eq!(
-        SettingsSection::ThirdPartyCLIAgents.to_string(),
-        "Third party CLI agents"
-    );
-    assert_eq!(
-        SettingsSection::CodeIndexing.to_string(),
-        "Indexing and projects"
-    );
     assert_eq!(
         SettingsSection::EditorAndCodeReview.to_string(),
         "Editor and Code Review"
-    );
-    assert_eq!(
-        SettingsSection::CloudEnvironments.to_string(),
-        "Environments"
-    );
-    assert_eq!(
-        SettingsSection::OzCloudAPIKeys.to_string(),
-        "Oz Cloud API Keys"
     );
 }
 
 #[test]
 fn subpage_from_str_parses_display_names() {
-    // Both the legacy "Oz" name and the new "Warp Agent" display name must
-    // resolve to SettingsSection::WarpAgent so existing deep links, persisted
-    // telemetry strings, and external callers continue to work after the
-    // user-facing rename (see specs/GH1063/product.md, Behavior #8).
-    assert_eq!(
-        SettingsSection::from_str("Oz"),
-        Ok(SettingsSection::WarpAgent)
-    );
-    assert_eq!(
-        SettingsSection::from_str("Warp Agent"),
-        Ok(SettingsSection::WarpAgent)
-    );
-    assert_eq!(
-        SettingsSection::from_str("Profiles"),
-        Ok(SettingsSection::AgentProfiles)
-    );
-    assert_eq!(
-        SettingsSection::from_str("Knowledge"),
-        Ok(SettingsSection::Knowledge)
-    );
-    assert_eq!(
-        SettingsSection::from_str("Indexing and projects"),
-        Ok(SettingsSection::CodeIndexing)
-    );
     assert_eq!(
         SettingsSection::from_str("Editor and Code Review"),
         Ok(SettingsSection::EditorAndCodeReview)
     );
     assert_eq!(
-        SettingsSection::from_str("Oz Cloud API Keys"),
-        Ok(SettingsSection::OzCloudAPIKeys)
+        SettingsSection::from_str("EditorAndCodeReview"),
+        Ok(SettingsSection::EditorAndCodeReview)
     );
 }
+
+// Saved state and deep links from older builds can name settings pages that no longer exist
+// (the AI, MCP, billing, environments and API key pages). Those names must be rejected rather
+// than panic, so that callers fall back to the default page.
+#[test]
+fn removed_sections_do_not_parse_and_fall_back_to_the_default_page() {
+    for removed in [
+        "AI",
+        "Oz",
+        "Warp Agent",
+        "Profiles",
+        "AgentProfiles",
+        "MCP Servers",
+        "MCP servers",
+        "AgentMCPServers",
+        "Knowledge",
+        "Third party CLI agents",
+        "ThirdPartyCLIAgents",
+        "Billing and usage",
+        "Indexing and projects",
+        "CodeIndexing",
+        "CloudEnvironments",
+        "Oz Cloud API Keys",
+        "OzCloudAPIKeys",
+    ] {
+        assert_eq!(SettingsSection::from_str(removed), Err(()), "{removed}");
+        assert_eq!(
+            SettingsSection::from_str(removed).ok().unwrap_or_default(),
+            SettingsSection::Appearance,
+            "{removed}"
+        );
+    }
+}
+
+#[test]
+fn code_backing_section_resolves_to_its_only_subpage() {
+    assert_eq!(SettingsSection::from_str("Code"), Ok(SettingsSection::Code));
+    assert_eq!(
+        SettingsSection::Code.parent_page_section(),
+        SettingsSection::Code
+    );
+}
+
+// The umbrella and search-filter logic below is generic over sections, so these tests group
+// arbitrary sections into umbrellas with several subpages to exercise it. The first umbrella
+// starts with a real subpage (`EditorAndCodeReview`, backed by the `Code` page); the other
+// sections stand in for subpages and are backed by their own pages.
+const FIRST_UMBRELLA: &[SettingsSection] = &[
+    SettingsSection::EditorAndCodeReview,
+    SettingsSection::Features,
+    SettingsSection::Keybindings,
+    SettingsSection::Privacy,
+    SettingsSection::Scripting,
+];
+const SECOND_UMBRELLA: &[SettingsSection] =
+    &[SettingsSection::SharedBlocks, SettingsSection::WarpDrive];
+const THIRD_UMBRELLA: &[SettingsSection] = &[SettingsSection::Warpify, SettingsSection::About];
 
 // ── Subpage search filter simulation ────────────────────────────────────────
 // These tests simulate the per-subpage search filtering logic used in
@@ -256,40 +171,40 @@ fn visible_subpages(
 }
 
 #[test]
-fn search_knowledge_shows_only_knowledge_subpage() {
-    // Simulate: searching "knowledge" matched the Knowledge subpage but not others.
+fn search_shows_only_the_matching_subpage() {
+    // Simulate: a search matched the Privacy subpage but not others.
     let mut filter = HashMap::new();
-    filter.insert(SettingsSection::WarpAgent, MatchData::Countable(0));
-    filter.insert(SettingsSection::AgentProfiles, MatchData::Countable(0));
-    filter.insert(SettingsSection::Knowledge, MatchData::Countable(1));
     filter.insert(
-        SettingsSection::ThirdPartyCLIAgents,
+        SettingsSection::EditorAndCodeReview,
         MatchData::Countable(0),
     );
+    filter.insert(SettingsSection::Features, MatchData::Countable(0));
+    filter.insert(SettingsSection::Privacy, MatchData::Countable(1));
+    filter.insert(SettingsSection::Scripting, MatchData::Countable(0));
 
-    let visible = visible_subpages(&filter, SettingsSection::ai_subpages());
+    let visible = visible_subpages(&filter, FIRST_UMBRELLA);
 
-    assert_eq!(visible, vec![SettingsSection::Knowledge]);
+    assert_eq!(visible, vec![SettingsSection::Privacy]);
 }
 
 #[test]
-fn search_agent_shows_profiles_and_cli_agents() {
-    // "agent" appears in both AgentProfiles and ThirdPartyCLIAgents search terms.
+fn search_can_match_several_subpages() {
+    // The query appears in both the Features and Scripting search terms.
     let mut filter = HashMap::new();
-    filter.insert(SettingsSection::WarpAgent, MatchData::Countable(0));
-    filter.insert(SettingsSection::AgentProfiles, MatchData::Countable(2));
-    filter.insert(SettingsSection::Knowledge, MatchData::Countable(0));
     filter.insert(
-        SettingsSection::ThirdPartyCLIAgents,
-        MatchData::Countable(1),
+        SettingsSection::EditorAndCodeReview,
+        MatchData::Countable(0),
     );
+    filter.insert(SettingsSection::Features, MatchData::Countable(2));
+    filter.insert(SettingsSection::Privacy, MatchData::Countable(0));
+    filter.insert(SettingsSection::Scripting, MatchData::Countable(1));
 
-    let visible = visible_subpages(&filter, SettingsSection::ai_subpages());
+    let visible = visible_subpages(&filter, FIRST_UMBRELLA);
 
-    assert!(visible.contains(&SettingsSection::AgentProfiles));
-    assert!(visible.contains(&SettingsSection::ThirdPartyCLIAgents));
-    assert!(!visible.contains(&SettingsSection::WarpAgent));
-    assert!(!visible.contains(&SettingsSection::Knowledge));
+    assert!(visible.contains(&SettingsSection::Features));
+    assert!(visible.contains(&SettingsSection::Scripting));
+    assert!(!visible.contains(&SettingsSection::EditorAndCodeReview));
+    assert!(!visible.contains(&SettingsSection::Privacy));
 }
 
 #[test]
@@ -298,7 +213,7 @@ fn empty_search_shows_no_subpages_in_filter() {
     // to their backing page visibility (Uncounted(true) by default).
     let filter: HashMap<SettingsSection, MatchData> = HashMap::new();
 
-    let visible = visible_subpages(&filter, SettingsSection::ai_subpages());
+    let visible = visible_subpages(&filter, FIRST_UMBRELLA);
 
     // No entries in filter means no subpage-specific filtering; all return false
     // from the filter map. The actual rendering code falls back to the backing
@@ -309,15 +224,15 @@ fn empty_search_shows_no_subpages_in_filter() {
 #[test]
 fn search_with_no_matches_hides_all_subpages() {
     let mut filter = HashMap::new();
-    filter.insert(SettingsSection::WarpAgent, MatchData::Countable(0));
-    filter.insert(SettingsSection::AgentProfiles, MatchData::Countable(0));
-    filter.insert(SettingsSection::Knowledge, MatchData::Countable(0));
     filter.insert(
-        SettingsSection::ThirdPartyCLIAgents,
+        SettingsSection::EditorAndCodeReview,
         MatchData::Countable(0),
     );
+    filter.insert(SettingsSection::Features, MatchData::Countable(0));
+    filter.insert(SettingsSection::Privacy, MatchData::Countable(0));
+    filter.insert(SettingsSection::Scripting, MatchData::Countable(0));
 
-    let visible = visible_subpages(&filter, SettingsSection::ai_subpages());
+    let visible = visible_subpages(&filter, FIRST_UMBRELLA);
 
     assert!(visible.is_empty());
 }
@@ -338,15 +253,15 @@ fn umbrella_visible(
 #[test]
 fn umbrella_hidden_when_no_subpages_match() {
     let mut filter = HashMap::new();
-    filter.insert(SettingsSection::WarpAgent, MatchData::Countable(0));
-    filter.insert(SettingsSection::AgentProfiles, MatchData::Countable(0));
-    filter.insert(SettingsSection::Knowledge, MatchData::Countable(0));
     filter.insert(
-        SettingsSection::ThirdPartyCLIAgents,
+        SettingsSection::EditorAndCodeReview,
         MatchData::Countable(0),
     );
+    filter.insert(SettingsSection::Features, MatchData::Countable(0));
+    filter.insert(SettingsSection::Privacy, MatchData::Countable(0));
+    filter.insert(SettingsSection::Scripting, MatchData::Countable(0));
 
-    assert!(!umbrella_visible(&filter, SettingsSection::ai_subpages()));
+    assert!(!umbrella_visible(&filter, FIRST_UMBRELLA));
 }
 
 // ── cycle_pages search filter ────────────────────────────────────────────────
@@ -372,34 +287,34 @@ fn section_passes_nav_filter(
 #[test]
 fn nav_filter_includes_matching_subpage_and_excludes_others() {
     let mut subpage_filter = HashMap::new();
-    subpage_filter.insert(SettingsSection::WarpAgent, MatchData::Countable(0));
-    subpage_filter.insert(SettingsSection::AgentProfiles, MatchData::Countable(0));
-    subpage_filter.insert(SettingsSection::Knowledge, MatchData::Countable(1));
     subpage_filter.insert(
-        SettingsSection::ThirdPartyCLIAgents,
+        SettingsSection::EditorAndCodeReview,
         MatchData::Countable(0),
     );
+    subpage_filter.insert(SettingsSection::Features, MatchData::Countable(0));
+    subpage_filter.insert(SettingsSection::Privacy, MatchData::Countable(1));
+    subpage_filter.insert(SettingsSection::Scripting, MatchData::Countable(0));
 
-    // No page-level filter entries needed since all AI subpages have subpage_filter entries.
+    // No page-level filter entries needed since all first-umbrella subpages have subpage_filter entries.
     let pages_filter: Vec<(SettingsSection, MatchData)> = vec![];
 
     assert!(!section_passes_nav_filter(
-        SettingsSection::WarpAgent,
+        SettingsSection::EditorAndCodeReview,
         &subpage_filter,
         &pages_filter
     ));
     assert!(!section_passes_nav_filter(
-        SettingsSection::AgentProfiles,
+        SettingsSection::Features,
         &subpage_filter,
         &pages_filter
     ));
     assert!(section_passes_nav_filter(
-        SettingsSection::Knowledge,
+        SettingsSection::Privacy,
         &subpage_filter,
         &pages_filter
     ));
     assert!(!section_passes_nav_filter(
-        SettingsSection::ThirdPartyCLIAgents,
+        SettingsSection::Scripting,
         &subpage_filter,
         &pages_filter
     ));
@@ -436,15 +351,15 @@ fn nav_filter_falls_back_to_pages_filter_for_top_level_pages() {
 #[test]
 fn umbrella_visible_when_any_subpage_matches() {
     let mut filter = HashMap::new();
-    filter.insert(SettingsSection::WarpAgent, MatchData::Countable(0));
-    filter.insert(SettingsSection::AgentProfiles, MatchData::Countable(0));
-    filter.insert(SettingsSection::Knowledge, MatchData::Countable(1));
     filter.insert(
-        SettingsSection::ThirdPartyCLIAgents,
+        SettingsSection::EditorAndCodeReview,
         MatchData::Countable(0),
     );
+    filter.insert(SettingsSection::Features, MatchData::Countable(0));
+    filter.insert(SettingsSection::Privacy, MatchData::Countable(1));
+    filter.insert(SettingsSection::Scripting, MatchData::Countable(0));
 
-    assert!(umbrella_visible(&filter, SettingsSection::ai_subpages()));
+    assert!(umbrella_visible(&filter, FIRST_UMBRELLA));
 }
 
 // ── Search auto-select simulation ───────────────────────────────────────────
@@ -489,75 +404,75 @@ fn first_visible_section(
 
 #[test]
 fn auto_select_jumps_away_from_filtered_out_subpage() {
-    // User is on Knowledge, searches "agent" which matches Profiles but not Knowledge.
+    // User is on Privacy, searches for something that matches Features but not Privacy.
     let mut filter = HashMap::new();
-    filter.insert(SettingsSection::WarpAgent, MatchData::Countable(0));
-    filter.insert(SettingsSection::AgentProfiles, MatchData::Countable(2));
-    filter.insert(SettingsSection::Knowledge, MatchData::Countable(0));
     filter.insert(
-        SettingsSection::ThirdPartyCLIAgents,
-        MatchData::Countable(1),
+        SettingsSection::EditorAndCodeReview,
+        MatchData::Countable(0),
     );
+    filter.insert(SettingsSection::Features, MatchData::Countable(2));
+    filter.insert(SettingsSection::Privacy, MatchData::Countable(0));
+    filter.insert(SettingsSection::Scripting, MatchData::Countable(1));
 
-    let current = SettingsSection::Knowledge;
+    let current = SettingsSection::Privacy;
     assert!(
         !is_current_visible(current, &filter, &[]),
-        "Knowledge should not be visible when it has 0 matches"
+        "Privacy should not be visible when it has 0 matches"
     );
 
-    // The nav order: Oz, Profiles, ..., Knowledge, ThirdPartyCLI
-    let nav_order = SettingsSection::ai_subpages();
+    // The nav order: EditorAndCodeReview, Features, ..., Privacy, Scripting
+    let nav_order = FIRST_UMBRELLA;
     let first = first_visible_section(nav_order, &filter, &[]);
     assert_eq!(
         first,
-        Some(SettingsSection::AgentProfiles),
+        Some(SettingsSection::Features),
         "Should auto-select Profiles as the first visible subpage"
     );
 }
 
 #[test]
 fn auto_select_stays_on_current_when_it_matches() {
-    // User is on Knowledge, searches "knowledge" which matches Knowledge.
+    // User is on Privacy, searches for something that matches Privacy.
     let mut filter = HashMap::new();
-    filter.insert(SettingsSection::WarpAgent, MatchData::Countable(0));
-    filter.insert(SettingsSection::AgentProfiles, MatchData::Countable(0));
-    filter.insert(SettingsSection::Knowledge, MatchData::Countable(1));
     filter.insert(
-        SettingsSection::ThirdPartyCLIAgents,
+        SettingsSection::EditorAndCodeReview,
         MatchData::Countable(0),
     );
+    filter.insert(SettingsSection::Features, MatchData::Countable(0));
+    filter.insert(SettingsSection::Privacy, MatchData::Countable(1));
+    filter.insert(SettingsSection::Scripting, MatchData::Countable(0));
 
-    let current = SettingsSection::Knowledge;
+    let current = SettingsSection::Privacy;
     assert!(
         is_current_visible(current, &filter, &[]),
-        "Knowledge should remain visible when it has matches"
+        "Privacy should remain visible when it has matches"
     );
 }
 
 #[test]
 fn auto_select_falls_back_to_top_level_page_when_no_subpages_match() {
-    // All AI subpages filtered out, but Account (top-level) is still visible.
+    // All first-umbrella subpages filtered out, but Account (top-level) is still visible.
     let mut filter = HashMap::new();
-    filter.insert(SettingsSection::WarpAgent, MatchData::Countable(0));
-    filter.insert(SettingsSection::AgentProfiles, MatchData::Countable(0));
-    filter.insert(SettingsSection::Knowledge, MatchData::Countable(0));
     filter.insert(
-        SettingsSection::ThirdPartyCLIAgents,
+        SettingsSection::EditorAndCodeReview,
         MatchData::Countable(0),
     );
+    filter.insert(SettingsSection::Features, MatchData::Countable(0));
+    filter.insert(SettingsSection::Privacy, MatchData::Countable(0));
+    filter.insert(SettingsSection::Scripting, MatchData::Countable(0));
 
     let pages_visible = vec![
         (SettingsSection::Account, true),
-        (SettingsSection::AI, false),
+        (SettingsSection::Code, false),
     ];
 
-    // Nav order includes top-level Account before the AI subpages.
+    // Nav order includes top-level Account before the first-umbrella subpages.
     let nav_order = vec![
         SettingsSection::Account,
-        SettingsSection::WarpAgent,
-        SettingsSection::AgentProfiles,
-        SettingsSection::Knowledge,
-        SettingsSection::ThirdPartyCLIAgents,
+        SettingsSection::EditorAndCodeReview,
+        SettingsSection::Features,
+        SettingsSection::Privacy,
+        SettingsSection::Scripting,
     ];
 
     let first = first_visible_section(&nav_order, &filter, &pages_visible);
@@ -569,38 +484,23 @@ fn auto_select_falls_back_to_top_level_page_when_no_subpages_match() {
 }
 
 #[test]
-fn auto_select_handles_standalone_subpage_via_backing_page() {
-    // AgentMCPServers has its own backing page (MCPServers), not in subpage_filter.
-    // It should be visible if its backing page is visible.
-    let filter = HashMap::new(); // no per-subpage entries for AgentMCPServers
-
-    let pages_visible = vec![
-        (SettingsSection::MCPServers, true),
-        (SettingsSection::AI, false),
-    ];
-
-    let current = SettingsSection::AgentMCPServers;
-    assert!(
-        is_current_visible(current, &filter, &pages_visible),
-        "AgentMCPServers should be visible via its MCPServers backing page"
-    );
-}
-
-#[test]
 fn auto_select_with_no_matches_anywhere() {
     let mut filter = HashMap::new();
-    filter.insert(SettingsSection::WarpAgent, MatchData::Countable(0));
-    filter.insert(SettingsSection::AgentProfiles, MatchData::Countable(0));
+    filter.insert(
+        SettingsSection::EditorAndCodeReview,
+        MatchData::Countable(0),
+    );
+    filter.insert(SettingsSection::Features, MatchData::Countable(0));
 
     let pages_visible = vec![
         (SettingsSection::Account, false),
-        (SettingsSection::AI, false),
+        (SettingsSection::Code, false),
     ];
 
     let nav_order = vec![
         SettingsSection::Account,
-        SettingsSection::WarpAgent,
-        SettingsSection::AgentProfiles,
+        SettingsSection::EditorAndCodeReview,
+        SettingsSection::Features,
     ];
 
     let first = first_visible_section(&nav_order, &filter, &pages_visible);
@@ -610,21 +510,6 @@ fn auto_select_with_no_matches_anywhere() {
     );
 }
 
-// ── Backward compatibility ──────────────────────────────────────────────────
-
-#[test]
-fn legacy_ai_section_maps_to_oz_default() {
-    // SettingsSection::AI should be treated as backward-compat and map to Oz
-    // via the code in set_and_refresh_current_page_internal.
-    // Here we just verify the parent_page_section is still AI (for page lookup).
-    assert_eq!(
-        SettingsSection::AI.parent_page_section(),
-        SettingsSection::AI
-    );
-    // And that AI is NOT itself a subpage.
-    assert!(!SettingsSection::AI.is_subpage());
-}
-
 // ── Collapsed umbrella nav-stop behavior ────────────────────────────────────
 // Verify that arrow-key navigation lands on a collapsed umbrella as a single
 // stop (and activates it by jumping to the first subpage, which auto-expands
@@ -632,24 +517,15 @@ fn legacy_ai_section_maps_to_oz_default() {
 
 use nav::{SettingsNavItem, SettingsUmbrella};
 
-/// Builds the nav-items layout used by `SettingsView::new`, matching the real
-/// sidebar ordering so tests exercise realistic nav orders.
+/// Builds a nav-items layout with top-level pages and several multi-subpage umbrellas,
+/// so tests exercise realistic nav orders.
 fn realistic_nav_items() -> Vec<SettingsNavItem> {
     vec![
         SettingsNavItem::Page(SettingsSection::Account),
-        SettingsNavItem::Umbrella(SettingsUmbrella::new(
-            "Agents",
-            SettingsSection::ai_subpages().to_vec(),
-        )),
-        SettingsNavItem::Page(SettingsSection::BillingAndUsage),
-        SettingsNavItem::Umbrella(SettingsUmbrella::new(
-            "Code",
-            SettingsSection::code_subpages().to_vec(),
-        )),
-        SettingsNavItem::Umbrella(SettingsUmbrella::new(
-            "Cloud platform",
-            SettingsSection::cloud_platform_subpages().to_vec(),
-        )),
+        SettingsNavItem::Umbrella(SettingsUmbrella::new("First", FIRST_UMBRELLA.to_vec())),
+        SettingsNavItem::Page(SettingsSection::Referrals),
+        SettingsNavItem::Umbrella(SettingsUmbrella::new("Second", SECOND_UMBRELLA.to_vec())),
+        SettingsNavItem::Umbrella(SettingsUmbrella::new("Third", THIRD_UMBRELLA.to_vec())),
         SettingsNavItem::Page(SettingsSection::Teams),
     ]
 }
@@ -669,8 +545,8 @@ fn collapsed_umbrella_is_a_single_nav_stop() {
     // All umbrellas default to collapsed.
     let stops = build_nav_stops(&nav_items, |_| true);
 
-    // Expect: Account, <Agents umbrella>, BillingAndUsage, <Code umbrella>,
-    // <Cloud platform umbrella>, Teams.
+    // Expect: Account, <first umbrella>, Referrals, <second umbrella>,
+    // <third umbrella>, Teams.
     assert_eq!(stops.len(), 6);
     assert!(matches!(
         stops[0],
@@ -680,28 +556,28 @@ fn collapsed_umbrella_is_a_single_nav_stop() {
         stops[1],
         NavStop::CollapsedUmbrella {
             nav_index: 1,
-            first_subpage: SettingsSection::WarpAgent,
-            last_subpage: SettingsSection::ThirdPartyCLIAgents,
+            first_subpage: SettingsSection::EditorAndCodeReview,
+            last_subpage: SettingsSection::Scripting,
         }
     ));
     assert!(matches!(
         stops[2],
-        NavStop::Section(SettingsSection::BillingAndUsage)
+        NavStop::Section(SettingsSection::Referrals)
     ));
     assert!(matches!(
         stops[3],
         NavStop::CollapsedUmbrella {
             nav_index: 3,
-            first_subpage: SettingsSection::CodeIndexing,
-            last_subpage: SettingsSection::EditorAndCodeReview,
+            first_subpage: SettingsSection::SharedBlocks,
+            last_subpage: SettingsSection::WarpDrive,
         }
     ));
     assert!(matches!(
         stops[4],
         NavStop::CollapsedUmbrella {
             nav_index: 4,
-            first_subpage: SettingsSection::CloudEnvironments,
-            last_subpage: SettingsSection::OzCloudAPIKeys,
+            first_subpage: SettingsSection::Warpify,
+            last_subpage: SettingsSection::About,
         }
     ));
     assert!(matches!(stops[5], NavStop::Section(SettingsSection::Teams)));
@@ -710,14 +586,14 @@ fn collapsed_umbrella_is_a_single_nav_stop() {
 #[test]
 fn expanded_umbrella_produces_section_stop_per_subpage() {
     let mut nav_items = realistic_nav_items();
-    // Expand the Agents umbrella so each of its subpages becomes a nav stop.
+    // Expand the first umbrella so each of its subpages becomes a nav stop.
     set_expanded(&mut nav_items, 1, true);
 
     let stops = build_nav_stops(&nav_items, |_| true);
 
-    // Expect: Account, WarpAgent, AgentProfiles, AgentMCPServers, Knowledge,
-    // ThirdPartyCLIAgents, BillingAndUsage, <Code umbrella>,
-    // <Cloud platform umbrella>, Teams.
+    // Expect: Account, EditorAndCodeReview, Features, Keybindings, Privacy,
+    // Scripting, Referrals, <second umbrella>,
+    // <third umbrella>, Teams.
     let sections: Vec<_> = stops
         .iter()
         .map(|s| match s {
@@ -729,12 +605,12 @@ fn expanded_umbrella_produces_section_stop_per_subpage() {
         sections,
         vec![
             "Account",
-            "WarpAgent",
-            "AgentProfiles",
-            "AgentMCPServers",
-            "Knowledge",
-            "ThirdPartyCLIAgents",
-            "BillingAndUsage",
+            "EditorAndCodeReview",
+            "Features",
+            "Keybindings",
+            "Privacy",
+            "Scripting",
+            "Referrals",
             "Umbrella@3",
             "Umbrella@4",
             "Teams",
@@ -749,16 +625,16 @@ fn collapsed_umbrella_with_filtered_subpages_uses_first_visible_subpage() {
     let nav_items = realistic_nav_items();
 
     let stops = build_nav_stops(&nav_items, |section| {
-        // Hide WarpAgent (first AI subpage); keep the rest.
-        section != SettingsSection::WarpAgent
+        // Hide EditorAndCodeReview (first first-umbrella subpage); keep the rest.
+        section != SettingsSection::EditorAndCodeReview
     });
 
-    let agents_stop = stops
+    let umbrella_stop = stops
         .iter()
         .find(|s| matches!(s, NavStop::CollapsedUmbrella { nav_index: 1, .. }))
-        .expect("Agents umbrella should still be a collapsed stop");
+        .expect("first umbrella should still be a collapsed stop");
 
-    match agents_stop {
+    match umbrella_stop {
         NavStop::CollapsedUmbrella {
             first_subpage,
             last_subpage,
@@ -766,13 +642,13 @@ fn collapsed_umbrella_with_filtered_subpages_uses_first_visible_subpage() {
         } => {
             assert_eq!(
                 *first_subpage,
-                SettingsSection::AgentProfiles,
-                "WarpAgent is hidden by the filter, so the first visible subpage is AgentProfiles"
+                SettingsSection::Features,
+                "EditorAndCodeReview is hidden by the filter, so the first visible subpage is Features"
             );
             assert_eq!(
                 *last_subpage,
-                SettingsSection::ThirdPartyCLIAgents,
-                "last_subpage is unaffected by hiding WarpAgent and should remain the last visible subpage"
+                SettingsSection::Scripting,
+                "last_subpage is unaffected by hiding EditorAndCodeReview and should remain the last visible subpage"
             );
         }
         _ => unreachable!(),
@@ -783,17 +659,17 @@ fn collapsed_umbrella_with_filtered_subpages_uses_first_visible_subpage() {
 fn umbrella_with_no_visible_subpages_is_skipped_entirely() {
     let nav_items = realistic_nav_items();
 
-    let stops = build_nav_stops(&nav_items, |section| !section.is_ai_subpage());
+    let stops = build_nav_stops(&nav_items, |section| !FIRST_UMBRELLA.contains(&section));
 
-    // The Agents umbrella's subpages are all AI subpages, so the entire
+    // The first umbrella's subpages are all first-umbrella subpages, so the entire
     // umbrella should be absent from the nav order.
     assert!(
         stops
             .iter()
             .all(|s| !matches!(s, NavStop::CollapsedUmbrella { nav_index: 1, .. })),
-        "Agents umbrella should not appear when none of its subpages are visible"
+        "first umbrella should not appear when none of its subpages are visible"
     );
-    // The still-visible Code / Cloud platform umbrellas remain as stops.
+    // The still-visible Code / third umbrellas remain as stops.
     assert!(stops
         .iter()
         .any(|s| matches!(s, NavStop::CollapsedUmbrella { nav_index: 3, .. })));
@@ -827,36 +703,36 @@ fn current_stop_index_matches_section_stop() {
     let nav_items = realistic_nav_items();
     let stops = build_nav_stops(&nav_items, |_| true);
 
-    let idx = current_stop_index(&stops, &nav_items, SettingsSection::BillingAndUsage);
+    let idx = current_stop_index(&stops, &nav_items, SettingsSection::Referrals);
     assert_eq!(idx, Some(2));
 }
 
 #[test]
 fn current_stop_index_maps_subpage_to_collapsed_umbrella() {
-    // Edge case: the user manually collapsed the Agents umbrella while still
+    // Edge case: the user manually collapsed the first umbrella while still
     // on one of its subpages. The collapsed umbrella should match as the
     // current stop so arrow-key cycling continues from the umbrella's position.
     let nav_items = realistic_nav_items();
     let stops = build_nav_stops(&nav_items, |_| true);
 
-    let idx = current_stop_index(&stops, &nav_items, SettingsSection::Knowledge);
+    let idx = current_stop_index(&stops, &nav_items, SettingsSection::Privacy);
     assert_eq!(
         idx,
         Some(1),
-        "Knowledge is under the collapsed Agents umbrella at nav_index 1"
+        "Privacy is under the collapsed first umbrella at nav_index 1"
     );
 }
 
 #[test]
 fn current_stop_index_returns_none_when_section_is_not_present() {
     let nav_items = realistic_nav_items();
-    // Filter out all AI subpages (and therefore the Agents umbrella) entirely.
-    let stops = build_nav_stops(&nav_items, |section| !section.is_ai_subpage());
+    // Filter out all first-umbrella subpages (and therefore the first umbrella) entirely.
+    let stops = build_nav_stops(&nav_items, |section| !FIRST_UMBRELLA.contains(&section));
 
-    // Knowledge isn't directly in stops, and no remaining collapsed umbrella
+    // Privacy isn't directly in stops, and no remaining collapsed umbrella
     // contains it, so current_stop_index should return None.
     assert_eq!(
-        current_stop_index(&stops, &nav_items, SettingsSection::Knowledge),
+        current_stop_index(&stops, &nav_items, SettingsSection::Privacy),
         None
     );
 }
@@ -908,130 +784,130 @@ fn simulate_cycle(
 }
 
 #[test]
-fn arrow_down_from_account_with_collapsed_agents_lands_on_first_subpage() {
+fn arrow_down_from_account_with_collapsed_umbrella_lands_on_first_subpage() {
     let nav_items = realistic_nav_items();
     let stops = build_nav_stops(&nav_items, |_| true);
 
-    // Pressing Down from Account should auto-expand Agents and select WarpAgent,
-    // not skip over to BillingAndUsage.
+    // Pressing Down from Account should auto-expand the first umbrella and select EditorAndCodeReview,
+    // not skip over to Referrals.
     let next = simulate_cycle(
         &nav_items,
         &stops,
         SettingsSection::Account,
         CycleDirection::Down,
     );
-    assert_eq!(next, SettingsSection::WarpAgent);
+    assert_eq!(next, SettingsSection::EditorAndCodeReview);
 }
 
 #[test]
-fn arrow_up_from_billing_and_usage_with_collapsed_agents_lands_on_last_subpage() {
+fn arrow_up_from_next_page_with_collapsed_umbrella_lands_on_last_subpage() {
     let nav_items = realistic_nav_items();
     let stops = build_nav_stops(&nav_items, |_| true);
 
-    // Pressing Up from BillingAndUsage should land on the collapsed Agents
-    // umbrella, which resolves to ThirdPartyCLIAgents (last visible subpage)
+    // Pressing Up from Referrals should land on the collapsed first umbrella
+    // umbrella, which resolves to Scripting (last visible subpage)
     // so the user continues moving in natural reading order rather than being
     // jumped back to the top of the umbrella.
     let next = simulate_cycle(
         &nav_items,
         &stops,
-        SettingsSection::BillingAndUsage,
+        SettingsSection::Referrals,
         CycleDirection::Up,
     );
-    assert_eq!(next, SettingsSection::ThirdPartyCLIAgents);
+    assert_eq!(next, SettingsSection::Scripting);
 }
 
 #[test]
 fn arrow_up_into_collapsed_umbrella_respects_search_filter_for_last_subpage() {
     let nav_items = realistic_nav_items();
-    // Hide the last two AI subpages; the last *visible* subpage of the
-    // still-collapsed Agents umbrella should be AgentMCPServers.
+    // Hide the last two first-umbrella subpages; the last *visible* subpage of the
+    // still-collapsed first umbrella should be Keybindings.
     let is_visible = |section: SettingsSection| {
         !matches!(
             section,
-            SettingsSection::Knowledge | SettingsSection::ThirdPartyCLIAgents
+            SettingsSection::Privacy | SettingsSection::Scripting
         )
     };
     let stops = build_nav_stops(&nav_items, is_visible);
 
-    // From BillingAndUsage, Up should land on the last *visible* AI subpage
-    // (AgentMCPServers), not on the filtered-out Knowledge/ThirdPartyCLIAgents
-    // or on the first subpage WarpAgent.
+    // From Referrals, Up should land on the last *visible* first-umbrella subpage
+    // (Keybindings), not on the filtered-out Privacy/Scripting
+    // or on the first subpage EditorAndCodeReview.
     let next = simulate_cycle(
         &nav_items,
         &stops,
-        SettingsSection::BillingAndUsage,
+        SettingsSection::Referrals,
         CycleDirection::Up,
     );
-    assert_eq!(next, SettingsSection::AgentMCPServers);
+    assert_eq!(next, SettingsSection::Keybindings);
 }
 
 #[test]
 fn arrow_down_from_expanded_last_subpage_leaves_umbrella() {
     let mut nav_items = realistic_nav_items();
-    set_expanded(&mut nav_items, 1, true); // expand Agents
+    set_expanded(&mut nav_items, 1, true); // expand the first umbrella
     let stops = build_nav_stops(&nav_items, |_| true);
 
-    // ThirdPartyCLIAgents is the last Agents subpage; Down should move to
-    // BillingAndUsage (the next top-level page in the nav order).
+    // Scripting is the last subpage of the first umbrella; Down should move to
+    // Referrals (the next top-level page in the nav order).
     let next = simulate_cycle(
         &nav_items,
         &stops,
-        SettingsSection::ThirdPartyCLIAgents,
+        SettingsSection::Scripting,
         CycleDirection::Down,
     );
-    assert_eq!(next, SettingsSection::BillingAndUsage);
+    assert_eq!(next, SettingsSection::Referrals);
 }
 
 #[test]
 fn arrow_down_across_adjacent_collapsed_umbrellas() {
     let nav_items = realistic_nav_items();
-    // Both Code and Cloud platform umbrellas are collapsed.
+    // Both Code and third umbrellas are collapsed.
     let stops = build_nav_stops(&nav_items, |_| true);
 
-    // From BillingAndUsage, Down should land on the first Code subpage
-    // (Code umbrella auto-expands).
+    // From Referrals, Down should land on the first Code subpage
+    // (second umbrella auto-expands).
     let next_after_billing = simulate_cycle(
         &nav_items,
         &stops,
-        SettingsSection::BillingAndUsage,
+        SettingsSection::Referrals,
         CycleDirection::Down,
     );
-    assert_eq!(next_after_billing, SettingsSection::CodeIndexing);
+    assert_eq!(next_after_billing, SettingsSection::SharedBlocks);
 
-    // From the Code umbrella stop (i.e. the user is "on" CodeIndexing which
+    // From the second umbrella stop (i.e. the user is "on" SharedBlocks which
     // maps back to the collapsed umbrella), pressing Down again should land
-    // on the Cloud platform umbrella's first subpage.
+    // on the third umbrella's first subpage.
     let next_after_code = simulate_cycle(
         &nav_items,
         &stops,
-        SettingsSection::CodeIndexing,
+        SettingsSection::SharedBlocks,
         CycleDirection::Down,
     );
-    assert_eq!(next_after_code, SettingsSection::CloudEnvironments);
+    assert_eq!(next_after_code, SettingsSection::Warpify);
 }
 
 #[test]
 fn arrow_down_collapsed_umbrella_respects_search_filter() {
     let nav_items = realistic_nav_items();
-    // Search filter hides WarpAgent and AgentProfiles so the first visible AI
-    // subpage is AgentMCPServers.
+    // Search filter hides EditorAndCodeReview and Features so the first visible
+    // subpage is Keybindings.
     let is_visible = |section: SettingsSection| {
         !matches!(
             section,
-            SettingsSection::WarpAgent | SettingsSection::AgentProfiles
+            SettingsSection::EditorAndCodeReview | SettingsSection::Features
         )
     };
     let stops = build_nav_stops(&nav_items, is_visible);
 
-    // From Account, Down should land on AgentMCPServers (first visible
-    // subpage of the still-collapsed Agents umbrella), not on WarpAgent /
-    // AgentProfiles.
+    // From Account, Down should land on Keybindings (first visible
+    // subpage of the still-collapsed first umbrella), not on EditorAndCodeReview /
+    // Features.
     let next = simulate_cycle(
         &nav_items,
         &stops,
         SettingsSection::Account,
         CycleDirection::Down,
     );
-    assert_eq!(next, SettingsSection::AgentMCPServers);
+    assert_eq!(next, SettingsSection::Keybindings);
 }

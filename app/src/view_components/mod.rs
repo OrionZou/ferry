@@ -1,7 +1,7 @@
 //! This module is meant to house the app's reusable Views
 
 pub mod action_button;
-mod agent_toast;
+pub(crate) mod action_icons;
 pub mod alert;
 pub mod callout_bubble;
 mod clickable_text_input;
@@ -14,15 +14,15 @@ pub mod dropdown;
 mod feature_popup;
 mod filterable_dropdown;
 pub mod find;
+pub(crate) mod inline_action_header;
+pub(crate) mod inline_action_icons;
 mod markdown_toggle_view;
 mod submittable_text_input;
 mod warning_box;
 
-pub use agent_toast::*;
 pub use alert::Alert;
 pub use clickable_text_input::*;
 pub use compact_dropdown::{CompactDropdown, CompactDropdownEvent, CompactDropdownItem};
-pub use copyable_text_field::*;
 pub use dismissible_toast::*;
 pub use dropdown::{Dropdown, DropdownAction, DropdownEvent, DropdownItem, DropdownItemAction};
 pub use feature_popup::*;

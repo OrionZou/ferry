@@ -903,3 +903,124 @@ directory = "~/a"
         panic!("Expected fallback PaneTemplate");
     }
 }
+
+// ── Legacy (removed) pane types ─────────────────────────────────────
+
+/// Tab configs written by older builds may name the removed `agent` and
+/// `cloud` pane types. The file must still load, and such panes open as
+/// plain terminal panes.
+#[test]
+fn test_legacy_agent_and_cloud_pane_types_load_as_terminal() {
+    let toml_str = r#"
+name = "Legacy"
+
+[[panes]]
+id = "root"
+split = "horizontal"
+children = ["agent", "cloud", "term"]
+
+[[panes]]
+id = "agent"
+type = "agent"
+directory = "/tmp/agent"
+commands = ["echo setup"]
+shell = "zsh"
+
+[[panes]]
+id = "cloud"
+type = "cloud"
+
+[[panes]]
+id = "term"
+type = "terminal"
+directory = "/tmp/term"
+is_focused = true
+"#;
+    let config: TabConfig = toml::from_str(toml_str).expect("legacy pane types should still parse");
+    assert_eq!(config.panes.len(), 4);
+    for pane in &config.panes[1..] {
+        assert_eq!(pane.pane_type, Some(TabConfigPaneType::Terminal));
+    }
+
+    let (_, template) = render_tab_config(&config, &HashMap::new(), None);
+    let PaneTemplateType::PaneBranchTemplate { panes, .. } = template else {
+        panic!("Expected a split layout");
+    };
+    assert_eq!(
+        panes,
+        vec![
+            PaneTemplateType::PaneTemplate {
+                cwd: "/tmp/agent".into(),
+                commands: vec!["echo setup".into()],
+                is_focused: Some(false),
+                shell: Some("zsh".to_string()),
+            },
+            PaneTemplateType::PaneTemplate {
+                cwd: "".into(),
+                commands: vec![],
+                is_focused: Some(false),
+                shell: None,
+            },
+            PaneTemplateType::PaneTemplate {
+                cwd: "/tmp/term".into(),
+                commands: vec![],
+                is_focused: Some(true),
+                shell: None,
+            },
+        ]
+    );
+}
+
+/// A single legacy agent pane (what the old "Built in agent" session type
+/// wrote to disk) opens as one focused terminal pane.
+#[test]
+fn test_legacy_single_agent_pane_renders_as_terminal() {
+    let toml_str = r#"
+name = "New tab: project"
+
+[[panes]]
+id = "main"
+type = "agent"
+directory = "/tmp/project"
+"#;
+    let config: TabConfig = toml::from_str(toml_str).expect("legacy agent pane should parse");
+    let (_, template) = render_tab_config(&config, &HashMap::new(), None);
+    assert_eq!(
+        template,
+        PaneTemplateType::PaneTemplate {
+            cwd: "/tmp/project".into(),
+            commands: vec![],
+            is_focused: Some(true),
+            shell: None,
+        }
+    );
+}
+
+/// Legacy pane types are normalized on write: re-saving never emits them.
+#[test]
+fn test_legacy_pane_types_serialize_as_terminal() {
+    let toml_str = r#"
+name = "Legacy"
+
+[[panes]]
+id = "main"
+type = "cloud"
+"#;
+    let config: TabConfig = toml::from_str(toml_str).expect("legacy cloud pane should parse");
+    let serialized = toml::to_string_pretty(&config).expect("should serialize");
+    assert!(serialized.contains(r#"type = "terminal""#));
+    assert!(!serialized.contains("cloud"));
+}
+
+/// An unknown pane type is still a parse error (only the removed names are tolerated).
+#[test]
+fn test_unknown_pane_type_is_rejected() {
+    let toml_str = r#"
+name = "Bad"
+
+[[panes]]
+id = "main"
+type = "browser"
+"#;
+    assert!(toml::from_str::<TabConfig>(toml_str).is_err());
+}

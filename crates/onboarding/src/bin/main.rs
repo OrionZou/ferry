@@ -2,16 +2,13 @@
 
 use std::borrow::Cow;
 
-use ai::LLMId;
 use anyhow::Result;
-use onboarding::slides::OnboardingModelInfo;
 use onboarding::{
-    AgentOnboardingEvent, AgentOnboardingView, MockTelemetryContextProvider, SelectedSettings,
+    MockTelemetryContextProvider, OnboardingView, OnboardingViewEvent, SelectedSettings,
 };
 use pathfinder_color::ColorU;
 use rust_embed::RustEmbed;
 use warp_core::ui::appearance::Appearance;
-use warp_core::ui::icons::Icon;
 use warp_core::ui::theme::{
     AnsiColor, AnsiColors, Details, Fill, Image, TerminalColors, WarpTheme,
 };
@@ -73,7 +70,7 @@ fn main() -> Result<()> {
 
 #[derive(Clone, Debug)]
 enum OnboardingMainState {
-    Onboarding(ViewHandle<AgentOnboardingView>),
+    Onboarding(ViewHandle<OnboardingView>),
     Finished(ViewHandle<FinishedOnboardingView>),
 }
 
@@ -84,40 +81,8 @@ struct OnboardingMainView {
 impl OnboardingMainView {
     fn new(ctx: &mut ViewContext<Self>) -> Self {
         let themes = [phenomenon(), dark_theme(), light_theme(), adeberry()];
-        let default_model_id = LLMId::from("auto");
-        let models = vec![
-            OnboardingModelInfo {
-                id: LLMId::from("auto"),
-                title: "Auto".to_string(),
-                icon: Icon::Oz,
-                is_default: true,
-            },
-            OnboardingModelInfo {
-                id: LLMId::from("claude-sonnet"),
-                title: "Claude Sonnet".to_string(),
-                icon: Icon::ClaudeLogo,
-                is_default: false,
-            },
-            OnboardingModelInfo {
-                id: LLMId::from("gpt-4o"),
-                title: "GPT-4o".to_string(),
-                icon: Icon::OpenAILogo,
-                is_default: false,
-            },
-        ];
-        let onboarding_view = ctx.add_typed_action_view(move |ctx| {
-            // agent_modality_enabled is false for demo purposes
-            AgentOnboardingView::new(
-                themes.clone(),
-                true,
-                models.clone(),
-                default_model_id.clone(),
-                false,
-                false,
-                onboarding::OnboardingAuthState::LoggedOut,
-                ctx,
-            )
-        });
+        let onboarding_view =
+            ctx.add_typed_action_view(move |ctx| OnboardingView::new(themes, true, ctx));
         onboarding_view.update(ctx, |view, ctx| {
             view.start_onboarding(ctx);
         });
@@ -132,11 +97,11 @@ impl OnboardingMainView {
 
     fn handle_onboarding_event(
         &mut self,
-        event: &AgentOnboardingEvent,
+        event: &OnboardingViewEvent,
         ctx: &mut ViewContext<Self>,
     ) {
         match event {
-            AgentOnboardingEvent::ThemeSelected { theme_name } => {
+            OnboardingViewEvent::ThemeSelected { theme_name } => {
                 let theme = match theme_name.as_str() {
                     "Phenomenon" => phenomenon(),
                     "Dark" => dark_theme(),
@@ -149,28 +114,22 @@ impl OnboardingMainView {
                     appearance.set_theme(theme, ctx);
                 });
             }
-            AgentOnboardingEvent::OnboardingCompleted(selected_settings) => {
+            OnboardingViewEvent::OnboardingCompleted(selected_settings) => {
                 let finished_view = ctx.add_typed_action_view(|_| {
                     FinishedOnboardingView::new(Some(selected_settings.clone()))
                 });
                 self.state = OnboardingMainState::Finished(finished_view);
                 ctx.notify();
             }
-            AgentOnboardingEvent::OnboardingSkipped => {
+            OnboardingViewEvent::OnboardingSkipped => {
                 let finished_view =
                     ctx.add_typed_action_view(|_| FinishedOnboardingView::new(None));
                 self.state = OnboardingMainState::Finished(finished_view);
                 ctx.notify();
             }
-            AgentOnboardingEvent::SyncWithOsToggled { .. }
-            | AgentOnboardingEvent::UpgradeRequested
-            | AgentOnboardingEvent::UpgradeCopyUrlRequested
-            | AgentOnboardingEvent::UpgradePasteTokenFromClipboardRequested
-            | AgentOnboardingEvent::LoginFromWelcomeRequested
-            | AgentOnboardingEvent::PrivacySettingsFromTerminalThemeSlideRequested
-            | AgentOnboardingEvent::AddApiKeyRequested
-            | AgentOnboardingEvent::AddCustomEndpointRequested
-            | AgentOnboardingEvent::AppBecameActive => {
+            OnboardingViewEvent::SyncWithOsToggled { .. }
+            | OnboardingViewEvent::LoginFromWelcomeRequested
+            | OnboardingViewEvent::PrivacySettingsRequested => {
                 // No-op in the standalone demo binary
             }
         }

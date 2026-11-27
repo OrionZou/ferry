@@ -7,11 +7,11 @@ use warpui::elements::{
 };
 use warpui::{Action, AppContext, Element, TypedActionView, View, ViewContext, ViewHandle};
 
-use crate::ai::blocklist::inline_action::inline_action_icons::icon_size;
 use crate::ui_components::icons::Icon;
 use crate::view_components::action_button::{
     ActionButton, ActionButtonTheme, AdjoinedSide, ButtonSize, KeystrokeSource,
 };
+use crate::view_components::inline_action_icons::icon_size;
 const BUTTON_MARGIN: f32 = 8.;
 
 // Size switch thresholds for responsive button behavior

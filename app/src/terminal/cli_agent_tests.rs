@@ -12,11 +12,11 @@ use super::{
     build_selection_substring_prompt, CLIAgent, UBER_TEAM_UID,
 };
 use crate::ai::agent::{AgentReviewCommentBatch, DiffSetHunk};
-use crate::code::buffer_location::LocalOrRemotePath;
-use crate::code::editor::line::EditorLineLocation;
-use crate::code_review::comments::{
+use crate::ai::review_comments::{
     AttachedReviewComment, AttachedReviewCommentTarget, CommentOrigin, LineDiffContent,
 };
+use crate::code::buffer_location::LocalOrRemotePath;
+use crate::code::editor::line::EditorLineLocation;
 use crate::server::ids::ServerId;
 use crate::server::server_api::team::MockTeamClient;
 use crate::server::server_api::workspace::MockWorkspaceClient;

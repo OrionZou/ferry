@@ -13,7 +13,7 @@ fn parses_typed_create_and_setting_list_params() {
         "tab",
         "create",
         "--type",
-        "agent",
+        "terminal",
         "--shell",
         "zsh",
         "--session",
@@ -23,7 +23,7 @@ fn parses_typed_create_and_setting_list_params() {
     let ControlCommand::Tab(TabCommand::Create(args)) = args.command else {
         panic!("expected tab create command");
     };
-    assert_eq!(args.tab_type, Some(CliTabType::Agent));
+    assert_eq!(args.tab_type, Some(CliTabType::Terminal));
     assert_eq!(args.shell.as_deref(), Some("zsh"));
     assert_eq!(args.target.session.as_deref(), Some("session_1"));
 
@@ -525,10 +525,6 @@ fn retained_action_examples() -> Vec<(ActionKind, Vec<&'static str>)> {
             vec!["warpctrl", "surface", "resource-center", "toggle"],
         ),
         (
-            ActionKind::SurfaceAiAssistantToggle,
-            vec!["warpctrl", "surface", "ai-assistant", "toggle"],
-        ),
-        (
             ActionKind::SurfaceCodeReviewOpen,
             vec!["warpctrl", "surface", "code-review", "open"],
         ),
@@ -670,9 +666,6 @@ fn parsed_action_kind(command: &ControlCommand) -> Option<ActionKind> {
             },
             SurfaceCommand::ResourceCenter(command) => match command {
                 SurfaceToggleCommand::Toggle(_) => Some(ActionKind::SurfaceResourceCenterToggle),
-            },
-            SurfaceCommand::AiAssistant(command) => match command {
-                SurfaceToggleCommand::Toggle(_) => Some(ActionKind::SurfaceAiAssistantToggle),
             },
             SurfaceCommand::CodeReview(command) => match command {
                 SurfaceOpenToggleCommand::Open(_) => Some(ActionKind::SurfaceCodeReviewOpen),

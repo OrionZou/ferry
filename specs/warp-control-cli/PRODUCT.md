@@ -161,7 +161,6 @@ All default-authorized.
 - `surface.warp_drive.open` — open the Warp Drive panel.
 - `surface.warp_drive.toggle` — toggle the Warp Drive panel.
 - `surface.resource_center.toggle` — toggle the resource center.
-- `surface.ai_assistant.toggle` — toggle the AI assistant panel.
 - `surface.code_review.open` — idempotently open code review when the target terminal has an active repository.
 - `surface.code_review.toggle` — toggle the code review panel.
 - `surface.project_explorer.open` — idempotently open the project explorer.

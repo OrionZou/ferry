@@ -2,6 +2,9 @@ use url::Url;
 
 use crate::ChannelState;
 
+/// Source query parameter value indicating auth was initiated from cloud agent setup.
+const CLOUD_SETUP_SOURCE: &str = "cloud_setup";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GithubAuthRedirectTarget {
     SettingsEnvironments,
@@ -119,7 +122,7 @@ fn build_next_url(
 
             if matches!(auth_source, AuthSource::CloudSetup) {
                 url.query_pairs_mut()
-                    .append_pair("source", crate::uri::CLOUD_SETUP_SOURCE);
+                    .append_pair("source", CLOUD_SETUP_SOURCE);
             }
 
             Some(url.to_string())
@@ -135,7 +138,7 @@ fn build_next_url(
                         let mut pairs = url.query_pairs_mut();
                         pairs.append_pair("oauth", "github");
                         if matches!(auth_source, AuthSource::CloudSetup) {
-                            pairs.append_pair("source", crate::uri::CLOUD_SETUP_SOURCE);
+                            pairs.append_pair("source", CLOUD_SETUP_SOURCE);
                         }
                     }
                 }

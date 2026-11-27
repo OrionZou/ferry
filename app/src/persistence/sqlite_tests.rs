@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ai::workspace::WorkspaceMetadata;
 use chrono::Utc;
 use cloud_object_persistence::to_cloud_object_permissions;
 use diesel::connection::SimpleConnection;
@@ -12,15 +11,17 @@ use warp_graphql::scalars::time::ServerTimestamp;
 
 use super::{
     app_database_file_path, database_file_path_for_scope, decode_path, deduplicate_events,
-    encode_path, get_all_codebase_index_metadata, read_sqlite_data, save_app_state,
-    save_codebase_index_metadata, setup_database, start_writer,
+    encode_path, get_all_codebase_index_metadata, is_removed_pane_kind, read_sqlite_data,
+    save_app_state, save_codebase_index_metadata, setup_database, start_writer,
 };
 use crate::app_state::{
-    AppState, CodePaneSnapShot, CodePaneTabSnapshot, LeafContents, LeafSnapshot, PaneNodeSnapshot,
-    TabGroupSnapshot, TabSnapshot, TerminalPaneSnapshot, WindowSnapshot,
+    AppState, BranchSnapshot, CodePaneSnapShot, CodePaneTabSnapshot, LeafContents, LeafSnapshot,
+    PaneFlex, PaneNodeSnapshot, SplitDirection, TabGroupSnapshot, TabSnapshot,
+    TerminalPaneSnapshot, WindowSnapshot,
 };
 use crate::cloud_object::{CloudObjectPermissions, Owner};
 use crate::code::editor_management::CodeSource;
+use crate::code::persisted_workspace::WorkspaceMetadata;
 use crate::notebooks::{CloudNotebook, CloudNotebookModel};
 use crate::persistence::model::ObjectPermissions;
 use crate::persistence::{BlockCompleted, ModelEvent, PersistenceScope};
@@ -110,7 +111,6 @@ fn sqlite_read_restores_app_state_and_codebase_metadata() {
         windows: vec![test_terminal_window_snapshot(false)],
         active_window_index: Some(0),
         block_lists: Default::default(),
-        running_mcp_servers: Default::default(),
     };
     save_app_state(&mut conn, &app_state).expect("app state should save");
 
@@ -147,24 +147,8 @@ fn sqlite_writer_reuses_codebase_index_metadata_events() {
     let restored = get_all_codebase_index_metadata(&mut conn).expect("metadata should load");
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0].path, metadata.path);
-
-    let writer = start_writer(conn, database_path.clone()).expect("writer should restart");
-    writer
-        .sender
-        .send(ModelEvent::DeleteCodebaseIndexMetadata {
-            repo_path: metadata.path,
-        })
-        .expect("delete event should send");
-    writer
-        .sender
-        .send(ModelEvent::Terminate)
-        .expect("terminate event should send");
-    writer.handle.join().expect("writer should terminate");
-
-    let mut conn = setup_database(&database_path).expect("database should reopen");
-    let restored = get_all_codebase_index_metadata(&mut conn).expect("metadata should load");
-    assert!(restored.is_empty());
 }
+
 #[test]
 fn test_deduplicate_snapshots() {
     let local_notebook = CloudNotebook::new_local(
@@ -192,19 +176,16 @@ fn test_deduplicate_snapshots() {
         active_window_index: Some(1),
         block_lists: Default::default(),
         windows: Default::default(),
-        running_mcp_servers: Default::default(),
     };
     let snapshot_2 = AppState {
         active_window_index: Some(2),
         block_lists: Default::default(),
         windows: Default::default(),
-        running_mcp_servers: Default::default(),
     };
     let snapshot_3 = AppState {
         active_window_index: Some(3),
         block_lists: Default::default(),
         windows: Default::default(),
-        running_mcp_servers: Default::default(),
     };
 
     let original_events = vec![
@@ -271,11 +252,6 @@ fn test_terminal_window_snapshot(vertical_tabs_panel_open: bool) -> WindowSnapsh
                     }),
                     is_active: true,
                     is_read_only: false,
-                    input_config: None,
-                    llm_model_override: None,
-                    active_profile_id: None,
-                    conversation_ids_to_restore: vec![],
-                    active_conversation_id: None,
                 }),
             }),
             default_directory_color: None,
@@ -310,7 +286,6 @@ fn test_sqlite_round_trips_vertical_tabs_panel_open() {
         ],
         active_window_index: Some(1),
         block_lists: Default::default(),
-        running_mcp_servers: Default::default(),
     };
 
     save_app_state(&mut conn, &app_state).expect("app state should save");
@@ -352,11 +327,6 @@ fn test_sqlite_round_trips_custom_vertical_tabs_title() {
                         }),
                         is_active: true,
                         is_read_only: false,
-                        input_config: None,
-                        llm_model_override: None,
-                        active_profile_id: None,
-                        conversation_ids_to_restore: vec![],
-                        active_conversation_id: None,
                     }),
                 }),
                 default_directory_color: None,
@@ -378,7 +348,6 @@ fn test_sqlite_round_trips_custom_vertical_tabs_title() {
         }],
         active_window_index: Some(0),
         block_lists: Default::default(),
-        running_mcp_servers: Default::default(),
     };
 
     save_app_state(&mut conn, &app_state).expect("app state should save");
@@ -450,7 +419,6 @@ fn test_sqlite_round_trips_code_pane_with_multiple_tabs() {
         }],
         active_window_index: Some(0),
         block_lists: Default::default(),
-        running_mcp_servers: Default::default(),
     };
 
     save_app_state(&mut conn, &app_state).expect("app state should save");
@@ -504,11 +472,6 @@ fn test_sqlite_round_trips_tab_groups() {
                 }),
                 is_active: true,
                 is_read_only: false,
-                input_config: None,
-                llm_model_override: None,
-                active_profile_id: None,
-                conversation_ids_to_restore: vec![],
-                active_conversation_id: None,
             }),
         }),
         default_directory_color: None,
@@ -531,11 +494,6 @@ fn test_sqlite_round_trips_tab_groups() {
                 }),
                 is_active: false,
                 is_read_only: false,
-                input_config: None,
-                llm_model_override: None,
-                active_profile_id: None,
-                conversation_ids_to_restore: vec![],
-                active_conversation_id: None,
             }),
         }),
         default_directory_color: None,
@@ -567,7 +525,6 @@ fn test_sqlite_round_trips_tab_groups() {
         }],
         active_window_index: Some(0),
         block_lists: Default::default(),
-        running_mcp_servers: Default::default(),
     };
 
     save_app_state(&mut conn, &app_state).expect("app state should save");
@@ -620,11 +577,6 @@ fn test_sqlite_round_trips_pinned_state() {
                 }),
                 is_active: true,
                 is_read_only: false,
-                input_config: None,
-                llm_model_override: None,
-                active_profile_id: None,
-                conversation_ids_to_restore: vec![],
-                active_conversation_id: None,
             }),
         }),
         default_directory_color: None,
@@ -647,11 +599,6 @@ fn test_sqlite_round_trips_pinned_state() {
                 }),
                 is_active: false,
                 is_read_only: false,
-                input_config: None,
-                llm_model_override: None,
-                active_profile_id: None,
-                conversation_ids_to_restore: vec![],
-                active_conversation_id: None,
             }),
         }),
         default_directory_color: None,
@@ -674,11 +621,6 @@ fn test_sqlite_round_trips_pinned_state() {
                 }),
                 is_active: false,
                 is_read_only: false,
-                input_config: None,
-                llm_model_override: None,
-                active_profile_id: None,
-                conversation_ids_to_restore: vec![],
-                active_conversation_id: None,
             }),
         }),
         default_directory_color: None,
@@ -719,7 +661,6 @@ fn test_sqlite_round_trips_pinned_state() {
         }],
         active_window_index: Some(0),
         block_lists: Default::default(),
-        running_mcp_servers: Default::default(),
     };
 
     save_app_state(&mut conn, &app_state).expect("app state should save");
@@ -851,7 +792,6 @@ fn test_sqlite_drops_too_small_bounds_on_save() {
         windows: vec![snapshot],
         active_window_index: Some(0),
         block_lists: Default::default(),
-        running_mcp_servers: Default::default(),
     };
 
     save_app_state(&mut conn, &app_state).expect("app state should save");
@@ -890,7 +830,6 @@ fn test_sqlite_drops_too_small_bounds_on_read() {
         windows: vec![test_terminal_window_snapshot(false)],
         active_window_index: Some(0),
         block_lists: Default::default(),
-        running_mcp_servers: Default::default(),
     };
     save_app_state(&mut conn, &app_state).expect("app state should save");
 
@@ -924,7 +863,6 @@ fn test_sqlite_ignores_left_panel_and_agent_management_state_from_older_builds()
         windows: vec![test_terminal_window_snapshot(true)],
         active_window_index: Some(0),
         block_lists: Default::default(),
-        running_mcp_servers: Default::default(),
     };
     save_app_state(&mut conn, &app_state).expect("app state should save");
 
@@ -952,4 +890,338 @@ fn test_sqlite_ignores_left_panel_and_agent_management_state_from_older_builds()
 
     // Saving again must not fail on the leftover columns either.
     save_app_state(&mut conn, &restored).expect("app state should save again");
+}
+
+// Older builds persisted panes for features that no longer exist (e.g. the execution profile
+// editor). Restoring must skip just those panes: a split keeps its remaining pane, and a tab
+// whose only pane is gone is dropped.
+#[test]
+fn test_sqlite_skips_panes_of_removed_kinds_from_older_builds() {
+    let tempdir = tempfile::tempdir().expect("tempdir should be created");
+    let database_path = tempdir.path().join("warp.sqlite");
+    let mut conn = setup_database(&database_path).expect("database should initialize");
+
+    let terminal_pane = |uuid: u8| {
+        let mut tab = test_terminal_window_snapshot(true).tabs.remove(0);
+        if let PaneNodeSnapshot::Leaf(LeafSnapshot {
+            contents: LeafContents::Terminal(terminal),
+            ..
+        }) = &mut tab.root
+        {
+            terminal.uuid = vec![uuid];
+        }
+        tab
+    };
+    let kept_pane = terminal_pane(1).root;
+    let mut split_tab = terminal_pane(1);
+    split_tab.root = PaneNodeSnapshot::Branch(BranchSnapshot {
+        direction: SplitDirection::Horizontal,
+        children: vec![
+            (PaneFlex(1.), kept_pane.clone()),
+            (PaneFlex(1.), terminal_pane(2).root),
+        ],
+    });
+    let mut window = test_terminal_window_snapshot(true);
+    window.tabs = vec![split_tab, terminal_pane(3)];
+
+    let app_state = AppState {
+        windows: vec![window],
+        active_window_index: Some(0),
+        block_lists: Default::default(),
+    };
+    save_app_state(&mut conn, &app_state).expect("app state should save");
+
+    // Turn the second pane of the split and the only pane of the second tab into panes of a
+    // removed kind, as an older build would have written them (such panes had no row in a
+    // per-kind table).
+    conn.batch_execute(
+        r#"DELETE FROM terminal_panes
+           WHERE id IN (
+               SELECT pane_node_id FROM pane_leaves ORDER BY pane_node_id DESC LIMIT 2
+           );
+           UPDATE pane_leaves
+           SET kind = 'execution_profile_editor'
+           WHERE pane_node_id IN (
+               SELECT pane_node_id FROM pane_leaves ORDER BY pane_node_id DESC LIMIT 2
+           );"#,
+    )
+    .expect("writing state from an older build should succeed");
+
+    let restored = read_sqlite_data(&mut conn, None)
+        .expect("app state should load")
+        .app_state;
+
+    assert_eq!(restored.windows.len(), 1);
+    let tabs = &restored.windows[0].tabs;
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0].root, kept_pane);
+}
+
+#[test]
+fn test_removed_pane_kinds_are_recognized() {
+    assert!(is_removed_pane_kind("execution_profile_editor"));
+    assert!(is_removed_pane_kind("mcp_server"));
+    assert!(is_removed_pane_kind("ai_memory"));
+    assert!(is_removed_pane_kind("ai_document"));
+    assert!(is_removed_pane_kind("ambient_agent"));
+    assert!(!is_removed_pane_kind("terminal"));
+    assert!(!is_removed_pane_kind("settings"));
+}
+
+// Older builds persisted cloud agent, plan and rules panes, each with a row in its own table.
+// Restoring must skip them without failing: a split keeps its remaining pane, a tab whose only
+// pane is gone is dropped, and other tabs are untouched. Saving afterwards clears the old rows.
+#[test]
+fn test_sqlite_skips_agent_panes_from_older_builds() {
+    use diesel::prelude::*;
+
+    use crate::persistence::schema::{ai_document_panes, ai_memory_panes, ambient_agent_panes};
+
+    let tempdir = tempfile::tempdir().expect("tempdir should be created");
+    let database_path = tempdir.path().join("warp.sqlite");
+    let mut conn = setup_database(&database_path).expect("database should initialize");
+
+    let terminal_pane = |uuid: u8| {
+        let mut tab = test_terminal_window_snapshot(true).tabs.remove(0);
+        if let PaneNodeSnapshot::Leaf(LeafSnapshot {
+            contents: LeafContents::Terminal(terminal),
+            ..
+        }) = &mut tab.root
+        {
+            terminal.uuid = vec![uuid];
+        }
+        tab
+    };
+    let kept_split_pane = terminal_pane(1).root;
+    let kept_tab_pane = terminal_pane(5).root;
+    let mut split_tab = terminal_pane(1);
+    split_tab.root = PaneNodeSnapshot::Branch(BranchSnapshot {
+        direction: SplitDirection::Horizontal,
+        children: vec![
+            (PaneFlex(1.), kept_split_pane.clone()),
+            (PaneFlex(1.), terminal_pane(2).root),
+        ],
+    });
+    let mut window = test_terminal_window_snapshot(true);
+    window.tabs = vec![
+        split_tab,
+        terminal_pane(3),
+        terminal_pane(4),
+        terminal_pane(5),
+    ];
+
+    let app_state = AppState {
+        windows: vec![window],
+        active_window_index: Some(0),
+        block_lists: Default::default(),
+    };
+    save_app_state(&mut conn, &app_state).expect("app state should save");
+
+    // Rewrite panes 2, 3 and 4 the way an older build stored a cloud agent pane, a plan pane
+    // and a rules pane.
+    conn.batch_execute(
+        r#"CREATE TEMP TABLE agent_panes AS
+               SELECT id, uuid FROM terminal_panes WHERE uuid IN (X'02', X'03', X'04');
+           DELETE FROM terminal_panes WHERE id IN (SELECT id FROM agent_panes);
+
+           UPDATE pane_leaves SET kind = 'ambient_agent'
+           WHERE pane_node_id = (SELECT id FROM agent_panes WHERE uuid = X'02');
+           INSERT INTO ambient_agent_panes (id, uuid, task_id)
+           SELECT id, uuid, '550e8400-e29b-41d4-a716-446655440000'
+           FROM agent_panes WHERE uuid = X'02';
+
+           UPDATE pane_leaves SET kind = 'ai_document'
+           WHERE pane_node_id = (SELECT id FROM agent_panes WHERE uuid = X'03');
+           INSERT INTO ai_document_panes (id, document_id, version, content, title)
+           SELECT id, '8c7f3c0a-4d5e-4f6a-9b1c-2d3e4f5a6b7c', 1, '# Plan', 'Plan'
+           FROM agent_panes WHERE uuid = X'03';
+
+           UPDATE pane_leaves SET kind = 'ai_memory'
+           WHERE pane_node_id = (SELECT id FROM agent_panes WHERE uuid = X'04');
+           INSERT INTO ai_memory_panes (id)
+           SELECT id FROM agent_panes WHERE uuid = X'04';"#,
+    )
+    .expect("writing state from an older build should succeed");
+
+    let restored = read_sqlite_data(&mut conn, None)
+        .expect("app state should load")
+        .app_state;
+
+    assert_eq!(restored.windows.len(), 1);
+    let tabs = &restored.windows[0].tabs;
+    assert_eq!(tabs.len(), 2);
+    assert_eq!(tabs[0].root, kept_split_pane);
+    assert_eq!(tabs[1].root, kept_tab_pane);
+
+    // Saving again must not fail on the leftover rows, and must clear them.
+    save_app_state(&mut conn, &restored).expect("app state should save again");
+    let ambient_agent_rows: i64 = ambient_agent_panes::table
+        .count()
+        .get_result(&mut conn)
+        .expect("ambient agent panes should be countable");
+    let ai_document_rows: i64 = ai_document_panes::table
+        .count()
+        .get_result(&mut conn)
+        .expect("AI document panes should be countable");
+    let ai_memory_rows: i64 = ai_memory_panes::table
+        .count()
+        .get_result(&mut conn)
+        .expect("AI memory panes should be countable");
+    assert_eq!(
+        (ambient_agent_rows, ai_document_rows, ai_memory_rows),
+        (0, 0, 0)
+    );
+}
+
+// Older builds stored agent state (input mode, model override, execution profile and the
+// conversations to restore) on terminal pane rows. Such a pane restores as a plain terminal
+// session, and the next save no longer writes those columns.
+#[test]
+fn test_sqlite_restores_terminal_pane_with_agent_state_as_plain_terminal() {
+    use diesel::prelude::*;
+
+    use crate::persistence::schema::terminal_panes;
+
+    let tempdir = tempfile::tempdir().expect("tempdir should be created");
+    let database_path = tempdir.path().join("warp.sqlite");
+    let mut conn = setup_database(&database_path).expect("database should initialize");
+
+    let app_state = AppState {
+        windows: vec![test_terminal_window_snapshot(true)],
+        active_window_index: Some(0),
+        block_lists: Default::default(),
+    };
+    save_app_state(&mut conn, &app_state).expect("app state should save");
+
+    conn.batch_execute(
+        r#"UPDATE terminal_panes
+           SET input_config = '{"input_type":"AI","is_locked":true}',
+               llm_model_override = '"some-model"',
+               active_profile_id = '{"ServerId":"abcdefghijklmnopqrstuv"}',
+               conversation_ids = '["550e8400-e29b-41d4-a716-446655440000","not a conversation id"]',
+               active_conversation_id = '550e8400-e29b-41d4-a716-446655440000';"#,
+    )
+    .expect("writing state from an older build should succeed");
+
+    let restored = read_sqlite_data(&mut conn, None)
+        .expect("app state should load")
+        .app_state;
+    assert_eq!(restored.windows.len(), 1);
+    assert_eq!(restored.windows[0].tabs.len(), 1);
+    assert_eq!(
+        restored.windows[0].tabs[0].root,
+        app_state.windows[0].tabs[0].root
+    );
+
+    save_app_state(&mut conn, &restored).expect("app state should save again");
+    type AgentColumns = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let agent_columns: AgentColumns = terminal_panes::table
+        .select((
+            terminal_panes::input_config,
+            terminal_panes::llm_model_override,
+            terminal_panes::active_profile_id,
+            terminal_panes::conversation_ids,
+            terminal_panes::active_conversation_id,
+        ))
+        .first(&mut conn)
+        .expect("terminal pane row should exist");
+    assert_eq!(agent_columns, (None, None, None, None, None));
+}
+
+// A code pane opened from an agent action stored a source that this build no longer knows.
+// It is read back without a source, which makes the pane group skip it on restore.
+#[test]
+fn test_sqlite_reads_code_pane_with_removed_source_without_a_source() {
+    let tempdir = tempfile::tempdir().expect("tempdir should be created");
+    let database_path = tempdir.path().join("warp.sqlite");
+    let mut conn = setup_database(&database_path).expect("database should initialize");
+
+    let mut window = test_terminal_window_snapshot(true);
+    window.tabs[0].root = PaneNodeSnapshot::Leaf(LeafSnapshot {
+        is_focused: true,
+        custom_vertical_tabs_title: None,
+        contents: LeafContents::Code(CodePaneSnapShot::Local {
+            tabs: vec![CodePaneTabSnapshot {
+                path: Some(PathBuf::from("/tmp/main.rs")),
+            }],
+            active_tab_index: 0,
+            source: Some(CodeSource::Finder {
+                path: PathBuf::from("/tmp/main.rs"),
+            }),
+        }),
+    });
+    let app_state = AppState {
+        windows: vec![window],
+        active_window_index: Some(0),
+        block_lists: Default::default(),
+    };
+    save_app_state(&mut conn, &app_state).expect("app state should save");
+
+    conn.batch_execute(r#"UPDATE code_panes SET source_data = '{"AIAction":{"id":"toolu_01"}}';"#)
+        .expect("writing state from an older build should succeed");
+
+    let restored = read_sqlite_data(&mut conn, None)
+        .expect("app state should load")
+        .app_state;
+    let PaneNodeSnapshot::Leaf(LeafSnapshot {
+        contents: LeafContents::Code(CodePaneSnapShot::Local { source, .. }),
+        ..
+    }) = &restored.windows[0].tabs[0].root
+    else {
+        panic!("the code pane should still be read");
+    };
+    assert_eq!(*source, None);
+}
+
+/// AI-only generic string objects (e.g. rules) persisted by older builds are dropped when cloud
+/// objects are loaded, while supported kinds are kept.
+#[test]
+fn test_ai_only_generic_string_objects_are_skipped_on_load() {
+    use crate::cloud_object::model::generic_string_model::GenericStringModel;
+    use crate::cloud_object::{CloudObjectMetadata, GenericCloudObject};
+    use crate::server::ids::SyncId;
+    use crate::workflows::workflow_enum::WorkflowEnum;
+
+    let permissions = || CloudObjectPermissions {
+        owner: Owner::mock_current_user(),
+        guests: Vec::new(),
+        permissions_last_updated_ts: None,
+        anyone_with_link: None,
+    };
+
+    let ai_fact = GenericCloudObject::new(
+        SyncId::ClientId(ClientId::new()),
+        GenericStringModel::new(
+            serde_json::from_str(r#"{"memory":{"content":"always use tabs"}}"#)
+                .expect("rule should deserialize"),
+        ),
+        CloudObjectMetadata::mock(),
+        permissions(),
+    );
+    assert!(super::box_persisted_generic_string_object(
+        super::PersistedGenericStringObject::AIFact(ai_fact)
+    )
+    .is_none());
+
+    let workflow_enum = GenericCloudObject::new(
+        SyncId::ClientId(ClientId::new()),
+        GenericStringModel::new(
+            serde_json::from_str::<WorkflowEnum>(
+                r#"{"name":"env","is_shared":false,"variants":{"Static":["dev","prod"]}}"#,
+            )
+            .expect("workflow enum should deserialize"),
+        ),
+        CloudObjectMetadata::mock(),
+        permissions(),
+    );
+    assert!(super::box_persisted_generic_string_object(
+        super::PersistedGenericStringObject::WorkflowEnum(workflow_enum)
+    )
+    .is_some());
 }

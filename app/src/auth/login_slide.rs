@@ -4,7 +4,7 @@ use onboarding::components::feature_optout_dialog::{
     render_feature_optout_dialog, FeatureOptOutDialog,
 };
 use onboarding::slides::{layout, slide_content};
-use onboarding::{OnboardingIntention, AI_FEATURES, WARP_DRIVE_FEATURES};
+use onboarding::WARP_DRIVE_FEATURES;
 use pathfinder_color::ColorU;
 use pathfinder_geometry::vector::vec2f;
 use ui_components::{button, Component as _, Options as _};
@@ -109,7 +109,6 @@ pub enum LoginSlideAction {
     HideOverlay,
     ToggleTelemetry,
     ToggleCrashReporting,
-    ToggleCloudConversationStorage,
     DismissNotification,
     PasteAuthUrl,
 }
@@ -124,11 +123,11 @@ pub enum LoginSlideEvent {
 /// and how "Back" is routed when the user backs out of the privacy-settings step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoginSlideSource {
-    /// Reached via the normal onboarding flow (e.g. agent intention requires an account).
+    /// Reached at the end of the normal onboarding flow when the user has no account yet.
     OnboardingFlow,
     /// Reached via the "Log in" link on the intro / welcome slide.
     LoginExistingUserFromWelcome,
-    /// Reached via the "Privacy Settings" link on the terminal-intention theme slide.
+    /// Reached via the "Privacy Settings" link on the theme slide.
     /// Starts directly in the privacy settings step and routes Back to onboarding.
     PrivacySettingsFromTerminalIntentionTheme,
 }
@@ -152,16 +151,6 @@ enum LoginSlideOverlay {
     SkipDialog,
 }
 
-/// Why the login slide is being shown, which drives its copy. The Warp-agent
-/// and Terminal+Drive paths require an account (server-side inference / cloud
-/// sync), so skipping is framed as losing that feature; the third-party path
-/// only encourages an account, so it gets softer, skip-friendly wording.
-enum LoginPurpose {
-    WarpAgent,
-    WarpDrive,
-    ThirdParty,
-}
-
 // ---------------------------------------------------------------------------
 // View
 // ---------------------------------------------------------------------------
@@ -169,19 +158,6 @@ enum LoginPurpose {
 const AUTH_TOKEN_INPUT_BORDER_RADIUS: Radius = Radius::Pixels(4.);
 
 pub struct LoginSlideView {
-    /// Whether AI will be enabled once onboarding is applied. Used to hide the
-    /// cloud-conversation-storage toggle in the privacy settings step when the
-    /// user has disabled Warp Agent during onboarding (or is on the terminal
-    /// intention path, which disables AI). The actual `AISettings` value may
-    /// not have been written yet at this point, since onboarding settings are
-    /// applied after login.
-    ai_enabled: bool,
-    /// Onboarding intention selected by the user, used to render Drive-focused
-    /// copy on the Terminal+Drive path. On the login slide, `intention ==
-    /// OnboardingIntention::Terminal` is equivalent to "Terminal+Drive":
-    /// `RootView` only routes Terminal-intent users here when Warp Drive is
-    /// enabled.
-    intention: OnboardingIntention,
     theme_visual_path: &'static str,
     step: LoginStep,
     active_overlay: Option<LoginSlideOverlay>,
@@ -220,7 +196,6 @@ pub struct LoginSlideView {
 /// `ThemePickerSlide::VISUAL_IMAGE_PATHS` so the login slide can keep showing
 /// the same themed right panel the user was looking at on the theme slide.
 const VISUAL_IMAGE_PATHS: &[&str] = &[
-    // Terminal intention
     "async/png/onboarding/terminal_intention/theme/theme_phenomenon_vertical.png",
     "async/png/onboarding/terminal_intention/theme/theme_phenomenon_horizontal.png",
     "async/png/onboarding/terminal_intention/theme/theme_dark_vertical.png",
@@ -229,26 +204,9 @@ const VISUAL_IMAGE_PATHS: &[&str] = &[
     "async/png/onboarding/terminal_intention/theme/theme_light_horizontal.png",
     "async/png/onboarding/terminal_intention/theme/theme_adeberry_vertical.png",
     "async/png/onboarding/terminal_intention/theme/theme_adeberry_horizontal.png",
-    // Agent intention
-    "async/png/onboarding/agent_intention/theme/theme_phenomenon_vertical.png",
-    "async/png/onboarding/agent_intention/theme/theme_phenomenon_horizontal.png",
-    "async/png/onboarding/agent_intention/theme/theme_dark_vertical.png",
-    "async/png/onboarding/agent_intention/theme/theme_dark_horizontal.png",
-    "async/png/onboarding/agent_intention/theme/theme_light_vertical.png",
-    "async/png/onboarding/agent_intention/theme/theme_light_horizontal.png",
-    "async/png/onboarding/agent_intention/theme/theme_adeberry_vertical.png",
-    "async/png/onboarding/agent_intention/theme/theme_adeberry_horizontal.png",
 ];
 
-fn resolve_visual_path(
-    intention: OnboardingIntention,
-    theme_name: &str,
-    use_vertical_tabs: bool,
-) -> &'static str {
-    let intention_dir = match intention {
-        OnboardingIntention::AgentDrivenDevelopment => "agent_intention",
-        OnboardingIntention::Terminal => "terminal_intention",
-    };
+fn resolve_visual_path(theme_name: &str, use_vertical_tabs: bool) -> &'static str {
     let name_key = match theme_name {
         "Phenomenon" => "phenomenon",
         "Dark" => "dark",
@@ -263,7 +221,7 @@ fn resolve_visual_path(
     };
     VISUAL_IMAGE_PATHS
         .iter()
-        .find(|p| p.contains(intention_dir) && p.contains(name_key) && p.contains(orientation))
+        .find(|p| p.contains(name_key) && p.contains(orientation))
         .unwrap_or(&VISUAL_IMAGE_PATHS[0])
 }
 
@@ -275,10 +233,8 @@ impl LoginSlideView {
     }
 
     pub fn new(
-        ai_enabled: bool,
         theme_name: &str,
         use_vertical_tabs: bool,
-        intention: OnboardingIntention,
         source: LoginSlideSource,
         ctx: &mut ViewContext<Self>,
     ) -> Self {
@@ -324,9 +280,7 @@ impl LoginSlideView {
         });
 
         Self {
-            ai_enabled,
-            intention,
-            theme_visual_path: resolve_visual_path(intention, theme_name, use_vertical_tabs),
+            theme_visual_path: resolve_visual_path(theme_name, use_vertical_tabs),
             step: match source {
                 LoginSlideSource::OnboardingFlow => LoginStep::SelectAuthPathway,
                 LoginSlideSource::LoginExistingUserFromWelcome => LoginStep::BrowserOpen,
@@ -491,28 +445,9 @@ impl LoginSlideView {
     // Step 1: Select auth pathway
     // ------------------------------------------------------------------
 
-    /// Disclaimer prefix shown before the "Privacy Settings" link. AI is
-    /// dropped from the wording on paths that don't enable AI (e.g.
-    /// Terminal+Drive), since there are no AI features to opt out of there.
+    /// Disclaimer prefix shown before the "Privacy Settings" link.
     fn privacy_disclaimer_prefix(&self) -> &'static str {
-        if self.ai_enabled {
-            "If you'd like to opt out of analytics and AI features, you can adjust your "
-        } else {
-            "If you'd like to opt out of analytics, you can adjust your "
-        }
-    }
-
-    fn login_purpose(&self) -> LoginPurpose {
-        match self.intention {
-            OnboardingIntention::Terminal => LoginPurpose::WarpDrive,
-            OnboardingIntention::AgentDrivenDevelopment => {
-                if self.ai_enabled {
-                    LoginPurpose::WarpAgent
-                } else {
-                    LoginPurpose::ThirdParty
-                }
-            }
-        }
+        "If you'd like to opt out of analytics, you can adjust your "
     }
 
     fn render_select_auth_content(&self, appearance: &Appearance) -> Vec<Box<dyn Element>> {
@@ -520,20 +455,9 @@ impl LoginSlideView {
         let sub_text_color = internal_colors::text_sub(theme, theme.background().into_solid());
         let ui_builder = appearance.ui_builder();
 
-        let (title_text, subtitle_text) = match self.login_purpose() {
-            LoginPurpose::WarpDrive => (
-                "Get started with Warp Drive",
-                "Connect your account to save and share notebooks, workflows, and more across devices.",
-            ),
-            LoginPurpose::WarpAgent => (
-                "Get started with AI",
-                "Connect your account to enable AI-powered planning, coding, and automation.",
-            ),
-            LoginPurpose::ThirdParty => (
-                "Create an account",
-                "Create a Warp account to enable AI-powered planning, coding, and automations.",
-            ),
-        };
+        let title_text = "Get started with Warp Drive";
+        let subtitle_text =
+            "Connect your account to save and share notebooks, workflows, and more across devices.";
         let title = FormattedTextElement::from_str(title_text, appearance.ui_font_family(), 36.)
             .with_color(internal_colors::text_main(
                 theme,
@@ -648,11 +572,7 @@ impl LoginSlideView {
         );
 
         let cmd_enter = Keystroke::parse("cmdorctrl-enter").unwrap_or_default();
-        let skip_label = match self.login_purpose() {
-            LoginPurpose::WarpDrive => "Disable Warp Drive",
-            LoginPurpose::WarpAgent => "Disable AI features",
-            LoginPurpose::ThirdParty => "Skip for now",
-        };
+        let skip_label = "Disable Warp Drive";
         let skip_button = self.skip_button.render(
             appearance,
             button::Params {
@@ -889,7 +809,6 @@ impl LoginSlideView {
         let actions = PrivacySettingsActions {
             toggle_telemetry: LoginSlideAction::ToggleTelemetry,
             toggle_crash_reporting: LoginSlideAction::ToggleCrashReporting,
-            toggle_cloud_conversation_storage: LoginSlideAction::ToggleCloudConversationStorage,
             hide_overlay: LoginSlideAction::HideOverlay,
         };
 
@@ -898,7 +817,6 @@ impl LoginSlideView {
             app,
             &self.privacy_settings_handles,
             &actions,
-            self.ai_enabled,
         );
 
         vec![title, Container::new(toggles).with_margin_top(24.).finish()]
@@ -939,31 +857,10 @@ impl LoginSlideView {
     // ------------------------------------------------------------------
 
     fn render_skip_dialog(&self, appearance: &Appearance) -> Box<dyn Element> {
-        let (title, body, features, cancel_label): (
-            &'static str,
-            &'static str,
-            &'static [&'static str],
-            &'static str,
-        ) = match self.login_purpose() {
-            LoginPurpose::WarpDrive => (
-                "Are you sure you want to disable Warp Drive?",
-                "Warp Drive lets you save workflows and knowledge across devices and share them with your team. By continuing, you won't have access to the following features:",
-                WARP_DRIVE_FEATURES,
-                "Enable Warp Drive",
-            ),
-            LoginPurpose::WarpAgent => (
-                "Are you sure you want to disable AI features?",
-                "Warp is better with AI. By continuing, you won't have access to any of the following features:",
-                AI_FEATURES,
-                "Enable AI features",
-            ),
-            LoginPurpose::ThirdParty => (
-                "Are you sure you want to skip login?",
-                "Warp is better with an account. By continuing, you won't have access to any of the following features:",
-                AI_FEATURES,
-                "Create an account",
-            ),
-        };
+        let title = "Are you sure you want to disable Warp Drive?";
+        let body = "Warp Drive lets you save workflows and knowledge across devices and share them with your team. By continuing, you won't have access to the following features:";
+        let features = WARP_DRIVE_FEATURES;
+        let cancel_label = "Enable Warp Drive";
 
         // Close button with ESC keyboard-shortcut badge.
         let escape = Keystroke::parse("escape").unwrap_or_default();
@@ -1276,16 +1173,6 @@ impl TypedActionView for LoginSlideView {
                 ctx.update_model(&handle, |settings, ctx| {
                     settings
                         .set_is_crash_reporting_enabled(!settings.is_crash_reporting_enabled, ctx);
-                });
-                ctx.notify();
-            }
-            LoginSlideAction::ToggleCloudConversationStorage => {
-                let handle = PrivacySettings::handle(ctx);
-                ctx.update_model(&handle, |settings, ctx| {
-                    settings.set_is_cloud_conversation_storage_enabled(
-                        !settings.is_cloud_conversation_storage_enabled,
-                        ctx,
-                    );
                 });
                 ctx.notify();
             }

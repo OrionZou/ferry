@@ -1,6 +1,5 @@
 use pathfinder_color::ColorU;
 use ui_components::{button, Component as _, Options as _};
-use warp_core::features::FeatureFlag;
 use warp_core::send_telemetry_from_ctx;
 use warp_core::ui::appearance::Appearance;
 use warp_core::ui::theme::color::internal_colors;
@@ -20,11 +19,9 @@ use warpui_core::{
 };
 
 use super::OnboardingSlide;
-use crate::model::{OnboardingStateEvent, OnboardingStateModel};
+use crate::model::OnboardingStateModel;
 use crate::slides::{bottom_nav, layout, slide_content};
 use crate::telemetry::OnboardingEvent;
-use crate::visuals::theme_picker_visual;
-use crate::OnboardingIntention;
 
 #[derive(Debug, Clone)]
 pub enum ThemePickerSlideEvent {
@@ -83,12 +80,6 @@ impl ThemePickerSlide {
         let theme_options = themes.map(|theme| ThemeOption {
             theme,
             mouse_state: MouseStateHandle::default(),
-        });
-
-        ctx.subscribe_to_model(&onboarding_state, |_me, _model, event, ctx| {
-            if matches!(event, OnboardingStateEvent::IntentionChanged) {
-                ctx.notify();
-            }
         });
 
         let appearance = Appearance::as_ref(ctx);
@@ -165,19 +156,12 @@ impl ThemePickerSlide {
 
         let mut content = vec![self.render_header_text(appearance), theme_options_section];
 
-        if FeatureFlag::OpenWarpNewSettingsModes.is_enabled() {
-            content.push(self.render_sync_with_os_section(appearance));
-        }
+        content.push(self.render_sync_with_os_section(appearance));
 
-        // Add the Privacy Settings / Terms of Service disclaimer block below the
-        // theme options when the user has selected the terminal intention and
-        // won't hit the login slide afterwards. The terminal-intent flow skips
-        // the login slide (which surfaces the same links).
-        let state = self.onboarding_state.as_ref(app);
-        let is_terminal = matches!(state.intention(), OnboardingIntention::Terminal);
-        if is_terminal && FeatureFlag::OpenWarpNewSettingsModes.is_enabled() {
-            content.push(self.render_disclaimer_section(appearance));
-        }
+        // The Privacy Settings / Terms of Service disclaimer block sits below the
+        // theme options: this is the last slide, and the login slide (which
+        // surfaces the same links) is only shown when the user asks for it.
+        content.push(self.render_disclaimer_section(appearance));
 
         slide_content::onboarding_slide_content(
             content,
@@ -268,12 +252,7 @@ impl ThemePickerSlide {
             },
         );
 
-        let theme_picker_last = FeatureFlag::OpenWarpNewSettingsModes.is_enabled();
-        let next_label = if theme_picker_last {
-            "Get Warping"
-        } else {
-            "Next"
-        };
+        let next_label = "Get Warping";
 
         let enter = Keystroke::parse("enter").unwrap_or_default();
         let next_button = self.next_button.render(
@@ -291,19 +270,7 @@ impl ThemePickerSlide {
             },
         );
 
-        let (step_index, step_count) = if theme_picker_last {
-            let is_terminal = matches!(
-                self.onboarding_state.as_ref(app).intention(),
-                OnboardingIntention::Terminal
-            );
-            if is_terminal {
-                (3, 4)
-            } else {
-                (4, 5)
-            }
-        } else {
-            (0, 4)
-        };
+        let (step_index, step_count) = self.onboarding_state.as_ref(app).progress();
 
         bottom_nav::onboarding_bottom_nav(
             appearance,
@@ -435,7 +402,6 @@ impl ThemePickerSlide {
 
     /// All onboarding image paths used by the theme picker slide visual.
     pub(crate) const VISUAL_IMAGE_PATHS: &'static [&'static str] = &[
-        // Terminal intention
         "async/png/onboarding/terminal_intention/theme/theme_phenomenon_vertical.png",
         "async/png/onboarding/terminal_intention/theme/theme_phenomenon_horizontal.png",
         "async/png/onboarding/terminal_intention/theme/theme_dark_vertical.png",
@@ -444,24 +410,11 @@ impl ThemePickerSlide {
         "async/png/onboarding/terminal_intention/theme/theme_light_horizontal.png",
         "async/png/onboarding/terminal_intention/theme/theme_adeberry_vertical.png",
         "async/png/onboarding/terminal_intention/theme/theme_adeberry_horizontal.png",
-        // Agent intention
-        "async/png/onboarding/agent_intention/theme/theme_phenomenon_vertical.png",
-        "async/png/onboarding/agent_intention/theme/theme_phenomenon_horizontal.png",
-        "async/png/onboarding/agent_intention/theme/theme_dark_vertical.png",
-        "async/png/onboarding/agent_intention/theme/theme_dark_horizontal.png",
-        "async/png/onboarding/agent_intention/theme/theme_light_vertical.png",
-        "async/png/onboarding/agent_intention/theme/theme_light_horizontal.png",
-        "async/png/onboarding/agent_intention/theme/theme_adeberry_vertical.png",
-        "async/png/onboarding/agent_intention/theme/theme_adeberry_horizontal.png",
     ];
 
     fn theme_visual_path(&self, app: &AppContext) -> &'static str {
         let state = self.onboarding_state.as_ref(app);
         let vertical = state.ui_customization().use_vertical_tabs;
-        let intention_dir = match state.intention() {
-            OnboardingIntention::AgentDrivenDevelopment => "agent_intention",
-            OnboardingIntention::Terminal => "terminal_intention",
-        };
         let theme_name = self.theme_display_name(self.selected_theme_index);
         let name_key = match theme_name.as_str() {
             "Phenomenon" => "phenomenon",
@@ -474,21 +427,13 @@ impl ThemePickerSlide {
         // Safety: all combinations are in VISUAL_IMAGE_PATHS.
         Self::VISUAL_IMAGE_PATHS
             .iter()
-            .find(|p| p.contains(intention_dir) && p.contains(name_key) && p.contains(orientation))
+            .find(|p| p.contains(name_key) && p.contains(orientation))
             .unwrap_or(&Self::VISUAL_IMAGE_PATHS[0])
     }
 
-    fn render_theme_picker_visual(
-        &self,
-        appearance: &Appearance,
-        app: &AppContext,
-    ) -> Box<dyn Element> {
-        if FeatureFlag::OpenWarpNewSettingsModes.is_enabled() {
-            let path = self.theme_visual_path(app);
-            layout::onboarding_right_panel_with_bg(path, layout::FOREGROUND_LAYOUT_DEFAULT)
-        } else {
-            theme_picker_visual(appearance)
-        }
+    fn render_theme_picker_visual(&self, app: &AppContext) -> Box<dyn Element> {
+        let path = self.theme_visual_path(app);
+        layout::onboarding_right_panel_with_bg(path, layout::FOREGROUND_LAYOUT_DEFAULT)
     }
 }
 
@@ -507,7 +452,7 @@ impl View for ThemePickerSlide {
         // Background is rendered by the parent onboarding view (including background images).
         layout::static_left(
             || self.render_theme_picker_content(appearance, app),
-            || self.render_theme_picker_visual(appearance, app),
+            || self.render_theme_picker_visual(app),
         )
     }
 }
@@ -648,11 +593,7 @@ impl ThemePickerSlide {
 
     fn next(&mut self, ctx: &mut ViewContext<Self>) {
         self.onboarding_state.update(ctx, |model, ctx| {
-            if FeatureFlag::OpenWarpNewSettingsModes.is_enabled() {
-                model.complete(ctx);
-            } else {
-                model.next(ctx);
-            }
+            model.complete(ctx);
         });
     }
 }

@@ -4,7 +4,7 @@ pub(crate) mod todos;
 
 pub(crate) mod api;
 pub(crate) mod comment;
-pub(crate) mod icons;
+pub(crate) use crate::view_components::action_icons as icons;
 pub(crate) mod linearization;
 pub(crate) mod redaction;
 pub(crate) mod task;
@@ -43,12 +43,10 @@ pub use self::api::{MaybeAIAgentOutputMessage, MessageToAIAgentOutputMessageErro
 use super::llms::LLMId;
 use crate::ai::block_context::BlockContext;
 use crate::ai::blocklist::block::view_impl::output::are_all_text_sections_empty;
+use crate::ai::review_comments::{AttachedReviewComment as CodeReviewComment, ReviewCommentBatch};
 use crate::ai::skills::SkillDescriptor;
 use crate::ai_assistant::execution_context::WarpAiExecutionContext;
 use crate::code::editor_management::CodeSource;
-use crate::code_review::comments::{
-    AttachedReviewComment as CodeReviewComment, ReviewCommentBatch,
-};
 use crate::search::slash_command_menu::static_commands::commands;
 use crate::server::server_api::{AIApiError, DeserializationError};
 use crate::terminal::model::block::BlockId;

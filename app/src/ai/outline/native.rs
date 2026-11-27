@@ -15,7 +15,6 @@ use settings::Setting as _;
 use warpui::{Entity, ModelContext, ModelHandle, SingletonEntity};
 
 use super::OutlineStatus;
-use crate::ai::persisted_workspace::all_working_directories;
 use crate::settings::{
     AISettings, AISettingsChangedEvent, CodeSettings, CodeSettingsChangedEvent, InputSettings,
     InputSettingsChangedEvent,
@@ -436,4 +435,22 @@ impl RepositorySubscriber for OutlineRepositorySubscriber {
             let _ = tx.send(update).await;
         })
     }
+}
+
+fn all_working_directories(app: &warpui::AppContext) -> std::collections::HashSet<PathBuf> {
+    let mut working_directories = std::collections::HashSet::new();
+    for window_id in app.window_ids() {
+        for terminal_view in app
+            .views_of_type::<crate::terminal::TerminalView>(window_id)
+            .into_iter()
+            .flatten()
+            .map(|handle| handle.as_ref(app))
+        {
+            let working_directory = terminal_view.pwd();
+            if let Some(dir) = working_directory {
+                working_directories.insert(dir.into());
+            }
+        }
+    }
+    working_directories
 }

@@ -1,5 +1,5 @@
+use crate::ai::review_comments::CommentId;
 use crate::code::buffer_location::LocalOrRemotePath;
-use crate::code_review::comments::CommentId;
 
 /// The current state of a code review.
 #[derive(Debug, Clone, Default)]
@@ -50,8 +50,8 @@ impl ReviewComment {
     }
 }
 
-impl From<crate::code_review::comments::AttachedReviewComment> for ReviewComment {
-    fn from(comment: crate::code_review::comments::AttachedReviewComment) -> Self {
+impl From<crate::ai::review_comments::AttachedReviewComment> for ReviewComment {
+    fn from(comment: crate::ai::review_comments::AttachedReviewComment) -> Self {
         let head_title = comment.head().map(|head| head.title());
 
         ReviewComment {
@@ -63,12 +63,12 @@ impl From<crate::code_review::comments::AttachedReviewComment> for ReviewComment
     }
 }
 
-impl From<crate::code_review::comments::AttachedReviewCommentTarget> for ReviewDiff {
-    fn from(val: crate::code_review::comments::AttachedReviewCommentTarget) -> Self {
+impl From<crate::ai::review_comments::AttachedReviewCommentTarget> for ReviewDiff {
+    fn from(val: crate::ai::review_comments::AttachedReviewCommentTarget) -> Self {
         // Convert from the server format of a line number (which is zero indexed)
         // to one that is one-indexed to display within the blocklist.
         match val {
-            crate::code_review::comments::AttachedReviewCommentTarget::Line {
+            crate::ai::review_comments::AttachedReviewCommentTarget::Line {
                 absolute_file_path,
                 line,
                 content: _,
@@ -81,13 +81,13 @@ impl From<crate::code_review::comments::AttachedReviewCommentTarget> for ReviewD
                     line_number,
                 }
             }
-            crate::code_review::comments::AttachedReviewCommentTarget::File {
+            crate::ai::review_comments::AttachedReviewCommentTarget::File {
                 absolute_file_path,
             } => Self {
                 file_path: Some(absolute_file_path),
                 line_number: None,
             },
-            crate::code_review::comments::AttachedReviewCommentTarget::General => Self {
+            crate::ai::review_comments::AttachedReviewCommentTarget::General => Self {
                 file_path: None,
                 line_number: None,
             },

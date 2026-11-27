@@ -8,13 +8,13 @@ use crate::ai::agent_conversations_model::{
     AgentConversationEntry, AgentConversationEntryId, AgentManagementFilters,
 };
 use crate::ai::blocklist::agent_view::AgentViewController;
+use crate::ai::conversation_actions::RestoreConversationLayout;
 use crate::search::data_source::{Query, QueryFilter, QueryResult};
 use crate::search::mixer::DataSourceRunErrorWrapper;
 use crate::search::SyncDataSource;
 use crate::terminal::input::conversations::search_item::ConversationSearchItem;
 use crate::terminal::input::conversations::AcceptConversation;
 use crate::terminal::model::session::active_session::ActiveSession;
-use crate::workspace::RestoreConversationLayout;
 use crate::AgentConversationsModel;
 
 pub struct ConversationMenuDataSource {

@@ -179,7 +179,6 @@ fn create_terminal_view(
                 is_shared_session_creator,
                 initial_directory: Some(options.working_dir),
                 env_vars: options.env_vars,
-                conversation_restoration: options.conversation_restoration,
                 ..Default::default()
             }),
         },

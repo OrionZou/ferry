@@ -19,10 +19,11 @@ use crate::ai::agent_conversations_model::{
     AgentConversationNavigationSubject, AgentConversationsModel,
 };
 use crate::ai::blocklist::BlocklistAIHistoryModel;
+use crate::ai::conversation_actions::RestoreConversationLayout;
 use crate::terminal::view::TerminalAction;
 use crate::ui_components::blended_colors;
 use crate::ui_components::icons::Icon;
-use crate::workspace::{RestoreConversationLayout, WorkspaceAction, WorkspaceRegistry};
+use crate::workspace::{WorkspaceAction, WorkspaceRegistry};
 
 pub(crate) fn conversation_id_for_agent_id(
     agent_id: &str,

@@ -19,17 +19,14 @@ use super::subscribers::{
     HomeSkillSubscriber, ProjectSkillSubscriber, SkillRepositoryMessage, SymlinkSkillSubscriber,
 };
 use super::utils::{
-    find_local_project_skill_files_on_filesystem, find_project_skill_files_in_tree,
-    is_home_provider_path, is_home_skill_directory, is_skill_file, read_skills_from_directories,
-    read_skills_from_files,
+    filter_repository_update_by_prefix, find_local_project_skill_files_on_filesystem,
+    find_project_skill_files_in_tree, is_home_provider_path, is_home_skill_directory,
+    is_skill_file, read_skills_from_directories, read_skills_from_files, warp_managed_skill_dirs,
 };
 use crate::ai::remote_context_files::{
     read_remote_text_file_contents, REMOTE_CONTEXT_MAX_BATCH_BYTES, REMOTE_CONTEXT_MAX_FILE_BYTES,
 };
-use crate::warp_managed_paths_watcher::{
-    filter_repository_update_by_prefix, warp_managed_skill_dirs, WarpManagedPathsWatcher,
-    WarpManagedPathsWatcherEvent,
-};
+use crate::warp_managed_paths_watcher::{WarpManagedPathsWatcher, WarpManagedPathsWatcherEvent};
 
 #[derive(Debug, PartialEq)]
 pub enum SkillWatcherEvent {

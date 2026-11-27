@@ -5,17 +5,17 @@ use super::{
     fork_label_for_query, mark_feature_used_and_write_to_user_defaults, AIAgentExchangeId,
     AIConversationId, AgentModeRewindEntrypoint, AppContext, BlocklistAIHistoryModel, ChannelState,
     ClipboardContent, ContextMenuAction, ContextMenuInfo, ContextMenuState, ContextMenuType,
-    EntityId, FeatureFlag, ForkAIConversationParams, ForkFromExchange,
-    ForkedConversationDestination, MenuItem, MenuItemFields, RichContentLink,
-    ServerConversationToken, ServerOutputId, ShareableObject, TelemetryEvent, TerminalAction,
-    TerminalModel, TerminalView, Tip, TipHint, Vector2F, ViewContext, CONTEXT_MENU_WIDTH,
+    EntityId, FeatureFlag, ForkFromExchange, ForkedConversationDestination, MenuItem,
+    MenuItemFields, RichContentLink, ServerConversationToken, ServerOutputId, TelemetryEvent,
+    TerminalAction, TerminalModel, TerminalView, Tip, TipHint, Vector2F, ViewContext,
+    CONTEXT_MENU_WIDTH,
 };
+use crate::workspace::WorkspaceAction;
 
 impl TerminalView {
     pub(super) fn ai_block_copying_menu_items(
         &self,
         ai_block_view_id: EntityId,
-        ai_conversation_id: AIConversationId,
         hovered_link: Option<RichContentLink>,
         model: &TerminalModel,
         ctx: &mut ViewContext<Self>,
@@ -129,30 +129,6 @@ impl TerminalView {
         );
         items.push(MenuItem::Separator);
 
-        if FeatureFlag::CloudConversations.is_enabled() {
-            let history_model = BlocklistAIHistoryModel::as_ref(ctx);
-            if history_model.can_conversation_be_shared(&ai_conversation_id) {
-                items.push(
-                    MenuItemFields::new("Copy share link")
-                        .with_on_select_action(TerminalAction::ContextMenu(
-                            ContextMenuAction::CopyConversationShareLink {
-                                conversation_id: ai_conversation_id,
-                            },
-                        ))
-                        .into_item(),
-                );
-                items.push(
-                    MenuItemFields::new("Share conversation")
-                        .with_on_select_action(TerminalAction::ContextMenu(
-                            ContextMenuAction::OpenConversationShareDialog {
-                                conversation_id: ai_conversation_id,
-                            },
-                        ))
-                        .into_item(),
-                );
-            }
-        }
-
         items.push(
             MenuItemFields::new("Copy conversation text")
                 .with_on_select_action(TerminalAction::ContextMenu(
@@ -210,17 +186,15 @@ impl TerminalView {
         fork_from_exchange: Option<ForkFromExchange>,
         ctx: &mut ViewContext<Self>,
     ) {
-        ctx.dispatch_global_action(
-            "workspace:fork_ai_conversation",
-            ForkAIConversationParams {
-                conversation_id,
-                fork_from_exchange,
-                summarize_after_fork: false,
-                summarization_prompt: None,
-                initial_prompt: None,
-                destination: ForkedConversationDestination::SplitPane,
-            },
-        );
+        ctx.dispatch_typed_action(&WorkspaceAction::ForkAIConversation {
+            conversation_id,
+            fork_from_exchange,
+            summarize_after_fork: false,
+            summarization_prompt: None,
+            initial_prompt: None,
+            initial_attachments: vec![],
+            destination: ForkedConversationDestination::SplitPane,
+        });
     }
 
     fn conversation_server_token(
@@ -320,20 +294,6 @@ impl TerminalView {
     ) -> Vec<MenuItem<TerminalAction>> {
         let mut items = Vec::new();
 
-        if FeatureFlag::CloudConversations.is_enabled()
-            && ShareableObject::AIConversation(conversation_id)
-                .link(ctx)
-                .is_some()
-        {
-            items.push(
-                MenuItemFields::new("Copy share link")
-                    .with_on_select_action(TerminalAction::ContextMenu(
-                        ContextMenuAction::CopyConversationShareLink { conversation_id },
-                    ))
-                    .into_item(),
-            );
-        }
-
         items.push(
             MenuItemFields::new("Copy conversation text")
                 .with_on_select_action(TerminalAction::ContextMenu(
@@ -400,13 +360,7 @@ impl TerminalView {
     ) {
         let mut menu_items = {
             let model = self.model.lock();
-            self.ai_block_copying_menu_items(
-                ai_block_view_id,
-                ai_conversation_id,
-                None,
-                &model,
-                ctx,
-            )
+            self.ai_block_copying_menu_items(ai_block_view_id, None, &model, ctx)
         };
 
         if !cfg!(target_family = "wasm") {

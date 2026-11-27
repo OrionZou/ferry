@@ -5,14 +5,71 @@ use ai::skills::{
     ParsedSkill, SkillProvider, SKILL_PROVIDER_DEFINITIONS,
 };
 use anyhow::Error;
-use repo_metadata::{RepoMetadataModel, RepositoryIdentifier};
+use repo_metadata::{RepoMetadataModel, RepositoryIdentifier, RepositoryUpdate};
 use walkdir::{DirEntry, WalkDir};
 use warp_util::local_or_remote_path::LocalOrRemotePath;
 use warp_util::remote_path::RemotePath;
 use warp_util::standardized_path::StandardizedPath;
 use warpui::AppContext;
 
-use crate::warp_managed_paths_watcher::warp_managed_skill_dirs;
+pub(crate) fn warp_managed_skill_dirs() -> Vec<PathBuf> {
+    warp_core::paths::warp_home_skills_dir()
+        .into_iter()
+        .collect()
+}
+
+pub(crate) fn filter_repository_update_by_prefix(
+    update: &RepositoryUpdate,
+    prefix: &Path,
+) -> Option<RepositoryUpdate> {
+    let keep_path = |path: &Path| path.starts_with(prefix);
+    let mut filtered = RepositoryUpdate {
+        commit_updated: update.commit_updated,
+        index_lock_detected: update.index_lock_detected,
+        remote_ref_updated: update.remote_ref_updated,
+        ..Default::default()
+    };
+
+    for target in &update.added {
+        if keep_path(&target.path) {
+            filtered.added.insert(target.clone());
+        }
+    }
+
+    for target in &update.modified {
+        if keep_path(&target.path) {
+            filtered.modified.insert(target.clone());
+        }
+    }
+
+    for target in &update.deleted {
+        if keep_path(&target.path) {
+            filtered.deleted.insert(target.clone());
+        }
+    }
+
+    for (to_target, from_target) in &update.moved {
+        let keep_to = keep_path(&to_target.path);
+        let keep_from = keep_path(&from_target.path);
+
+        match (keep_to, keep_from) {
+            (true, true) => {
+                filtered
+                    .moved
+                    .insert(to_target.clone(), from_target.clone());
+            }
+            (true, false) => {
+                filtered.added.insert(to_target.clone());
+            }
+            (false, true) => {
+                filtered.deleted.insert(from_target.clone());
+            }
+            (false, false) => {}
+        }
+    }
+
+    (!filtered.is_empty()).then_some(filtered)
+}
 
 fn local_or_remote_path_for_repo_path(
     repo_id: &RepositoryIdentifier,

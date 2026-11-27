@@ -14,7 +14,19 @@ use crate::ai::mcp::templatable_installation::TemplatableMCPServerInstallation;
 use crate::ai::mcp::ParsedTemplatableMCPServerResult;
 use crate::settings::ai::AISettings;
 use crate::settings::AISettingsChangedEvent;
-use crate::warp_managed_paths_watcher::warp_managed_mcp_config_path;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WarpMcpConfigPath {
+    pub(crate) root_path: PathBuf,
+    pub(crate) config_path: PathBuf,
+}
+
+pub(crate) fn warp_managed_mcp_config_path() -> Option<WarpMcpConfigPath> {
+    Some(WarpMcpConfigPath {
+        root_path: dirs::home_dir()?,
+        config_path: warp_core::paths::warp_home_mcp_config_file_path()?,
+    })
+}
 
 /// Singleton model to manage file-based MCP servers.
 #[derive(Default)]

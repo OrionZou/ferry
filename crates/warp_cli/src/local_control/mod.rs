@@ -409,10 +409,6 @@ pub enum SurfaceCommand {
     #[command(subcommand)]
     ResourceCenter(SurfaceToggleCommand),
 
-    /// Toggle the AI assistant.
-    #[command(subcommand)]
-    AiAssistant(SurfaceToggleCommand),
-
     /// Open or toggle code review.
     #[command(subcommand)]
     CodeReview(SurfaceOpenToggleCommand),
@@ -790,8 +786,6 @@ pub struct KeybindingGetArgs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum CliTabType {
     Terminal,
-    Agent,
-    CloudAgent,
     Default,
 }
 
@@ -799,8 +793,6 @@ impl From<CliTabType> for local_control::protocol::TabType {
     fn from(value: CliTabType) -> Self {
         match value {
             CliTabType::Terminal => Self::Terminal,
-            CliTabType::Agent => Self::Agent,
-            CliTabType::CloudAgent => Self::CloudAgent,
             CliTabType::Default => Self::Default,
         }
     }

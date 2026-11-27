@@ -6,15 +6,12 @@ use crate::cloud_object::model::json_model::JsonModel;
 use crate::cloud_object::{
     GenericStringObjectFormat, GenericStringObjectUniqueKey, JsonObjectType, Revision,
 };
-use crate::drive::items::ai_fact::WarpDriveAIFact;
 use crate::drive::items::WarpDriveItem;
 use crate::drive::CloudObjectTypeAndId;
 use crate::server::ids::SyncId;
 use crate::server::sync_queue::QueueItem;
 
-pub mod manager;
 pub mod view;
-pub use manager::AIFactManager;
 pub use view::{AIFactView, AIFactViewEvent};
 
 impl StringModel for AIFact {
@@ -64,21 +61,6 @@ impl StringModel for AIFact {
 
     fn renders_in_warp_drive(&self) -> bool {
         false
-    }
-
-    fn to_warp_drive_item(
-        &self,
-        id: SyncId,
-        _appearance: &Appearance,
-        ai_fact: &CloudAIFact,
-    ) -> Option<Box<dyn WarpDriveItem>> {
-        Some(Box::new(WarpDriveAIFact::new(
-            CloudObjectTypeAndId::GenericStringObject {
-                object_type: GenericStringObjectFormat::Json(JsonObjectType::AIFact),
-                id,
-            },
-            ai_fact.clone(),
-        )))
     }
 }
 
