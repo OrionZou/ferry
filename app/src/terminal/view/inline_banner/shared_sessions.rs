@@ -103,7 +103,7 @@ pub fn render_inline_shared_session_started_banner(
     } else if is_remote_control {
         "Remote control active"
     } else {
-        "Sharing started"
+        i18n::tr("Sharing started")
     };
     render_inline_shared_session_banner(is_active, label.to_string(), started_at, appearance)
 }
@@ -119,7 +119,7 @@ pub fn render_inline_shared_session_ended_banner(
     } else if is_remote_control {
         "Remote control stopped"
     } else {
-        "Sharing ended"
+        i18n::tr("Sharing ended")
     };
     render_inline_shared_session_banner(false, label.to_string(), ended_at, appearance)
 }

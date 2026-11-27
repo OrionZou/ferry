@@ -999,17 +999,21 @@ impl FailedToJoinReason {
     /// This error message will be displayed to the user.
     pub fn user_facing_error_message(&self) -> &str {
         match self {
-            FailedToJoinReason::Unknown => "Failed to join shared session.",
+            FailedToJoinReason::Unknown => i18n::tr("Failed to join shared session."),
             FailedToJoinReason::FailedToConnectToServer => {
-                "Failed to connect. Please try again later."
+                i18n::tr("Failed to connect. Please try again later.")
             }
-            FailedToJoinReason::SessionNotFound => "Shared session not found.",
-            FailedToJoinReason::WrongPassword => "Invalid session sharing link.",
-            FailedToJoinReason::MaxNumberOfParticipantsReached => {
-                "The maximum number of participants for this shared session has been reached."
+            FailedToJoinReason::SessionNotFound => i18n::tr("Shared session not found."),
+            FailedToJoinReason::WrongPassword => i18n::tr("Invalid session sharing link."),
+            FailedToJoinReason::MaxNumberOfParticipantsReached => i18n::tr(
+                "The maximum number of participants for this shared session has been reached.",
+            ),
+            FailedToJoinReason::SessionNotAccessible => {
+                i18n::tr("You don't have access to this link.")
             }
-            FailedToJoinReason::SessionNotAccessible => "You don't have access to this link.",
-            FailedToJoinReason::NotSignedIn => "You must be logged in to view shared sessions.",
+            FailedToJoinReason::NotSignedIn => {
+                i18n::tr("You must be logged in to view shared sessions.")
+            }
         }
     }
 }
@@ -1031,21 +1035,21 @@ impl From<session_sharing_protocol::viewer::FailedToJoinReason> for FailedToJoin
 pub fn session_ended_reason_string(reason: &SessionEndedReason) -> String {
     match reason {
         SessionEndedReason::InternalServerError => {
-            "Something went wrong. Please ask sharer to reshare to continue.".to_owned()
+            i18n::tr("Something went wrong. Please ask sharer to reshare to continue.").to_owned()
         }
         SessionEndedReason::InactivityLimitReached => {
-            "Sharing ended due to sharer inactivity".to_owned()
+            i18n::tr("Sharing ended due to sharer inactivity").to_owned()
         }
-        _ => "Session ended.".to_owned(),
+        _ => i18n::tr("Session ended.").to_owned(),
     }
 }
 
 pub fn viewer_removed_reason_string(reason: &ViewerRemovedReason) -> String {
     match reason {
-        ViewerRemovedReason::LostAccess => {
-            "Your access to the session was removed. Please ask sharer to reshare to continue."
-                .to_owned()
-        }
+        ViewerRemovedReason::LostAccess => i18n::tr(
+            "Your access to the session was removed. Please ask sharer to reshare to continue.",
+        )
+        .to_owned(),
     }
 }
 
@@ -1053,9 +1057,9 @@ pub fn viewer_removed_reason_string(reason: &ViewerRemovedReason) -> String {
 pub fn command_execution_failure_reason_string(reason: &CommandExecutionFailureReason) -> String {
     match reason {
         CommandExecutionFailureReason::InsufficientPermissions => {
-            "Insufficient permissions. Please request edit access.".to_owned()
+            i18n::tr("Insufficient permissions. Please request edit access.").to_owned()
         }
-        _ => "Failed to execute command. Please try again.".to_owned(),
+        _ => i18n::tr("Failed to execute command. Please try again.").to_owned(),
     }
 }
 
@@ -1063,9 +1067,9 @@ pub fn command_execution_failure_reason_string(reason: &CommandExecutionFailureR
 pub fn write_to_pty_failure_reason_string(reason: &WriteToPtyFailureReason) -> String {
     match reason {
         WriteToPtyFailureReason::InsufficientPermissions => {
-            "Insufficient permissions. Please request edit access.".to_owned()
+            i18n::tr("Insufficient permissions. Please request edit access.").to_owned()
         }
-        _ => "Failed to make edit. Please try again.".to_owned(),
+        _ => i18n::tr("Failed to make edit. Please try again.").to_owned(),
     }
 }
 
@@ -1073,7 +1077,7 @@ pub fn write_to_pty_failure_reason_string(reason: &WriteToPtyFailureReason) -> S
 pub fn agent_prompt_failure_reason_string(reason: &AgentPromptFailureReason) -> String {
     match reason {
         AgentPromptFailureReason::InsufficientPermissions => {
-            "Insufficient permissions. Please request edit access.".to_owned()
+            i18n::tr("Insufficient permissions. Please request edit access.").to_owned()
         }
         AgentPromptFailureReason::InvalidConversation => {
             "Invalid conversation. Please try again.".to_owned()
@@ -1088,9 +1092,9 @@ pub fn agent_prompt_failure_reason_string(reason: &AgentPromptFailureReason) -> 
 pub fn control_action_failure_reason_string(reason: &ControlActionFailureReason) -> String {
     match reason {
         ControlActionFailureReason::InsufficientPermissions => {
-            "Insufficient permissions. Please request edit access.".to_owned()
+            i18n::tr("Insufficient permissions. Please request edit access.").to_owned()
         }
-        _ => "Failed to perform action. Please try again.".to_owned(),
+        _ => i18n::tr("Failed to perform action. Please try again.").to_owned(),
     }
 }
 

@@ -320,6 +320,14 @@ impl TabData {
             );
         }
 
+        if FeatureFlag::ViewingSharedSessions.is_enabled() {
+            menu_items.push(
+                MenuItemFields::new("Join from copied link")
+                    .with_on_select_action(WorkspaceAction::JoinSharedSessionFromClipboard)
+                    .into_item(),
+            );
+        }
+
         menu_items
     }
 

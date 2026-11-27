@@ -156,15 +156,15 @@ impl Body {
             > max_session_size.as_u64();
 
         let scrollback_from_active_block_message = if model.is_alt_screen_active() {
-            "Share from current screen"
+            i18n::tr("Share from current screen")
         } else if model
             .block_list()
             .active_block()
             .is_active_and_long_running()
         {
-            "Share from current block"
+            i18n::tr("Share from current block")
         } else {
-            "Share without scrollback"
+            i18n::tr("Share without scrollback")
         };
 
         let mut options = vec![
@@ -175,7 +175,7 @@ impl Body {
                 is_disabled: is_scrollback_from_active_block_disabled,
             },
             ScrollbackOption {
-                label: "Share from start of session",
+                label: i18n::tr("Share from start of session"),
                 scrollback_type: SharedSessionScrollbackType::All,
                 mouse_state_handle: Default::default(),
                 is_disabled: is_all_scrollback_disabled,
@@ -208,7 +208,7 @@ impl Body {
             options.insert(
                 0,
                 ScrollbackOption {
-                    label: "Share from selected block and onwards",
+                    label: i18n::tr("Share from selected block and onwards"),
                     scrollback_type,
                     mouse_state_handle: Default::default(),
                     is_disabled,
@@ -239,7 +239,7 @@ impl View for Body {
                 ButtonVariant::Accent,
                 self.button_mouse_states.start_sharing_button.clone(),
             )
-            .with_centered_text_label(String::from("Start sharing"))
+            .with_centered_text_label(String::from(i18n::tr("Start sharing")))
             .with_style(style::button_styles());
 
         // If none of the scrollback options are available, the start sharing
@@ -265,7 +265,7 @@ impl View for Body {
                 ButtonVariant::Outlined,
                 self.button_mouse_states.cancel_button.clone(),
             )
-            .with_centered_text_label(String::from("Cancel"))
+            .with_centered_text_label(String::from(i18n::tr("Cancel")))
             .with_style(style::button_styles())
             .build()
             .with_cursor(Cursor::PointingHand)
@@ -334,16 +334,20 @@ impl View for Body {
         } else if disabled_count > 1 {
             // Multiple options disabled - mention both reasons if agent conversations exist
             if self.has_agent_conversations {
-                Some("Some options are disabled due to sharing size limits and the presence of agent conversations in the session")
+                Some(i18n::tr("Some options are disabled due to sharing size limits and the presence of agent conversations in the session"))
             } else {
-                Some("Some options are disabled due to sharing size limits")
+                Some(i18n::tr(
+                    "Some options are disabled due to sharing size limits",
+                ))
             }
         } else {
             // Only one option disabled - use specific message if it's due to agent conversations
             if self.has_agent_conversations {
-                Some("Sharing without scrollback is disabled because this session has agent conversations")
+                Some(i18n::tr("Sharing without scrollback is disabled because this session has agent conversations"))
             } else {
-                Some("Some options are disabled due to sharing size limits")
+                Some(i18n::tr(
+                    "Some options are disabled due to sharing size limits",
+                ))
             }
         };
 

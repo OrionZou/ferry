@@ -148,10 +148,14 @@ impl InactivityModalBody {
     }
 
     fn render_countdown(&self, appearance: &Appearance) -> Box<dyn Element> {
-        let text = format!(
-            "Sharing will end in {}:{:02} due to inactivity.",
+        let time_left = format!(
+            "{}:{:02}",
             self.duration.as_secs() / 60,
             self.duration.as_secs() % 60,
+        );
+        let text = i18n::tr!(
+            "Sharing will end in {time} due to inactivity.",
+            time = time_left
         );
 
         Container::new(
@@ -179,7 +183,7 @@ impl InactivityModalBody {
                     font_weight: Some(Weight::Bold),
                     ..Default::default()
                 })
-                .with_centered_text_label(String::from("Stop sharing"))
+                .with_centered_text_label(String::from(i18n::tr("Stop sharing")))
                 .build()
                 .with_cursor(Cursor::PointingHand)
                 .on_click(move |ctx, _, _| {
@@ -205,7 +209,7 @@ impl InactivityModalBody {
                 font_weight: Some(Weight::Bold),
                 ..Default::default()
             })
-            .with_centered_text_label(String::from("Continue sharing"))
+            .with_centered_text_label(String::from(i18n::tr("Continue sharing")))
             .build()
             .with_cursor(Cursor::PointingHand)
             .on_click(move |ctx, _, _| {
@@ -232,7 +236,7 @@ impl View for InactivityModalBody {
 
         let header = Container::new(
             Text::new_inline(
-                "Are you still there?",
+                i18n::tr("Are you still there?"),
                 appearance.ui_font_family(),
                 HEADER_FONT_SIZE,
             )

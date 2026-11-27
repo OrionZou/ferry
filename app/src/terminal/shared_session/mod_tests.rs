@@ -6,7 +6,7 @@ use url::Url;
 use warpui::r#async::executor::Background;
 use warpui::units::Lines;
 
-use super::{decode_scrollback, SharedSessionScrollbackType};
+use super::{decode_scrollback, join_link, session_id_from_link, SharedSessionScrollbackType};
 use crate::ai::blocklist::agent_view::AgentViewState;
 use crate::assert_lines_approx_eq;
 use crate::channel::ChannelState;
@@ -389,4 +389,41 @@ fn test_loading_scrollback_in_alt_screen() {
 
     // Make sure we're in the alt screen.
     assert!(model.is_alt_screen_active());
+}
+
+#[test]
+fn session_id_from_link_reads_links_messages_and_bare_ids() {
+    let id = "0b0e7f0c-6f0f-4f6e-9d53-0e0f1c1d2e3f";
+    let session_id = id.parse().expect("valid session ID");
+    let link = join_link(&session_id);
+
+    assert_eq!(session_id_from_link(&link), Some(session_id));
+    assert_eq!(
+        session_id_from_link(&format!("  {link}\n")),
+        Some(session_id)
+    );
+    assert_eq!(
+        session_id_from_link(&format!("Join my terminal: <{link}>, thanks")),
+        Some(session_id)
+    );
+    assert_eq!(
+        session_id_from_link(&format!("{link}?pwd=secret")),
+        Some(session_id)
+    );
+    assert_eq!(session_id_from_link(id), Some(session_id));
+    assert_eq!(session_id_from_link(&format!("\"{id}\"")), Some(session_id));
+}
+
+#[test]
+fn session_id_from_link_rejects_other_text() {
+    assert_eq!(session_id_from_link(""), None);
+    assert_eq!(session_id_from_link("cargo build --release"), None);
+    assert_eq!(
+        session_id_from_link("warposs://shared_session/not-an-id"),
+        None
+    );
+    assert_eq!(
+        session_id_from_link("https://example.com/shared_session/"),
+        None
+    );
 }

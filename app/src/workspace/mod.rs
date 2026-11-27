@@ -157,6 +157,14 @@ pub fn init(app: &mut AppContext) {
             )
             .with_context_predicate(id!("Workspace")),
         ]);
+        if FeatureFlag::ViewingSharedSessions.is_enabled() {
+            app.register_editable_bindings([EditableBinding::new(
+                "workspace:join_shared_session_from_clipboard",
+                "Join shared session from copied link",
+                WorkspaceAction::JoinSharedSessionFromClipboard,
+            )
+            .with_context_predicate(id!("Workspace"))]);
+        }
         app.register_fixed_bindings([FixedBinding::empty(
             "[Debug] View first-time user experience",
             WorkspaceAction::AddGetStartedTab,

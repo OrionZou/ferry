@@ -993,7 +993,7 @@ impl TerminalView {
             ctx,
         );
         self.show_persistent_toast(
-            "Sharing ended due to inactivity".to_owned(),
+            i18n::tr("Sharing ended due to inactivity").to_owned(),
             ToastFlavor::Error,
             ctx,
         );
@@ -1044,7 +1044,7 @@ impl TerminalView {
                 ctx,
             );
             self.show_persistent_toast(
-                "Shared editing permissions were revoked due to inactivity".to_owned(),
+                i18n::tr("Shared editing permissions were revoked due to inactivity").to_owned(),
                 ToastFlavor::Error,
                 ctx,
             );
@@ -1570,7 +1570,7 @@ impl TerminalView {
 
         let window_id = ctx.window_id();
         crate::workspace::ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
-            let toast = DismissibleToast::default(COPY_LINK_TEXT.to_string());
+            let toast = DismissibleToast::default(i18n::tr(COPY_LINK_TEXT).to_string());
             toast_stack.add_ephemeral_toast(toast, window_id, ctx);
         });
 
@@ -1674,7 +1674,7 @@ impl TerminalView {
             && matches!(reason, RoleUpdatedReason::InactivityLimitReached)
         {
             self.show_persistent_toast(
-                "Editing permissions were revoked because the sharer is idle".to_owned(),
+                i18n::tr("Editing permissions were revoked because the sharer is idle").to_owned(),
                 ToastFlavor::Error,
                 ctx,
             );
@@ -2044,7 +2044,7 @@ impl TerminalView {
         appearance
             .ui_builder()
             .button(ButtonVariant::Basic, button_handle)
-            .with_text_label("Request edit access".into())
+            .with_text_label(i18n::tr("Request edit access").into())
             .build()
             .on_click(move |ctx, _, _| {
                 ctx.dispatch_typed_action(TerminalAction::RequestSharedSessionRole(Role::Executor));

@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 use byte_unit::Byte;
 use instant::Duration;
 use serde::{Deserialize, Serialize};
@@ -340,6 +342,26 @@ pub fn join_native_intent(session_id: &SessionId) -> String {
 /// link opens the app, which joins the session as the signed-in account.
 pub fn join_link(session_id: &SessionId) -> String {
     join_native_intent(session_id)
+}
+
+/// Finds the session a piece of text refers to, e.g. the contents of the clipboard.
+///
+/// The text may be a link made by [`join_link`], a message that contains such a link, or just
+/// the session's ID.
+pub fn session_id_from_link(text: &str) -> Option<SessionId> {
+    const LINK_MARKER: &str = "shared_session/";
+    let is_id_char = |c: char| c.is_ascii_hexdigit() || c == '-';
+
+    text.split_whitespace().find_map(|word| {
+        let candidate = match word.find(LINK_MARKER) {
+            Some(start) => &word[start + LINK_MARKER.len()..],
+            None => word.trim_start_matches(|c| !is_id_char(c)),
+        };
+        let end = candidate
+            .find(|c| !is_id_char(c))
+            .unwrap_or(candidate.len());
+        SessionId::from_str(&candidate[..end]).ok()
+    })
 }
 
 /// The event number for events sent to the server. The newtype

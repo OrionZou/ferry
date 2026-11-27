@@ -202,10 +202,10 @@ impl<P: BackingView> PaneHeader<P> {
                 (
                     Icon::Share,
                     self.open_overlay == OpenOverlay::SharingDialog,
-                    "Share".to_string(),
+                    i18n::tr("Share").to_string(),
                 )
             } else {
-                (Icon::Link, false, "Copy link".to_string())
+                (Icon::Link, false, i18n::tr("Copy link").to_string())
             };
 
         let ui_builder = appearance.ui_builder().clone();
@@ -259,9 +259,9 @@ impl<P: BackingView> PaneHeader<P> {
         element.add_child(primary_button);
 
         if !editability.can_edit() {
-            let mut tooltip_text = String::from("Read-only");
+            let mut tooltip_text = String::from(i18n::tr("Read-only"));
             if matches!(editability, ContentEditability::RequiresLogin) {
-                tooltip_text.push_str(". Sign in to edit");
+                tooltip_text.push_str(i18n::tr(". Sign in to edit"));
             }
 
             let ui_builder = appearance.ui_builder().clone();

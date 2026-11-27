@@ -541,7 +541,10 @@ pub fn render_revoke_all_button(
                 );
 
             stack.add_positioned_child(
-                render_tooltip("Revoke all edit permissions".to_string(), appearance),
+                render_tooltip(
+                    i18n::tr("Revoke all edit permissions").to_string(),
+                    appearance,
+                ),
                 OffsetPositioning::offset_from_parent(
                     vec2f(0., 3.),
                     ParentOffsetBounds::Unbounded,
@@ -583,7 +586,7 @@ pub fn render_viewer_role_button(
     let button = icon_button(appearance, icon, false, mouse_state_handle.clone())
         .with_tooltip(move || {
             ui_builder
-                .tool_tip("Change role".to_string())
+                .tool_tip(i18n::tr("Change role").to_string())
                 .build()
                 .finish()
         })

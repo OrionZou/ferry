@@ -264,6 +264,8 @@ pub enum WorkspaceAction {
     ApplyUpdate,
     LogOut,
     CopyVersion(&'static str),
+    /// Joins the shared session whose link is on the clipboard.
+    JoinSharedSessionFromClipboard,
     DownloadNewVersion,
     ConfigureKeybindingSettings {
         keybinding_name: Option<String>,
@@ -949,6 +951,7 @@ impl WorkspaceAction {
             | SummarizeAIConversation { .. }
             | OpenRepository { .. }
             | SelectTabConfig(_)
+            | JoinSharedSessionFromClipboard
             | ToggleVerticalTabsPanel
             | OpenVerticalTabsPanel => true, // actions that actually change a state of the state of user's
             // workspace would most likely require a save, so that if the app gets

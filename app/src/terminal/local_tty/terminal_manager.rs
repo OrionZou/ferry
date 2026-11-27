@@ -1715,7 +1715,7 @@ impl TerminalManager {
 
                 terminal_view.update(ctx, |view, ctx| {
                     view.show_persistent_toast(
-                        "Something went wrong. Please try sharing again.".to_string(),
+                        i18n::tr("Something went wrong. Please try sharing again.").to_string(),
                         ToastFlavor::Error,
                         ctx,
                     );
@@ -2095,7 +2095,7 @@ impl TerminalManager {
                     }
                     LinkAccessLevelUpdateResponse::Error => {
                         let reason_string =
-                            "Failed to update permissions for shared session".to_owned();
+                            i18n::tr("Failed to update permissions for shared session").to_owned();
                         view.show_persistent_toast(reason_string, ToastFlavor::Error, ctx);
                     }
                 });
@@ -2119,7 +2119,7 @@ impl TerminalManager {
                     }
                     TeamAccessLevelUpdateResponse::Error(_) => {
                         view.show_persistent_toast(
-                            ACL_UPDATE_FAILURE_RESPONSE.to_owned(),
+                            i18n::tr(ACL_UPDATE_FAILURE_RESPONSE).to_owned(),
                             crate::view_components::ToastFlavor::Error,
                             ctx,
                         );
@@ -2138,7 +2138,7 @@ impl TerminalManager {
                 if let RemoveGuestResponse::Error(_) = response {
                     terminal_view.update(ctx, |view, ctx| {
                         view.show_persistent_toast(
-                            ACL_UPDATE_FAILURE_RESPONSE.to_owned(),
+                            i18n::tr(ACL_UPDATE_FAILURE_RESPONSE).to_owned(),
                             crate::view_components::ToastFlavor::Error,
                             ctx,
                         );
@@ -2149,7 +2149,7 @@ impl TerminalManager {
                 if let UpdatePendingUserRoleResponse::Error(_) = response {
                     terminal_view.update(ctx, |view, ctx| {
                         view.show_persistent_toast(
-                            ACL_UPDATE_FAILURE_RESPONSE.to_owned(),
+                            i18n::tr(ACL_UPDATE_FAILURE_RESPONSE).to_owned(),
                             crate::view_components::ToastFlavor::Error,
                             ctx,
                         );

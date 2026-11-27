@@ -969,7 +969,7 @@ impl TerminalManager {
                 Self::shared_session_ended(&view, model.clone(), ctx);
                 view.update(ctx, |terminal_view, ctx| {
                     terminal_view.show_persistent_toast(
-                        "Failed to reconnect. Please try again later.".to_owned(),
+                        i18n::tr("Failed to reconnect. Please try again later.").to_owned(),
                         ToastFlavor::Error,
                         ctx,
                     );
@@ -1274,7 +1274,7 @@ impl TerminalManager {
                     }
                     LinkAccessLevelUpdateResponse::Error => {
                         terminal_view.show_persistent_toast(
-                            "Failed to update permissions for shared session".to_owned(),
+                            i18n::tr("Failed to update permissions for shared session").to_owned(),
                             ToastFlavor::Error,
                             ctx,
                         );
@@ -1303,7 +1303,7 @@ impl TerminalManager {
                     }
                     TeamAccessLevelUpdateResponse::Error(_) => {
                         terminal_view.show_persistent_toast(
-                            "Something went wrong. Please try again.".to_owned(),
+                            i18n::tr("Something went wrong. Please try again.").to_owned(),
                             ToastFlavor::Error,
                             ctx,
                         );
@@ -1318,12 +1318,12 @@ impl TerminalManager {
                     view.update(ctx, |terminal_view, ctx| {
                         let reason_string = match reason {
                             session_sharing_protocol::common::FailedToAddGuestsReason::NotWarpUsers => {
-                                "One or more of the emails are not Warp users.".to_owned()
+                                i18n::tr("One or more of the emails are not Warp users.").to_owned()
                             }
                             session_sharing_protocol::common::FailedToAddGuestsReason::GuestAlreadyAdded => {
-                                "One or more of the guests has already been added.".to_owned()
+                                i18n::tr("One or more of the guests has already been added.").to_owned()
                             }
-                            _ => "Something went wrong. Please try again.".to_owned(),
+                            _ => i18n::tr("Something went wrong. Please try again.").to_owned(),
                         };
                         terminal_view.show_persistent_toast(reason_string, ToastFlavor::Error, ctx);
                     });
@@ -1336,7 +1336,7 @@ impl TerminalManager {
                     };
                     view.update(ctx, |terminal_view, ctx| {
                         terminal_view.show_persistent_toast(
-                            "Something went wrong. Please try again.".to_owned(),
+                            i18n::tr("Something went wrong. Please try again.").to_owned(),
                             ToastFlavor::Error,
                             ctx,
                         );
@@ -1350,7 +1350,7 @@ impl TerminalManager {
                     };
                     view.update(ctx, |terminal_view, ctx| {
                         terminal_view.show_persistent_toast(
-                            "Something went wrong. Please try again.".to_owned(),
+                            i18n::tr("Something went wrong. Please try again.").to_owned(),
                             ToastFlavor::Error,
                             ctx,
                         );

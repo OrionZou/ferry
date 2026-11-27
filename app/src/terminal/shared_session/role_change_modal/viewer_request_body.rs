@@ -39,10 +39,10 @@ impl ViewerRequestBody {
         }
     }
 
-    fn role_label(&self) -> &str {
+    fn header(&self) -> &'static str {
         match self.role {
-            Role::Executor => "edit",
-            _ => "view",
+            Role::Executor => i18n::tr("You have requested edit mode"),
+            _ => i18n::tr("You have requested view mode"),
         }
     }
 
@@ -64,13 +64,13 @@ impl View for ViewerRequestBody {
 
     fn render(&self, app: &AppContext) -> Box<dyn Element> {
         let appearance = Appearance::as_ref(app);
-        let header = format!("You have requested {} mode", self.role_label());
-        let text = format!("Waiting for {}...", self.display_name);
+        let header = self.header();
+        let text = i18n::tr!("Waiting for {name}...", name = self.display_name);
 
         let cancel_button = appearance
             .ui_builder()
             .button(ButtonVariant::Outlined, self.mouse_state_handle.clone())
-            .with_centered_text_label(String::from("Cancel request"))
+            .with_centered_text_label(String::from(i18n::tr("Cancel request")))
             .with_style(UiComponentStyles {
                 font_size: Some(TEXT_FONT_SIZE),
                 font_weight: Some(Weight::Bold),

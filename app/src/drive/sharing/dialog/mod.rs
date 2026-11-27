@@ -265,7 +265,7 @@ impl SharingDialog {
             email_editor: ctx.add_typed_action_view(|ctx| {
                 let mut view = WordBlockEditorView::new(
                     ctx,
-                    "Emails",
+                    i18n::tr("Emails"),
                     13.,
                     vec![' ', ','],
                     EMAIL_CHIP_WIDTH,
@@ -954,7 +954,10 @@ impl SharingDialog {
             let window_id = ctx.window_id();
             let object_name = self.targeted_object_name(ctx);
             ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
-                let toast = DismissibleToast::default(format!("Copied link to {object_name}."));
+                let toast = DismissibleToast::default(i18n::tr!(
+                    "Copied link to {object_name}.",
+                    object_name = object_name
+                ));
                 toast_stack.add_ephemeral_toast(toast, window_id, ctx);
             });
         }
@@ -1418,7 +1421,7 @@ impl SharingDialog {
                     self.ui_state_handles.invite_access_level_button.clone(),
                 )
                 .with_centered_text_label(
-                    self.invite_form.selected_access_level.label().to_string(),
+                    i18n::tr(self.invite_form.selected_access_level.label()).to_string(),
                 )
                 .build()
                 .on_click(|ctx, _, _| {
@@ -1451,7 +1454,7 @@ impl SharingDialog {
                 ButtonVariant::Accent,
                 self.ui_state_handles.invite_button.clone(),
             )
-            .with_centered_text_label("Invite".into())
+            .with_centered_text_label(i18n::tr("Invite").into())
             .with_style(UiComponentStyles {
                 // Adjust the height to match the email editor's padding.
                 height: Some(style::ACL_ITEM_HEIGHT + 6.),
@@ -1493,17 +1496,17 @@ impl SharingDialog {
                 .with_cross_axis_alignment(CrossAxisAlignment::Start);
 
             if !validation_state.duplicate_guests.is_empty() {
-                let error_text = format!(
-                    "Already shared with {}",
-                    validation_state.duplicate_guests.iter().format(", ")
+                let error_text = i18n::tr!(
+                    "Already shared with {guests}",
+                    guests = validation_state.duplicate_guests.iter().join(", ")
                 );
                 contents.add_child(self.render_error_message(error_text, appearance));
             }
 
             if !validation_state.invalid_emails.is_empty() {
-                let error_text = format!(
-                    "Invalid address: {}",
-                    validation_state.invalid_emails.iter().format(", ")
+                let error_text = i18n::tr!(
+                    "Invalid address: {addresses}",
+                    addresses = validation_state.invalid_emails.iter().join(", ")
                 );
                 contents.add_child(self.render_error_message(error_text, appearance));
             }
@@ -1789,7 +1792,7 @@ impl SharingDialog {
     fn render_access_header(&self, appearance: &Appearance) -> Box<dyn Element> {
         appearance
             .ui_builder()
-            .span("Who has access")
+            .span(i18n::tr("Who has access"))
             .with_style(UiComponentStyles {
                 font_color: Some(style::label_text(appearance)),
                 font_size: Some(style::PRIMARY_TEXT_SIZE),
@@ -1818,10 +1821,10 @@ impl SharingDialog {
         let text = appearance
             .ui_builder()
             .wrappable_text(
-                format!(
-                    "Live session started at {} on {}",
-                    started_at.format("%l:%M%P"),
-                    started_at.format("%m/%d"),
+                i18n::tr!(
+                    "Live session started at {time} on {date}",
+                    time = started_at.format("%l:%M%P"),
+                    date = started_at.format("%m/%d"),
                 ),
                 true,
             )
@@ -1853,14 +1856,19 @@ impl SharingDialog {
             return None;
         }
 
-        const PREFIX: &str = "You must have full access to manage permissions. You have ";
-        const SUFFIX: &str = " access.";
-        let access_level_start = PREFIX.chars().count();
-        let access_level_end = access_level_start + access_level.name().chars().count();
+        // The access level is shown in bold, wherever the translation places it.
+        const LEVEL_MARKER: &str = "{level}";
+        let template =
+            i18n::tr("You must have full access to manage permissions. You have {level} access.");
+        let level = i18n::tr(access_level.name());
+        let access_level_start = template
+            .find(LEVEL_MARKER)
+            .map_or(0, |byte_index| template[..byte_index].chars().count());
+        let access_level_end = access_level_start + level.chars().count();
 
         let text = appearance
             .ui_builder()
-            .wrappable_text(format!("{PREFIX}{}{SUFFIX}", access_level.name()), true)
+            .wrappable_text(template.replace(LEVEL_MARKER, level), true)
             .with_style(UiComponentStyles {
                 font_color: Some(style::label_text(appearance)),
                 ..Default::default()
@@ -1884,15 +1892,17 @@ impl SharingDialog {
         let owner = self.owner(app)?;
 
         let tooltip_text = match owner {
-            Subject::Team(_) => "Team objects automatically grant full permissions to team members",
-            _ => "Owners always have full permissions on their objects",
+            Subject::Team(_) => {
+                i18n::tr("Team objects automatically grant full permissions to team members")
+            }
+            _ => i18n::tr("Owners always have full permissions on their objects"),
         };
         let owner_access_label = render_with_detail_tooltip(
             tooltip_text,
             self.ui_state_handles.owner_tooltip.clone(),
             appearance
                 .ui_builder()
-                .span(SharingAccessLevel::Full.label())
+                .span(i18n::tr(SharingAccessLevel::Full.label()))
                 .with_style(UiComponentStyles {
                     font_color: Some(
                         appearance
@@ -1970,8 +1980,8 @@ impl SharingDialog {
         );
 
         let menu_button_label = match self.link_sharing_state.access_level {
-            Some(access_level) => access_level.label(),
-            None => NO_ACCESS_LABEL,
+            Some(access_level) => i18n::tr(access_level.label()),
+            None => i18n::tr(NO_ACCESS_LABEL),
         };
         let mut menu_button = appearance
             .ui_builder()
@@ -2149,8 +2159,8 @@ impl SharingDialog {
 
         let menu_button = {
             let label = match self.team_sharing_state.access_level {
-                Some(access_level) => access_level.label(),
-                None => NO_ACCESS_LABEL,
+                Some(access_level) => i18n::tr(access_level.label()),
+                None => i18n::tr(NO_ACCESS_LABEL),
             };
             let button = appearance
                 .ui_builder()
@@ -2274,7 +2284,7 @@ impl SharingDialog {
         let mut access_level_button = appearance
             .ui_builder()
             .button(ButtonVariant::Text, guest.menu_button_handle.clone())
-            .with_centered_text_label(guest.current_access_level.label().to_string())
+            .with_centered_text_label(i18n::tr(guest.current_access_level.label()).to_string())
             .with_style(UiComponentStyles {
                 padding: Some(Coords::default()),
                 ..Default::default()
@@ -2381,7 +2391,9 @@ impl SharingDialog {
             .with_padding_right(10.)
             .finish();
 
-        let name_text = subject.name(app).unwrap_or(Cow::Borrowed("Unknown"));
+        let name_text = subject
+            .name(app)
+            .unwrap_or(Cow::Borrowed(i18n::tr("Unknown")));
         let name_label = appearance
             .ui_builder()
             .span(name_text)
@@ -2447,7 +2459,7 @@ impl SharingDialog {
     fn download_qr_code(&self, ctx: &mut ViewContext<Self>) {
         let Some(url) = self.target_link(ctx) else {
             self.show_ephemeral_toast(
-                DismissibleToast::error("Unable to download QR code.".to_string()),
+                DismissibleToast::error(i18n::tr("Unable to download QR code.").to_string()),
                 ctx,
             );
             return;
@@ -2457,7 +2469,7 @@ impl SharingDialog {
             Ok(png) => png,
             Err(_) => {
                 self.show_ephemeral_toast(
-                    DismissibleToast::error("Unable to download QR code.".to_string()),
+                    DismissibleToast::error(i18n::tr("Unable to download QR code.").to_string()),
                     ctx,
                 );
                 return;
@@ -2485,11 +2497,11 @@ impl SharingDialog {
     fn handle_qr_write_result(&self, result: std::io::Result<()>, ctx: &mut ViewContext<Self>) {
         match result {
             Ok(()) => self.show_ephemeral_toast(
-                DismissibleToast::success("QR code downloaded.".to_string()),
+                DismissibleToast::success(i18n::tr("QR code downloaded.").to_string()),
                 ctx,
             ),
             Err(_) => self.show_ephemeral_toast(
-                DismissibleToast::error("Unable to download QR code.".to_string()),
+                DismissibleToast::error(i18n::tr("Unable to download QR code.").to_string()),
                 ctx,
             ),
         }
@@ -2604,7 +2616,7 @@ impl SharingDialog {
         .finish();
         let title = appearance
             .ui_builder()
-            .span("Share session QR code")
+            .span(i18n::tr("Share session QR code"))
             .with_style(UiComponentStyles {
                 font_color: Some(foreground),
                 font_size: Some(style::HEADER_TEXT_SIZE),
@@ -2673,14 +2685,14 @@ impl SharingDialog {
                         self.render_footer_icon_button(
                             Icon::Copy,
                             SharingDialogAction::CopyLink,
-                            "Copy link",
+                            i18n::tr("Copy link"),
                             self.ui_state_handles.qr_copy_button.clone(),
                             appearance,
                         ),
                         Container::new(self.render_footer_icon_button(
                             Icon::Download,
                             SharingDialogAction::DownloadQrCode,
-                            "Download QR code",
+                            i18n::tr("Download QR code"),
                             self.ui_state_handles.qr_download_button.clone(),
                             appearance,
                         ))
@@ -2703,7 +2715,7 @@ impl SharingDialog {
             .unwrap_or_else(|| {
                 appearance
                     .ui_builder()
-                    .paragraph("Unable to create QR code for this session link.")
+                    .paragraph(i18n::tr("Unable to create QR code for this session link."))
                     .with_style(UiComponentStyles {
                         font_color: Some(style::acl_secondary_text_color(appearance)),
                         ..Default::default()
@@ -2757,7 +2769,7 @@ impl SharingDialog {
             .with_text_and_icon_label(
                 TextAndIcon::new(
                     TextAndIconAlignment::IconFirst,
-                    "Copy link",
+                    i18n::tr("Copy link"),
                     Icon::Link.to_warpui_icon(copy_button_foreground),
                     MainAxisSize::Min,
                     MainAxisAlignment::SpaceBetween,
@@ -2788,7 +2800,7 @@ impl SharingDialog {
             self.render_footer_icon_button(
                 Icon::QrCode,
                 SharingDialogAction::ShowQrCode,
-                "Show QR code",
+                i18n::tr("Show QR code"),
                 self.ui_state_handles.qr_code_button.clone(),
                 appearance,
             )

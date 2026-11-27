@@ -1569,14 +1569,18 @@ pub fn session_terminated_reason_string(
     match reason {
         SessionTerminatedReason::NoUserQuotaRemaining {} => {
             // TODO: we should pass down the next refresh time to tell the user.
-            NO_QUOTA_REMAINING_MESSAGE.to_string()
+            i18n::tr(NO_QUOTA_REMAINING_MESSAGE).to_string()
         }
         SessionTerminatedReason::ExceededSizeLimit => {
             let max_bytes = max_session_size.get_appropriate_unit(UnitType::Decimal);
-            format!("Session limit ({max_bytes}) exceeded. Please reshare to continue.")
+            i18n::tr!(
+                "Session limit ({max_bytes}) exceeded. Please reshare to continue.",
+                max_bytes = max_bytes
+            )
         }
         SessionTerminatedReason::InternalServerError { .. } => {
-            "Session ended due to an internal error. Please try sharing again.".to_string()
+            i18n::tr("Session ended due to an internal error. Please try sharing again.")
+                .to_string()
         }
     }
 }
@@ -1585,28 +1589,30 @@ pub fn session_terminated_reason_string(
 pub fn failed_to_initialize_session_user_error(reason: &FailedToInitializeSessionReason) -> String {
     match reason {
         FailedToInitializeSessionReason::InternalServerError { .. } => {
-            "An internal error occurred. Please try sharing again."
+            i18n::tr("An internal error occurred. Please try sharing again.")
         }
         FailedToInitializeSessionReason::ScrollbackTooLarge {} => {
-            "Scrollback exceeds limit. Try sharing again without scrollback."
+            i18n::tr("Scrollback exceeds limit. Try sharing again without scrollback.")
         }
         FailedToInitializeSessionReason::NoUserQuotaRemaining { .. } => {
             // TODO: we should pass down the next refresh time to tell the user.
-            NO_QUOTA_REMAINING_MESSAGE
+            i18n::tr(NO_QUOTA_REMAINING_MESSAGE)
         }
-        FailedToInitializeSessionReason::UserNotFound => "You must be logged in to share sessions.",
+        FailedToInitializeSessionReason::UserNotFound => {
+            i18n::tr("You must be logged in to share sessions.")
+        }
     }
     .to_string()
 }
 
 pub fn failed_to_add_guests_user_error(reason: &FailedToAddGuestsReason) -> String {
     match reason {
-        FailedToAddGuestsReason::Invalid => "Something went wrong. Please try again.",
+        FailedToAddGuestsReason::Invalid => i18n::tr("Something went wrong. Please try again."),
         FailedToAddGuestsReason::NotWarpUsers => {
-            "One or more emails were not associated with Warp accounts."
+            i18n::tr("One or more emails were not associated with Warp accounts.")
         }
         FailedToAddGuestsReason::GuestAlreadyAdded => {
-            "One or more emails have already been added to the session."
+            i18n::tr("One or more emails have already been added to the session.")
         }
     }
     .to_string()

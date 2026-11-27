@@ -405,7 +405,7 @@ use crate::terminal::session_settings::{
     SessionSettingsChangedEvent, WorkingDirectoryMode,
 };
 use crate::terminal::settings::{SpacingMode, TerminalSettings};
-use crate::terminal::shared_session::SharedSessionActionSource;
+use crate::terminal::shared_session::{session_id_from_link, SharedSessionActionSource};
 use crate::terminal::shell::ShellType;
 use crate::terminal::view::ambient_agent::{AuthSecretFtuxView, AuthSecretFtuxViewEvent};
 #[cfg(all(feature = "local_fs", not(target_family = "wasm")))]
@@ -6445,6 +6445,25 @@ impl Workspace {
     fn copy_version(&mut self, version: &str, ctx: &mut ViewContext<Self>) {
         ctx.clipboard()
             .write(ClipboardContent::plain_text(version.to_string()));
+    }
+
+    /// Joins the shared session whose link (or ID) is on the clipboard, in a new tab.
+    fn join_shared_session_from_clipboard(&mut self, ctx: &mut ViewContext<Self>) {
+        let clipboard_text = ctx.clipboard().read().plain_text;
+        match session_id_from_link(&clipboard_text) {
+            Some(session_id) => self.add_tab_for_joining_shared_session(session_id, ctx),
+            None => {
+                self.toast_stack.update(ctx, |toast_stack, ctx| {
+                    let toast = DismissibleToast::error(
+                        i18n::tr(
+                            "No shared session link on the clipboard. Copy the link, then try again.",
+                        )
+                        .to_owned(),
+                    );
+                    toast_stack.add_ephemeral_toast(toast, ctx);
+                });
+            }
+        }
     }
 
     fn export_all_warp_drive_objects(&mut self, ctx: &mut ViewContext<Self>) {
@@ -23590,6 +23609,7 @@ impl TypedActionView for Workspace {
                 self.export_all_warp_drive_objects(ctx);
             }
             CopyVersion(version) => self.copy_version(version, ctx),
+            JoinSharedSessionFromClipboard => self.join_shared_session_from_clipboard(ctx),
             DownloadNewVersion => self.download_new_version(ctx),
             ConfigureKeybindingSettings { keybinding_name } => {
                 self.show_keyboard_settings(keybinding_name.as_deref(), ctx)
