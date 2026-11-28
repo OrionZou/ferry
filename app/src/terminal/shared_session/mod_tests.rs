@@ -7,7 +7,6 @@ use warpui::r#async::executor::Background;
 use warpui::units::Lines;
 
 use super::{decode_scrollback, join_link, session_id_from_link, SharedSessionScrollbackType};
-use crate::ai::blocklist::agent_view::AgentViewState;
 use crate::assert_lines_approx_eq;
 use crate::channel::ChannelState;
 use crate::terminal::color::List;
@@ -287,13 +286,7 @@ fn test_loading_scrollback() {
 
     // The last scrollback block is the active block and contains the prompt.
     assert_eq!(model.block_list().active_block_index(), 3.into());
-    assert_eq!(
-        model
-            .block_list()
-            .active_block()
-            .height(&AgentViewState::Inactive),
-        Lines::zero()
-    );
+    assert_eq!(model.block_list().active_block().height(), Lines::zero());
     assert!(!model.block_list().active_block().started());
     assert_eq!(
         model.block_list().active_block().session_id(),
@@ -333,13 +326,7 @@ fn test_loading_scrollback_with_completed_last_block_creates_active_block() {
     );
 
     assert_eq!(model.block_list().active_block_index(), 3.into());
-    assert_eq!(
-        model
-            .block_list()
-            .active_block()
-            .height(&AgentViewState::Inactive),
-        Lines::zero()
-    );
+    assert_eq!(model.block_list().active_block().height(), Lines::zero());
     assert!(!model.block_list().active_block().started());
 }
 
@@ -377,14 +364,7 @@ fn test_loading_scrollback_in_alt_screen() {
     );
 
     // The last scrollback block is the active block and contains the prompt.
-    assert_lines_approx_eq!(
-        model
-            .block_list()
-            .block_at(2.into())
-            .unwrap()
-            .height(&AgentViewState::Inactive),
-        0.
-    );
+    assert_lines_approx_eq!(model.block_list().block_at(2.into()).unwrap().height(), 0.);
     assert!(!model.block_list().block_at(2.into()).unwrap().started());
 
     // Make sure we're in the alt screen.

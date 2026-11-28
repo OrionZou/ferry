@@ -71,16 +71,15 @@ use crate::resource_center::{
 };
 #[cfg(target_family = "wasm")]
 use crate::server::cloud_objects::update_manager::UpdateManager;
-use crate::server::ids::{ObjectUid, SyncId};
+use crate::server::ids::SyncId;
 use crate::server::server_api::{ServerApi, ServerApiProvider};
-use crate::server::telemetry::{AnonymousUserSignupEntrypoint, PaletteSource, TelemetryEvent};
+use crate::server::telemetry::{PaletteSource, TelemetryEvent};
 use crate::session_management::SessionNavigationData;
 use crate::settings::PaneSettings;
 use crate::settings_view::SettingsSection;
 use crate::shell_indicator::ShellIndicatorType;
 use crate::terminal::available_shells::{AvailableShell, AvailableShells};
 #[cfg(not(target_family = "wasm"))]
-use crate::terminal::cli_agent_sessions::plugin_manager::PluginModalKind;
 use crate::terminal::focus_env::add_session_focus_env_vars;
 use crate::terminal::general_settings::{GeneralSettings, GeneralSettingsChangedEvent};
 #[cfg(feature = "local_tty")]
@@ -93,9 +92,7 @@ use crate::terminal::shared_session::role_change_modal::{
     RoleChangeCloseSource, RoleChangeModal, RoleChangeModalEvent,
 };
 use crate::terminal::shared_session::share_modal::{ShareSessionModal, ShareSessionModalEvent};
-use crate::terminal::shared_session::{
-    self, IsSharedSessionCreator, SharedSessionActionSource, SharedSessionSource,
-};
+use crate::terminal::shared_session::{self, IsSharedSessionCreator, SharedSessionActionSource};
 use crate::terminal::view::ssh_file_upload::FileUploadId;
 use crate::terminal::view::{BlockNotification, SyncEvent, TerminalViewState};
 use crate::terminal::{
@@ -109,7 +106,6 @@ use crate::util::bindings::{is_binding_pty_compliant, CustomAction};
 #[cfg(feature = "local_fs")]
 use crate::util::openable_file_type::FileTarget;
 use crate::view_components::ToastFlavor;
-use crate::workflows::workflow::Workflow;
 use crate::workflows::{WorkflowSelectionSource, WorkflowSource, WorkflowType};
 use crate::workspace::{self, CommandSearchOptions, PaneViewLocator, TabBarLocation};
 use crate::{cmd_or_ctrl_shift, report_if_error, send_telemetry_from_ctx};
@@ -433,8 +429,6 @@ pub enum Event {
     OpenWorkflowModalWithCommand(String),
     // Tell the workspace to open the workflow for edit.
     OpenCloudWorkflowForEdit(SyncId),
-    // Tell the workspace to open the workflow modal with an unsaved workflow.
-    OpenWorkflowModalWithTemporary(Box<Workflow>),
     OpenPromptEditor,
     /// tell the workspace to open a file within Warp.
     OpenFileInWarp {
@@ -451,10 +445,6 @@ pub enum Event {
         source: CodeSource,
         layout: crate::util::file::external_editor::settings::EditorLayout,
         line_col: Option<LineAndColumnArg>,
-    },
-    #[cfg(feature = "local_fs")]
-    PreviewCodeInWarp {
-        source: CodeSource,
     },
     OpenCodeReviewPane(CodeReviewPanelArg),
     ToggleCodeReviewPane(CodeReviewPanelArg),
@@ -510,8 +500,6 @@ pub enum Event {
     },
     /// Clears the hovered tab index so it no longer appears as highlighted drop target
     ClearHoveredTabIndex,
-    OpenWarpDriveObjectInPane(ObjectUid),
-    AnonymousUserSignup,
     /// Request that the workspace open the command palette.
     OpenPalette {
         mode: PaletteMode,
@@ -548,10 +536,6 @@ pub enum Event {
         flavor: ToastFlavor,
         pane_id: Option<PaneId>,
     },
-    SignupAnonymousUser {
-        entrypoint: AnonymousUserSignupEntrypoint,
-    },
-    OpenThemeChooser,
     OpenFilesPalette {
         source: PaletteSource,
     },
@@ -561,30 +545,11 @@ pub enum Event {
         target: FileTarget,
         line_col: Option<LineAndColumnArg>,
     },
-    /// File was renamed in the file tree
-    #[cfg(feature = "local_fs")]
-    FileRenamed {
-        old_path: PathBuf,
-        new_path: PathBuf,
-    },
-    /// File was deleted in the file tree
-    #[cfg(feature = "local_fs")]
-    FileDeleted {
-        path: PathBuf,
-    },
     RepoChanged,
-    CDToDirectory {
-        path: PathBuf,
-    },
-    OpenDirectoryInNewTab {
-        path: PathBuf,
-    },
     /// Request to open LSP logs in a terminal pane
     OpenLspLogs {
         log_path: PathBuf,
     },
-    #[cfg(not(target_family = "wasm"))]
-    OpenPluginInstructionsPane(crate::terminal::CLIAgent, PluginModalKind),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1801,7 +1766,6 @@ impl PaneGroup {
                 terminal_pane_id,
                 open_source,
                 terminal_view.as_ref(ctx).model.clone(),
-                terminal_view.id(),
                 ctx,
             );
         });
@@ -1876,13 +1840,7 @@ impl PaneGroup {
                 };
 
                 terminal_view.update(ctx, |view, ctx| {
-                    view.attempt_to_share_session(
-                        *scrollback_type,
-                        Some(*source),
-                        SharedSessionSource::user(None),
-                        false,
-                        ctx,
-                    );
+                    view.attempt_to_share_session(*scrollback_type, Some(*source), ctx);
                 });
             }
             ShareSessionModalEvent::Upgrade => {
@@ -3970,7 +3928,6 @@ impl PaneGroup {
                     initial_size,
                     model_event_sender,
                     ctx.window_id(),
-                    None,
                     ctx,
                 );
             } else if #[cfg(feature = "local_tty")] {
@@ -3980,13 +3937,11 @@ impl PaneGroup {
                     is_shared_session,
                     resources,
                     restored_blocks,
-                    None,
                     user_default_shell_unsupported_banner_model_handle,
                     initial_size,
                     model_event_sender,
                     ctx.window_id(),
                     chosen_shell,
-                    None,
                     ctx,
                 );
             } else {
@@ -3999,7 +3954,6 @@ impl PaneGroup {
                         shell_type: ShellType::Zsh
                     },
                     resources,
-                    None,
                     None,
                     initial_size,
                     ctx.window_id(),
@@ -4029,8 +3983,6 @@ impl PaneGroup {
                     resources,
                     initial_size,
                     window_id,
-                    false, // enable_orchestration_polling
-                    false, // is_cloud_mode
                     ctx,
                 ));
             terminal_manager

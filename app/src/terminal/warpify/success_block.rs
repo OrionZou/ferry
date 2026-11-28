@@ -15,13 +15,14 @@ use warpui::{AppContext, Element, Entity, SingletonEntity, TypedActionView, View
 use super::render::{HORIZONTAL_TEXT_MARGIN, SSH_DOCS_URL, SUBSHELL_DOCS_URL};
 use super::settings::WarpifySettings;
 use super::{render, subshell_bootstrap_success_block_bytes, WarpificationSource};
-use crate::ai::agent::ProgrammingLanguage;
-use crate::ai::blocklist::code_block::{render_runnable_code_snippet, CodeSnippetButtonHandles};
 use crate::appearance::Appearance;
 use crate::terminal::model::terminal_model::SubshellInitializationInfo;
 use crate::terminal::shell::{Shell, ShellType};
 use crate::ui_components::blended_colors;
 use crate::ui_components::icons::Icon as UiIcon;
+use crate::view_components::runnable_code_snippet::{
+    render_runnable_code_snippet, CodeSnippetButtonHandles,
+};
 use crate::workspace::WorkspaceAction;
 
 const VERTICAL_TEXT_MARGIN: f32 = 16.;
@@ -233,29 +234,20 @@ impl WarpifySuccessBlock {
             return None;
         }
 
-        let shell_language = ProgrammingLanguage::Shell(auto_warpify_snippet.shell_type);
         let runnable_command = render_runnable_code_snippet(
             &auto_warpify_snippet.output_grid,
-            if auto_warpify_snippet.can_write_to_rc {
-                Some(&shell_language)
-            } else {
-                None
-            },
-            Some(Box::new({
-                move |code_snippet, ctx| {
-                    ctx.dispatch_typed_action(WorkspaceAction::RunCommand(
-                        code_snippet.to_string(),
-                    ));
+            auto_warpify_snippet
+                .can_write_to_rc
+                .then_some(auto_warpify_snippet.shell_type),
+            Box::new(|code_snippet, ctx| {
+                ctx.dispatch_typed_action(WorkspaceAction::RunCommand(code_snippet));
 
-                    ctx.dispatch_typed_action(WarpifySuccessBlockAction::ClearAutoWarpifySnippet);
-                }
-            })),
-            Some(Box::new({
-                move |code_snippet, ctx| {
-                    ctx.dispatch_typed_action(WorkspaceAction::CopyTextToClipboard(code_snippet));
-                }
-            })),
-            Some(auto_warpify_snippet.code_snippet_handles.clone()),
+                ctx.dispatch_typed_action(WarpifySuccessBlockAction::ClearAutoWarpifySnippet);
+            }),
+            Box::new(|code_snippet, ctx| {
+                ctx.dispatch_typed_action(WorkspaceAction::CopyTextToClipboard(code_snippet));
+            }),
+            auto_warpify_snippet.code_snippet_handles.clone(),
             app,
         );
 

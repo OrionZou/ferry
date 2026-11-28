@@ -1,9 +1,7 @@
 use super::*;
 
 #[test]
-fn wsl_env_allowlist_includes_client_version_without_notifications_flag() {
-    let _guard = FeatureFlag::HOANotifications.override_enabled(false);
-
+fn wsl_env_allowlist_includes_client_version() {
     let wslenv = wsl_env_allowlist(false).to_string_lossy().into_owned();
 
     assert_eq!(
@@ -25,9 +23,7 @@ fn wsl_env_allowlist_includes_client_version_without_notifications_flag() {
 }
 
 #[test]
-fn wsl_env_allowlist_includes_cli_agent_protocol_when_notifications_flag_is_enabled() {
-    let _guard = FeatureFlag::HOANotifications.override_enabled(true);
-
+fn wsl_env_allowlist_includes_initial_working_dir_when_requested() {
     let wslenv = wsl_env_allowlist(true).to_string_lossy().into_owned();
 
     assert_eq!(
@@ -44,7 +40,6 @@ fn wsl_env_allowlist_includes_cli_agent_protocol_when_notifications_flag_is_enab
             format!("{TERMINAL_SESSION_UUID_ENV}/u"),
             format!("{FOCUS_URL_ENV}/u"),
             format!("{PROMPT_NODE_VERSION_ENABLED_NAME}/u"),
-            format!("{CLI_AGENT_PROTOCOL_VERSION_NAME}/u"),
             format!("{INITIAL_WORKING_DIR_NAME}/pu"),
         ],
     );

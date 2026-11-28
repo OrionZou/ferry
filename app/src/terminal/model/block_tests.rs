@@ -8,7 +8,6 @@ use futures_lite::stream::StreamExt;
 use warp_core::features::FeatureFlag;
 
 use super::*;
-use crate::ai::blocklist::agent_view::AgentViewState;
 use crate::terminal::model::ansi::{Attr, Handler};
 use crate::terminal::model::cell::Flags;
 use crate::terminal::model::header_grid::PromptEndPoint;
@@ -48,7 +47,7 @@ pub fn test_find() {
 
     block.precmd(PrecmdValue::default());
     block.start();
-    assert_lines_approx_eq!(block.height(&AgentViewState::Inactive), 3.);
+    assert_lines_approx_eq!(block.height(), 3.);
 
     assert_approx_eq!(
         BlockSection,
@@ -86,7 +85,7 @@ pub fn test_find() {
     block.header_grid.command_grid_linefeed();
     block.header_grid.command_grid_linefeed();
 
-    assert_lines_approx_eq!(block.height(&AgentViewState::Inactive), 6.);
+    assert_lines_approx_eq!(block.height(), 6.);
 
     assert_approx_eq!(
         BlockSection,
@@ -151,7 +150,7 @@ pub fn test_find() {
 
     assert_eq!(block.header_grid.prompt_and_command_number_of_rows(), 3);
     assert_eq!(block.output_grid.len(), 3);
-    assert_lines_approx_eq!(block.height(&AgentViewState::Inactive), 8.5);
+    assert_lines_approx_eq!(block.height(), 8.5);
 
     assert_approx_eq!(
         BlockSection,
@@ -252,7 +251,7 @@ pub fn test_find() {
 
     assert_eq!(block.header_grid.prompt_and_command_number_of_rows(), 2);
     assert_eq!(block.output_grid.len(), 3);
-    assert_lines_approx_eq!(block.height(&AgentViewState::Inactive), 7.5);
+    assert_lines_approx_eq!(block.height(), 7.5);
 
     assert_approx_eq!(
         BlockSection,
@@ -508,12 +507,12 @@ pub fn test_block_height_non_bootstrapped_block() {
     block.on_finish_byte_processing(&ansi::ProcessorInput::new(&[]));
 
     // The block is empty since it was never started.
-    assert!(block.is_empty(&AgentViewState::Inactive));
+    assert!(block.is_empty());
 
     block.start();
 
     // The block should be non-empty even though it wasn't bootstrapped.
-    assert_lines_approx_eq!(block.height(&AgentViewState::Inactive), 5.);
+    assert_lines_approx_eq!(block.height(), 5.);
 }
 
 #[test]
@@ -540,7 +539,7 @@ fn test_background_block() {
     // Background blocks have the usual top and bottom padding, but no
     // between-grid padding because there's only one grid.
     assert_lines_approx_eq!(block.output_grid_displayed_height(), 3);
-    assert_lines_approx_eq!(block.height(&AgentViewState::Inactive), 4.2);
+    assert_lines_approx_eq!(block.height(), 4.2);
 }
 
 #[test]
@@ -1589,62 +1588,4 @@ fn test_restored_block_was_local() {
         .with_bootstrap_stage(BootstrapStage::RestoreBlocks)
         .build();
     assert_eq!(block.restored_block_was_local(), None);
-}
-
-#[test]
-fn test_deserialize_legacy_agent_view_visibility_agent_variant() {
-    let origin_conversation_id = AIConversationId::new();
-    let json = format!("{{\"Agent\":{{\"conversation_id\":\"{origin_conversation_id}\"}}}}");
-
-    let visibility: SerializedAgentViewVisibility = serde_json::from_str(&json).unwrap();
-    match visibility {
-        SerializedAgentViewVisibility::Agent {
-            origin_conversation_id: parsed_origin_conversation_id,
-            pending_other_conversation_ids,
-            other_conversation_ids,
-        } => {
-            assert_eq!(parsed_origin_conversation_id, origin_conversation_id);
-            assert!(pending_other_conversation_ids.is_empty());
-            assert!(other_conversation_ids.is_empty());
-        }
-        _ => panic!("Expected agent visibility"),
-    }
-}
-
-#[test]
-fn test_calculate_optimal_row_counts_wide_terminal() {
-    // Terminal width >= 150 should return default values
-    let (top, bottom) = calculate_optimal_row_counts(150, 100, 200);
-    assert_eq!(top, 100);
-    assert_eq!(bottom, 200);
-
-    let (top, bottom) = calculate_optimal_row_counts(200, 50, 100);
-    assert_eq!(top, 50);
-    assert_eq!(bottom, 100);
-}
-
-#[test]
-fn test_calculate_optimal_row_counts_narrow_terminal() {
-    // Terminal width < 150 should optimize based on target total cells
-    let (top, bottom) = calculate_optimal_row_counts(75, 100, 200);
-
-    // Target total cells = (100 + 200) * 150 = 45,000
-    // Total rows for width 75 = 45,000 / 75 = 600
-    // Top rows = (600 * 100) / 300 = 200
-    // Bottom rows = 600 - 200 = 400
-    assert_eq!(top, 200);
-    assert_eq!(bottom, 400);
-}
-
-#[test]
-fn test_calculate_optimal_row_counts_very_narrow_terminal() {
-    // Test edge case with very narrow terminal
-    let (top, bottom) = calculate_optimal_row_counts(30, 100, 200);
-
-    // Target total cells = (100 + 200) * 150 = 45,000
-    // Total rows for width 30 = 45,000 / 30 = 1,500
-    // Top rows = (1,500 * 100) / 300 = 500
-    // Bottom rows = 1,500 - 500 = 1,000
-    assert_eq!(top, 500);
-    assert_eq!(bottom, 1000);
 }

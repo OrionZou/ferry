@@ -9,21 +9,18 @@ use crate::GlobalResourceHandlesProvider;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Hash)]
 pub enum SuggestionType {
     ShellCommand,
-    AIQuery,
 }
 
 impl SuggestionType {
     pub fn as_str(&self) -> &'static str {
         match self {
             SuggestionType::ShellCommand => "shell_command",
-            SuggestionType::AIQuery => "ai_query",
         }
     }
 
     pub fn from_str(s: &str) -> Option<Self> {
         match s {
             "shell_command" => Some(SuggestionType::ShellCommand),
-            "ai_query" => Some(SuggestionType::AIQuery),
             _ => None,
         }
     }
@@ -147,3 +144,7 @@ impl Entity for IgnoredSuggestionsModel {
 }
 
 impl SingletonEntity for IgnoredSuggestionsModel {}
+
+#[cfg(test)]
+#[path = "ignored_suggestions_model_tests.rs"]
+mod tests;

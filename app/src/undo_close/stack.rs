@@ -1,7 +1,7 @@
 use uuid::Uuid;
 use warpui::r#async::SpawnedFutureHandle;
 use warpui::{
-    AppContext, ClosedWindowData, Entity, EntityId, ModelContext, SingletonEntity, ViewHandle,
+    AppContext, ClosedWindowData, Entity, ModelContext, SingletonEntity, ViewHandle,
     WeakViewHandle, WindowId,
 };
 
@@ -124,13 +124,6 @@ impl UndoCloseStack {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn is_empty(&self) -> bool {
         self.stack.is_empty()
-    }
-
-    /// Returns true only if the pane group is present in the undo close stack as part of a closed tab.
-    pub fn is_pane_group_tab_in_stack(&self, pane_group_id: EntityId) -> bool {
-        self.stack
-            .iter()
-            .any(|undo_data| matches!(&undo_data.closed_item, ClosedItem::Tab { data, .. } if data.pane_group.id() == pane_group_id))
     }
 
     /// Handles a window being closed, adding the necessary data to the undo

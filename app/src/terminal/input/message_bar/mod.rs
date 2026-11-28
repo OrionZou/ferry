@@ -1,5 +1,4 @@
-//! Shared types for message bar rendering across terminal and agent views.
-pub mod attached_context;
+//! Shared types for message bar rendering.
 pub mod common;
 
 use std::borrow::Cow;
@@ -14,19 +13,11 @@ use warpui::EventContext;
 /// A trait for types that can produce a message based on some contextual arguments.
 ///
 /// The generic `Args` parameter allows each call site to define its own
-/// context-specific arguments (e.g., terminal-specific or agent-specific state).
+/// context-specific arguments (e.g., terminal-specific state).
 pub trait MessageProvider<Args> {
     /// Produces a message based on the given arguments, or `None` if this
     /// provider does not apply in the current context.
     fn produce_message(&self, args: Args) -> Option<Message>;
-}
-
-/// A trait for types that can transform an existing message based on some contextual arguments.
-pub trait MessageTransformer<Args> {
-    /// Modifies the given message.
-    ///
-    /// Returns `true` if the message was indeed modified.
-    fn transform_message(&self, message: &mut Message, args: Args) -> bool;
 }
 
 /// A message to be displayed in a message bar, composed of a sequence of items.
@@ -49,15 +40,6 @@ impl Message {
         }
     }
 
-    /// Appends text to the last item if it's a Text item, otherwise adds a new text item.
-    pub fn append_text(&mut self, text: &str) {
-        if let Some(MessageItem::Text { content, .. }) = self.items.last_mut() {
-            *content = Cow::Owned(format!("{}{}", content, text));
-        } else {
-            self.items.push(MessageItem::text(text.to_owned()));
-        }
-    }
-
     /// Sets the color override for all text items in the message.
     pub fn with_text_color(mut self, color: ColorU) -> Self {
         for item in &mut self.items {
@@ -77,10 +59,6 @@ impl Message {
         for item in &mut self.items {
             item.set_color(color);
         }
-    }
-
-    pub fn take_items(self) -> Vec<MessageItem> {
-        self.items
     }
 }
 
@@ -347,14 +325,6 @@ impl<T> MessageProvider<T> for EmptyMessageProducer {
     fn produce_message(&self, _: T) -> Option<Message> {
         Some(Message::from_text(""))
     }
-}
-
-use crate::util::truncation::truncate_from_end;
-
-/// Returns a truncated command string for display in message bars.
-/// Limits to 27 characters (including ellipsis) if truncated.
-pub fn truncated_command_for_block(command: &str) -> String {
-    truncate_from_end(command, 27)
 }
 
 #[cfg(test)]

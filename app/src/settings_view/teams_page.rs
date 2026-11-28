@@ -1019,22 +1019,6 @@ impl TeamsPageView {
             UserWorkspacesEvent::SetTeamMemberRoleRejected(err) => {
                 self.show_error("Failed to update team member role", Some(err), ctx);
             }
-            UserWorkspacesEvent::UpdateWorkspaceSettingsSuccess => {
-                // as of right now, this is only emitted on the billing & usage page
-            }
-            UserWorkspacesEvent::UpdateWorkspaceSettingsRejected(_) => {
-                // as of right now, this is only emitted on the billing & usage page
-            }
-            UserWorkspacesEvent::AiOveragesUpdated => {
-                // AI overages update doesn't affect teams page display
-            }
-            UserWorkspacesEvent::PurchaseAddonCreditsSuccess => {
-                // Addon credits purchase success is handled in billing_and_usage_page
-            }
-            UserWorkspacesEvent::PurchaseAddonCreditsRejected(_) => {
-                // Addon credits purchase rejection is handled in billing_and_usage_page
-            }
-            UserWorkspacesEvent::CodebaseContextEnablementChanged => {}
             UserWorkspacesEvent::SunsettedToBuildDataUpdated => {
                 // Build plan migration modal is handled by OneTimeModalModel
             }

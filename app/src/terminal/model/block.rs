@@ -1,4 +1,3 @@
-mod interaction_mode;
 mod serialized_block;
 
 use std::borrow::Cow;
@@ -14,13 +13,11 @@ use chrono::{DateTime, Duration, FixedOffset, Local};
 use enum_iterator::all;
 use hex;
 use instant::Instant;
-pub use interaction_mode::*;
 use lazy_static::lazy_static;
 use pathfinder_color::ColorU;
 use pathfinder_geometry::vector::Vector2F;
 pub use serialized_block::*;
 use warp_core::command::ExitCode;
-use warp_core::features::FeatureFlag;
 use warp_terminal::model::grid::Dimensions as _;
 use warp_terminal::model::{KeyboardModes, KeyboardModesApplyBehavior};
 use warp_util::path::user_friendly_path;
@@ -35,13 +32,10 @@ use super::grid::{Cursor, RespectDisplayedOutput};
 use super::header_grid::{HeaderGrid, PromptEndPoint};
 use super::image_map::StoredImageMetadata;
 use super::kitty::{KittyAction, KittyResponse};
-use super::secrets::RespectObfuscatedSecrets;
+use super::secrets::{redact_secrets, RespectObfuscatedSecrets};
 use super::selection::ScrollDelta;
 use super::session::{command_executor, Sessions};
 pub use super::BlockId;
-use crate::ai::agent::conversation::AIConversationId;
-use crate::ai::agent::redaction::redact_secrets;
-use crate::ai::blocklist::agent_view::{AgentViewDisplayMode, AgentViewState};
 use crate::context_chips::prompt_snapshot::PromptSnapshot;
 use crate::server::block::DisplaySetting;
 use crate::server::ids::SyncId;
@@ -110,11 +104,6 @@ const FLOATING_POINT_ROUNDING_ADJUSTMENT: f32 = 0.0001;
 #[cfg(not(test))]
 const BACKGROUND_OUTPUT_RENDER_DELAY_MS: u64 = 100;
 
-/// Minimum terminal width for truncation calculations, we use this to determine
-/// how many rows to take for much narrower terminals, to ensure we have enough content
-/// for block summaries given to AI.
-const MIN_TERMINAL_WIDTH_FOR_TRUNCATION_CALCULATIONS: usize = 150;
-
 lazy_static! {
     /// A set of commands that perform minimal work that we use as a baseline to measure the latency of blocks.
     /// Note that while the empty command doesn't invoke pre-exec, it still does get a newline from
@@ -129,146 +118,6 @@ pub struct BlocklistEnvVarMetadata {
     pub block_id: String,
     /// whether or not the env var block should be hidden
     pub should_hide_block: bool,
-}
-
-/// Tracks which views (terminal and/or agent conversations) a block should be visible in.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub enum AgentViewVisibility {
-    /// Block was created in terminal mode. It should always be visible in terminal view,
-    /// and may also be attached to conversations as context.
-    Terminal {
-        /// Conversation IDs where this block is in pending context.
-        pending_conversation_ids: HashSet<AIConversationId>,
-        /// Conversation IDs where this block was attached as context.
-        conversation_ids: HashSet<AIConversationId>,
-    },
-    /// Block was created inside an agent view conversation.
-    Agent {
-        /// The conversation where this block originally executed (the one where users saw this command run).
-        origin_conversation_id: AIConversationId,
-        /// Other conversations where users currently see this block as pending context before send.
-        pending_other_conversation_ids: HashSet<AIConversationId>,
-        /// Other conversations where users see this block as attached context after send.
-        other_conversation_ids: HashSet<AIConversationId>,
-    },
-}
-
-impl AgentViewVisibility {
-    /// Visibility for a block created in the top-level terminal (not in an agent view).
-    pub fn new_from_terminal() -> Self {
-        Self::Terminal {
-            pending_conversation_ids: HashSet::new(),
-            conversation_ids: HashSet::new(),
-        }
-    }
-
-    /// Visibility for a block created inside an agent view conversation.
-    pub fn new_from_conversation(conversation_id: AIConversationId) -> Self {
-        Self::Agent {
-            origin_conversation_id: conversation_id,
-            pending_other_conversation_ids: HashSet::new(),
-            other_conversation_ids: HashSet::new(),
-        }
-    }
-
-    pub fn agent_view_conversation_id(&self) -> Option<AIConversationId> {
-        match self {
-            Self::Terminal { .. } => None,
-            Self::Agent {
-                origin_conversation_id,
-                ..
-            } => Some(*origin_conversation_id),
-        }
-    }
-
-    /// Adds a conversation ID to the set of conversations where this block was attached as context in a request.
-    fn add_attached_conversation_id(&mut self, id: AIConversationId) {
-        match self {
-            Self::Terminal {
-                conversation_ids, ..
-            } => {
-                conversation_ids.insert(id);
-            }
-            Self::Agent {
-                origin_conversation_id,
-                other_conversation_ids,
-                ..
-            } => {
-                if id == *origin_conversation_id {
-                    return;
-                }
-                other_conversation_ids.insert(id);
-            }
-        }
-    }
-
-    /// Marks the block as pending context in the conversation with the given ID.
-    /// It maybe removed if the user removes the block attachment before sending the request, else if it is attached it will be 'promoted'.
-    fn add_pending_conversation_id(&mut self, id: AIConversationId) {
-        match self {
-            Self::Terminal {
-                pending_conversation_ids,
-                ..
-            } => {
-                pending_conversation_ids.insert(id);
-            }
-            Self::Agent {
-                origin_conversation_id,
-                pending_other_conversation_ids,
-                ..
-            } => {
-                if id == *origin_conversation_id {
-                    return;
-                }
-                pending_other_conversation_ids.insert(id);
-            }
-        }
-    }
-
-    /// Moves the block from pending context to attached context for the given conversation ID.
-    /// Returns true if the conversation was in pending and was promoted, false otherwise.
-    fn promote_pending_to_attached(&mut self, id: AIConversationId) -> bool {
-        match self {
-            Self::Terminal {
-                pending_conversation_ids,
-                conversation_ids,
-            } => {
-                if pending_conversation_ids.remove(&id) {
-                    conversation_ids.insert(id);
-                    true
-                } else {
-                    false
-                }
-            }
-            Self::Agent {
-                pending_other_conversation_ids,
-                other_conversation_ids,
-                ..
-            } => {
-                if pending_other_conversation_ids.remove(&id) {
-                    other_conversation_ids.insert(id);
-                    true
-                } else {
-                    false
-                }
-            }
-        }
-    }
-
-    /// Removes a pending conversation ID from the set of conversations where this block should be visible.
-    /// Returns true if the conversation ID was present and removed, false if it wasn't present.
-    fn remove_pending_conversation_id(&mut self, id: AIConversationId) -> bool {
-        match self {
-            Self::Terminal {
-                pending_conversation_ids,
-                ..
-            } => pending_conversation_ids.remove(&id),
-            Self::Agent {
-                pending_other_conversation_ids,
-                ..
-            } => pending_other_conversation_ids.remove(&id),
-        }
-    }
 }
 
 pub struct Block {
@@ -335,15 +184,9 @@ pub struct Block {
 
     /// `true` if this command block corresponds to a startup command in an oz environment executed
     /// in cloud mode.
-    is_oz_environment_startup_command: bool,
 
     /// Blocklist Env var metadata associated with this block, if any.
     env_var_metadata: Option<BlocklistEnvVarMetadata>,
-
-    /// Represents the 'interaction mode' for a command block with respect to the agent.
-    ///
-    /// See doc comment on [`InteractionMode`] for detailed explanation of semantics.
-    interaction_mode: InteractionMode,
 
     /// This represents when a banner appears in this Block above the prompt.
     pub(super) block_banner: Option<WithinBlockBanner>,
@@ -384,33 +227,13 @@ pub struct Block {
     /// When true, don't show the block in the blocklist.
     hidden: bool,
 
-    /// If `true`, the output grid should not be rendered.
-    should_hide_output_grid: bool,
-
-    /// If `true`, the prompt+command grid should not be rendered.
-    should_hide_command_grid: bool,
-
     /// [`Self::linefeed`] may discard some linefeeds at the beginning of the prompt. Doing so will
     /// alter the row numbers for [`Self::goto`] and [`Self::goto_line`] when ConPTY is involved. We
     /// track the count of discarded newlines here in order to correct the row number.
     leading_linefeeds_ignored: usize,
 
-    /// `true` if client-side telemetry for user-generated AI data is enabled.
-    pub(super) is_ai_ugc_telemetry_enabled: bool,
-
     /// Only set on restored blocks. Indicates whether the block was local or from a remote session.
     restored_block_was_local: Option<bool>,
-
-    /// Tracks which views (terminal and/or agent conversations) this block should be visible in.
-    ///
-    /// This is only used if `FeatureFlag::AgentView` is enabled.
-    agent_view_visibility: AgentViewVisibility,
-
-    /// Whether natural language detection (NLD) was overridden (i.e., the user had manually locked
-    /// the input type) at the time this block's command was submitted.
-    ///
-    /// This is used for debugging UI shown in the block header on dogfood builds.
-    nld_overridden: bool,
 
     visible_bootstrap_block_event_sent: bool,
 }
@@ -518,7 +341,7 @@ impl From<&Block> for BlockType {
             BootstrapStage::RestoreBlocks => BlockType::Restored,
             BootstrapStage::WarpInput | BootstrapStage::Bootstrapped => BlockType::BootstrapHidden,
             BootstrapStage::ScriptExecution => {
-                if block.is_empty(&AgentViewState::Inactive) {
+                if block.is_empty() {
                     BlockType::BootstrapHidden
                 } else {
                     let serialized_block = block.into();
@@ -535,27 +358,15 @@ impl From<&Block> for BlockType {
                     let mut command_with_obfuscated_secrets =
                         block.command_with_secrets_obfuscated(false);
 
-                    let (output_truncated, mut output_truncated_with_obfuscated_secrets) =
-                        if block.is_ai_ugc_telemetry_enabled {
-                            // If telemetry is enabled, we collect the full output but are limiting it to
-                            // the first and last 2500 lines in case the block is very large.
-                            (
-                                block.output_grid().content_summary(2500, 2500, false),
-                                block.output_grid().content_summary(2500, 2500, true),
-                            )
-                        } else {
-                            (
-                                block
-                                    .output_grid()
-                                    .contents_to_string(false, Some(MAX_SERIALIZED_OUTPUT_LINES)),
-                                block
-                                    .output_grid()
-                                    .contents_to_string_force_secrets_obfuscated(
-                                        false,
-                                        Some(MAX_SERIALIZED_OUTPUT_LINES),
-                                    ),
-                            )
-                        };
+                    let output_truncated = block
+                        .output_grid()
+                        .contents_to_string(false, Some(MAX_SERIALIZED_OUTPUT_LINES));
+                    let mut output_truncated_with_obfuscated_secrets = block
+                        .output_grid()
+                        .contents_to_string_force_secrets_obfuscated(
+                            false,
+                            Some(MAX_SERIALIZED_OUTPUT_LINES),
+                        );
 
                     // If secret redaction is disabled, we manually scan for secrets and redact them.
                     if matches!(
@@ -578,7 +389,6 @@ impl From<&Block> for BlockType {
                         command_with_obfuscated_secrets,
                         output_truncated,
                         output_truncated_with_obfuscated_secrets,
-                        was_part_of_agent_interaction: block.agent_interaction_metadata().is_some(),
                         started_at: block.command_start_time(),
                         num_output_lines: block.output_grid().len() as u64,
                         num_output_lines_truncated: block
@@ -884,31 +694,6 @@ impl BlockMatches {
     }
 }
 
-/// Calculates the optimal number of rows to use for content truncation based on terminal width.
-/// If terminal width >= 150 columns, use the default row counts.
-/// If terminal width < 150 columns, calculate based on a target total cells.
-fn calculate_optimal_row_counts(
-    terminal_width: usize,
-    default_top_lines: usize,
-    default_bottom_lines: usize,
-) -> (usize, usize) {
-    if terminal_width >= MIN_TERMINAL_WIDTH_FOR_TRUNCATION_CALCULATIONS {
-        return (default_top_lines, default_bottom_lines);
-    }
-    if terminal_width >= MIN_TERMINAL_WIDTH_FOR_TRUNCATION_CALCULATIONS {
-        return (default_top_lines, default_bottom_lines);
-    }
-
-    // We calculate the # of rows proportional to the desired top/bottom lines.
-    let top_target_cells = default_top_lines * MIN_TERMINAL_WIDTH_FOR_TRUNCATION_CALCULATIONS;
-    let bottom_target_cells = default_bottom_lines * MIN_TERMINAL_WIDTH_FOR_TRUNCATION_CALCULATIONS;
-
-    let top_rows = top_target_cells / terminal_width.max(1);
-    let bottom_rows = bottom_target_cells / terminal_width.max(1);
-
-    (top_rows, bottom_rows)
-}
-
 impl Block {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -923,8 +708,6 @@ impl Block {
         block_index: BlockIndex,
         honor_ps1: bool,
         should_scan_for_secrets: ObfuscateSecrets,
-        is_ai_ugc_telemetry_enabled: bool,
-        conversation_id: Option<AIConversationId>,
     ) -> Self {
         let perform_reset_grid_checks = if cfg!(windows) && bootstrap_stage.is_done() {
             PerformResetGridChecks::Yes
@@ -988,7 +771,6 @@ impl Block {
             shell_host: None,
             is_for_in_band_command: false,
             env_var_metadata: None,
-            interaction_mode: InteractionMode::default(),
             block_banner: None,
             ignore_next_rprompt: false,
             prompt_snapshot: None,
@@ -999,17 +781,8 @@ impl Block {
             last_painted_at: None.into(),
             has_received_user_input: false,
             hidden: false,
-            should_hide_output_grid: false,
-            should_hide_command_grid: false,
             leading_linefeeds_ignored: 0,
-            is_ai_ugc_telemetry_enabled,
             restored_block_was_local: None,
-            agent_view_visibility: match conversation_id {
-                Some(id) => AgentViewVisibility::new_from_conversation(id),
-                None => AgentViewVisibility::new_from_terminal(),
-            },
-            nld_overridden: false,
-            is_oz_environment_startup_command: false,
             visible_bootstrap_block_event_sent: false,
         }
     }
@@ -1020,85 +793,6 @@ impl Block {
 
     pub fn size(&self) -> SizeInfo {
         self.size
-    }
-
-    pub fn interaction_mode(&self) -> &InteractionMode {
-        &self.interaction_mode
-    }
-
-    /// Replaces this block's visibility to be associated with the given conversation.
-    /// Use this when a block is being created/assigned to a conversation (e.g., entering agent view).
-    pub fn set_conversation_id(&mut self, conversation_id: AIConversationId) {
-        self.agent_view_visibility = AgentViewVisibility::new_from_conversation(conversation_id);
-    }
-
-    /// Resets this block's visibility to terminal mode.
-    /// Use this when a block is being returned to terminal context (e.g., exiting agent view).
-    pub fn clear_conversation_id(&mut self) {
-        self.agent_view_visibility = AgentViewVisibility::new_from_terminal();
-    }
-
-    /// Sets this block's agent view visibility state directly.
-    /// Use this when restoring a block from serialization.
-    pub fn set_agent_view_visibility(&mut self, visibility: AgentViewVisibility) {
-        self.agent_view_visibility = visibility;
-    }
-
-    /// Adds a conversation ID to the set of conversations where this block is attached as context.
-    pub(super) fn add_attached_conversation_id(&mut self, conversation_id: AIConversationId) {
-        self.agent_view_visibility
-            .add_attached_conversation_id(conversation_id);
-    }
-
-    /// Adds a conversation ID to the set of conversations where this block is pending context.
-    /// It maybe removed if the user removes the block attachment before sending the request, else if it is attached it will be 'promoted'.
-    pub(super) fn add_pending_conversation_id(&mut self, conversation_id: AIConversationId) {
-        self.agent_view_visibility
-            .add_pending_conversation_id(conversation_id);
-    }
-
-    /// Removes a conversation ID from the set of conversations where this block should be visible.
-    /// Returns true if the conversation ID was present and removed, false if it wasn't present.
-    pub(super) fn remove_pending_conversation_id(
-        &mut self,
-        conversation_id: AIConversationId,
-    ) -> bool {
-        self.agent_view_visibility
-            .remove_pending_conversation_id(conversation_id)
-    }
-
-    /// Moves the block from pending context to attached context for the given conversation ID.
-    pub(super) fn promote_pending_to_attached(
-        &mut self,
-        conversation_id: AIConversationId,
-    ) -> bool {
-        self.agent_view_visibility
-            .promote_pending_to_attached(conversation_id)
-    }
-
-    pub fn agent_view_visibility(&self) -> &AgentViewVisibility {
-        &self.agent_view_visibility
-    }
-
-    /// Returns whether NLD was overridden (input type was manually locked) when this block's
-    /// command was submitted.
-    ///
-    /// This is used for debugging UI shown in the block header on dogfood builds.
-    pub fn nld_overridden(&self) -> bool {
-        self.nld_overridden
-    }
-
-    /// Sets whether NLD was overridden at command submission time.
-    pub fn set_nld_overridden(&mut self, nld_overridden: bool) {
-        self.nld_overridden = nld_overridden;
-    }
-
-    pub fn set_trim_trailing_blank_rows(&mut self, trim: bool) {
-        self.output_grid.set_trim_trailing_blank_rows(trim);
-    }
-
-    pub(in crate::terminal) fn enable_full_grid_clear_behavior(&mut self) {
-        self.output_grid.enable_full_grid_clear_behavior();
     }
 
     pub fn set_restored_block_was_local(&mut self, was_local: bool) {
@@ -1350,9 +1044,9 @@ impl Block {
         self.header_grid.clone_command_from_blockgrid(command);
     }
 
-    pub fn is_empty(&self, agent_view_state: &AgentViewState) -> bool {
+    pub fn is_empty(&self) -> bool {
         // TODO(vorporeal): this should use a larger epsilon
-        self.height(agent_view_state).as_f64() < f64::EPSILON
+        self.height().as_f64() < f64::EPSILON
     }
 
     pub fn is_restored(&self) -> bool {
@@ -1373,56 +1067,10 @@ impl Block {
     }
 
     /// If true, this block is hidden and has a height of 0.
-    pub fn should_hide_block(&self, agent_view_state: &AgentViewState) -> bool {
+    pub fn should_hide_block(&self) -> bool {
         if self.hidden {
             return true;
         }
-        if FeatureFlag::AgentView.is_enabled() {
-            match agent_view_state {
-                AgentViewState::Active {
-                    display_mode: AgentViewDisplayMode::FullScreen,
-                    conversation_id: active_id,
-                    ..
-                } => {
-                    // Agent view is active - show only blocks that belong to this conversation
-                    let visible_in_conversation = match &self.agent_view_visibility {
-                        AgentViewVisibility::Terminal {
-                            pending_conversation_ids,
-                            conversation_ids,
-                        } => {
-                            pending_conversation_ids.contains(active_id)
-                                || conversation_ids.contains(active_id)
-                        }
-                        AgentViewVisibility::Agent {
-                            origin_conversation_id,
-                            pending_other_conversation_ids,
-                            other_conversation_ids,
-                        } => {
-                            active_id == origin_conversation_id
-                                || pending_other_conversation_ids.contains(active_id)
-                                || other_conversation_ids.contains(active_id)
-                        }
-                    };
-                    if !visible_in_conversation {
-                        return true;
-                    }
-                }
-                AgentViewState::Active {
-                    display_mode: AgentViewDisplayMode::Inline,
-                    ..
-                }
-                | AgentViewState::Inactive => {
-                    // Terminal view - hide blocks that were created in agent mode
-                    if matches!(
-                        self.agent_view_visibility,
-                        AgentViewVisibility::Agent { .. }
-                    ) {
-                        return true;
-                    }
-                }
-            }
-        }
-
         let is_bootstrap_block = self.bootstrap_stage == BootstrapStage::WarpInput;
         let is_empty_bootstrap_script_execution_block = self.bootstrap_stage
             == BootstrapStage::ScriptExecution
@@ -1439,7 +1087,6 @@ impl Block {
                 .as_ref()
                 .is_some_and(|metadata| metadata.should_hide_block)
             || (self.is_for_in_band_command && !self.show_in_band_command_blocks)
-            || self.interaction_mode.should_hide_block()
     }
 
     pub fn is_hidden(&self) -> bool {
@@ -1451,47 +1098,15 @@ impl Block {
         self.hidden = true;
     }
 
-    pub fn is_oz_environment_startup_command(&self) -> bool {
-        self.is_oz_environment_startup_command
-    }
-
-    pub(super) fn set_is_oz_environment_startup_command(&mut self, is_startup_command: bool) {
-        self.is_oz_environment_startup_command = is_startup_command;
-    }
-
     /// Reset the block so it's no longer hidden. Undoes the effects of Self::hide().
     pub fn unhide(&mut self) {
         self.hidden = false;
     }
 
-    pub fn toggle_hidden(&mut self) -> bool {
-        self.hidden = !self.hidden;
-        self.hidden
-    }
-
-    pub fn should_hide_output_grid(&self) -> bool {
-        self.should_hide_output_grid
-    }
-
-    pub fn set_should_hide_output_grid(&mut self, should_hide: bool) {
-        self.should_hide_output_grid = should_hide;
-    }
-
-    pub fn should_hide_command_grid(&self) -> bool {
-        self.should_hide_command_grid
-    }
-
-    pub fn set_should_hide_command_grid(&mut self, should_hide: bool) {
-        self.should_hide_command_grid = should_hide;
-    }
-
     /// Returns true iff this block should be used as a scrollback block in a shared session context.
     /// The active block is included when it is eligible so viewers can restore the active prompt.
-    pub fn is_scrollback_block_for_shared_session(
-        &self,
-        agent_view_state: &AgentViewState,
-    ) -> bool {
-        !self.should_hide_block(agent_view_state) && !self.is_restored()
+    pub fn is_scrollback_block_for_shared_session(&self) -> bool {
+        !self.should_hide_block() && !self.is_restored()
     }
 
     pub fn index(&self) -> BlockIndex {
@@ -1499,31 +1114,24 @@ impl Block {
     }
 
     /// `true` if the block is rendered in the blocklist.
-    pub fn is_visible(&self, agent_view_state: &AgentViewState) -> bool {
-        self.height(agent_view_state) > Lines::zero()
+    pub fn is_visible(&self) -> bool {
+        self.height() > Lines::zero()
     }
 
     /// Height is the source-of-truth determinant for whether or not a block is hidden (i.e. if it
-    /// has a height of 0). Thus it depends on agent_view_state, which affects whether or not a
-    /// given block should be hidden.
-    pub fn height(&self, agent_view_state: &AgentViewState) -> Lines {
-        if self.should_hide_block(agent_view_state) {
+    /// has a height of 0).
+    pub fn height(&self) -> Lines {
+        if self.should_hide_block() {
             Lines::zero()
         } else {
             self.block_banner_height()
-                + if self.should_hide_command_grid {
-                    Lines::zero()
-                } else {
-                    self.padding_top() + self.prompt_and_command_height() + self.padding_middle()
-                }
-                + if self.should_hide_output_grid {
-                    Lines::zero()
-                } else {
-                    self.output_grid_displayed_height()
-                        + self.footer_top_padding()
-                        + self.footer_height()
-                        + self.padding_bottom()
-                }
+                + self.padding_top()
+                + self.prompt_and_command_height()
+                + self.padding_middle()
+                + self.output_grid_displayed_height()
+                + self.footer_top_padding()
+                + self.footer_height()
+                + self.padding_bottom()
         }
     }
 
@@ -1612,48 +1220,6 @@ impl Block {
         } else {
             None
         }
-    }
-
-    /// Gets optimized content summary for a single block using terminal-width-aware truncation,
-    /// taking the # of desired logical top/bottom rows into account (note that this limit is applied
-    /// on a per-grid basis).
-    pub fn get_block_content_summary(
-        &self,
-        terminal_width: usize,
-        number_of_top_lines_per_grid: usize,
-        number_of_bottom_lines_per_grid: usize,
-    ) -> (String, String) {
-        let (optimized_top_lines, optimized_bottom_lines) = calculate_optimal_row_counts(
-            terminal_width,
-            number_of_top_lines_per_grid,
-            number_of_bottom_lines_per_grid,
-        );
-
-        let mut processed_input = self.prompt_and_command_grid().content_summary(
-            optimized_top_lines,
-            optimized_bottom_lines,
-            true,
-        );
-
-        let mut processed_output =
-            self.output_grid()
-                .content_summary(optimized_top_lines, optimized_bottom_lines, true);
-
-        // If secret redaction is disabled, we manually scan for secrets and redact them.
-        if matches!(
-            self.prompt_and_command_grid().should_scan_for_secrets(),
-            ObfuscateSecrets::No
-        ) {
-            redact_secrets(&mut processed_input);
-        }
-        if matches!(
-            self.output_grid().should_scan_for_secrets(),
-            ObfuscateSecrets::No
-        ) {
-            redact_secrets(&mut processed_output);
-        }
-
-        (processed_input, processed_output)
     }
 
     // Necessary for restored blocks so we use the actual timestamp when it completed
@@ -1956,7 +1522,7 @@ impl Block {
     /// In the case of combined grid: for Warp prompt, this includes the height of both the Warp prompt
     /// AND combined grid; for PS1, this is just the combined grid (PS1 is included there).
     pub fn prompt_and_command_height(&self) -> Lines {
-        if !self.ready_to_render() || self.should_hide_command_grid {
+        if !self.ready_to_render() {
             Lines::zero()
         } else if self.header_grid.honor_ps1 {
             // No padding between prompt and command in the case of PS1 (combined grid).
@@ -2598,7 +2164,7 @@ impl Block {
             x if x < (self.output_grid_offset() + self.output_grid_displayed_height()) => {
                 BlockSection::OutputGrid((row - self.output_grid_offset()).max(Lines::zero()))
             }
-            x if x < self.height(&AgentViewState::Inactive) => BlockSection::PaddingBottom,
+            x if x < self.height() => BlockSection::PaddingBottom,
             _ => BlockSection::NotContained,
         }
     }
@@ -2855,13 +2421,6 @@ impl Block {
         } else {
             self.output_grid.needs_bracketed_paste()
         }
-    }
-
-    /// Returns `true` if this block is a valid option to use as context for an AI model.
-    pub fn can_be_ai_context(&self, agent_view_state: &AgentViewState) -> bool {
-        self.is_visible(agent_view_state)
-            && !self.is_in_band_command_block()
-            && !self.is_agent_monitoring()
     }
 
     pub fn estimated_heap_usage_bytes(&self) -> usize {
@@ -3303,9 +2862,7 @@ impl ansi::Handler for Block {
         self.pwd = Some(path);
         // Use a dedicated event variant rather than `BlockMetadataReceived`
         // because the latter is implicitly contracted to fire once per block
-        // (at precmd) and a number of subscribers rely on that — see e.g.
-        // the requested-command finish detector in
-        // `ai/blocklist/action_model/execute/shell_command.rs`. Subscribers
+        // (at precmd) and a number of subscribers rely on that. Subscribers
         // that genuinely care about CWD changes opt in by also listening to
         // `BlockWorkingDirectoryUpdated`.
         self.event_proxy

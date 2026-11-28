@@ -1,5 +1,4 @@
 mod accessibility;
-pub mod ai;
 mod alias_expansion;
 pub mod app_icon;
 pub mod app_installation_detection;
@@ -40,7 +39,6 @@ mod vim_banner;
 mod schema_validation_tests;
 
 pub use accessibility::*;
-pub use ai::*;
 pub use alias_expansion::*;
 pub use block_visibility::*;
 pub use changelog::*;

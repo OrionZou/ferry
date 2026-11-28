@@ -37,7 +37,6 @@ pub struct WindowSnapshot {
     pub fullscreen_state: FullscreenState,
     pub quake_mode: bool,
     pub universal_search_width: Option<f32>,
-    pub warp_ai_width: Option<f32>,
     pub voltron_width: Option<f32>,
     pub vertical_tabs_panel_open: bool,
     pub right_panel_width: Option<f32>,

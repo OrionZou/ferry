@@ -48,7 +48,6 @@ pub(crate) fn history_data_source_for_session(
         .commands_shared(session_id)
         .unwrap_or_default()
         .into_iter()
-        .filter(|entry| !entry.is_agent_executed)
         .collect();
     history_data_source_from_shared(commands)
 }

@@ -58,7 +58,7 @@ impl FilterChipRenderer for QueryFilter {
                 match self.icon_svg_path() {
                     None => flex_row.finish(),
                     Some(icon_name) => {
-                        let icon_size = font_size + self.icon_size_offset();
+                        let icon_size = font_size;
 
                         let icon = Container::new(
                             ConstrainedBox::new(
@@ -97,7 +97,6 @@ impl FilterChipRenderer for QueryFilter {
     fn icon_color(&self, appearance: &Appearance) -> ColorU {
         match self {
             QueryFilter::History
-            | QueryFilter::NaturalLanguage
             | QueryFilter::Actions
             | QueryFilter::Sessions
             | QueryFilter::Tabs

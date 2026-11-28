@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use session_sharing_protocol::common::{ParticipantId, Role, SessionId as SharedSessionId};
-use session_sharing_protocol::sharer::{SessionEndedReason, SessionSourceType};
+use session_sharing_protocol::sharer::SessionEndedReason;
 use strum_macros::{EnumDiscriminants, EnumIter};
 use warp_completer::completer::MatchType;
 use warp_core::command::ExitCode;
@@ -15,32 +15,13 @@ use warpui::keymap::Keystroke;
 use warpui::notification::{NotificationSendError, RequestPermissionsOutcome};
 use warpui::rendering::ThinStrokes;
 
-use crate::ai::agent::api::ServerConversationToken;
-use crate::ai::agent::conversation::AIConversationId;
-use crate::ai::agent::{
-    AIAgentActionId, AIAgentExchangeId, AIAgentInput as FullAIAgentInput, AIIdentifiers,
-    EntrypointType, PassiveSuggestionTrigger, ServerOutputId, SuggestedLoggingId,
-};
-use crate::ai::agent_management::notifications::NotificationSourceAgent;
-use crate::ai::ambient_agents::AmbientAgentTaskId;
-use crate::ai::blocklist::agent_view::AgentViewEntryOrigin;
-use crate::ai::blocklist::{
-    AIBlockResponseRating, CommandExecutionPermissionAllowedReason, InputType,
-    InputTypeAutoDetectionSource, QueuedQueryOrigin,
-};
-use crate::ai::execution_profiles::AskUserQuestionPermission;
-use crate::ai::mcp::TemplateVariable;
-use crate::ai::predict::generate_ai_input_suggestions::{
-    GenerateAIInputSuggestionsRequest, GenerateAIInputSuggestionsResponseV2,
-};
-use crate::ai::predict::next_command_model::HistoryBasedAutosuggestionState;
 use crate::auth::auth_manager::LoginGatedFeature;
 use crate::channel::Channel;
 use crate::cloud_object::model::generic_string_model::GenericStringObjectId;
-use crate::cloud_object::{GenericStringObjectFormat, ObjectType, Space};
+use crate::cloud_object::{GenericStringObjectFormat, Space};
 #[cfg(feature = "local_fs")]
 use crate::code::editor_management::CodeSource;
-use crate::drive::{CloudObjectTypeAndId, DriveSortOrder};
+use crate::drive::CloudObjectTypeAndId;
 use crate::features::FeatureFlag;
 use crate::launch_configs::save_modal::SaveState;
 use crate::notebooks::telemetry::NotebookTelemetryAction;
@@ -51,25 +32,18 @@ use crate::prompt::editor_modal::OpenSource as PromptEditorOpenSource;
 use crate::search::command_search::searcher::CommandSearchItemAction;
 use crate::search::QueryFilter;
 use crate::server::block::DisplaySetting;
-use crate::server::ids::{ObjectUid, ServerId};
+use crate::server::ids::ServerId;
 use crate::settings::import::config::{ParsedTerminalSetting, SettingType};
 use crate::settings::import::model::TerminalType;
-use crate::settings::AgentModeCodingPermissionsType;
 use crate::settings_view::TeamsInviteOption;
 use crate::tab::TabTelemetryAction;
 use crate::terminal::block_list_viewport::InputMode;
-use crate::terminal::cli_agent_sessions::{CLIAgentInputEntrypoint, CLIAgentRichInputCloseReason};
 use crate::terminal::input::TelemetryInputSuggestionsMode;
-use crate::terminal::model::block::BlockId;
 use crate::terminal::model::session::SessionId;
 use crate::terminal::model::terminal_model::BlockSelectionCardinality;
 use crate::terminal::settings::AltScreenPaddingMode;
 use crate::terminal::shared_session::SharedSessionActionSource;
 use crate::terminal::shell::ShellType;
-use crate::terminal::view::block_onboarding::onboarding_agentic_suggestions_block::OnboardingChipType;
-use crate::terminal::view::inline_banner::{
-    ZeroStatePromptSuggestionTriggeredFrom, ZeroStatePromptSuggestionType,
-};
 use crate::terminal::view::{
     BlockEntity, BlockSelectionDetails, ContextMenuInfo, GridHighlightedLink,
     NotificationsDiscoveryBannerAction, NotificationsErrorBannerAction, NotificationsTrigger,
@@ -280,65 +254,6 @@ pub struct EnvVarTelemetryMetadata {
     pub space: TelemetrySpace,
 }
 
-#[derive(Clone, Debug, Copy, Serialize, Deserialize)]
-pub enum MCPTemplateCreationSource {
-    #[serde(rename = "json")]
-    Json,
-    #[serde(rename = "conversion")]
-    Conversion,
-}
-
-#[derive(Clone, Debug, Copy, Serialize, Deserialize)]
-pub enum MCPServerModel {
-    #[serde(rename = "legacy")]
-    Legacy,
-    #[serde(rename = "templatable")]
-    Templatable,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub enum MCPServerTelemetryTransportType {
-    CLIServer,
-    ServerSentEvents,
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub enum MCPServerTelemetryError {
-    Initialization(String),
-    RequestCancelled,
-    ResponseError(String),
-    SerializationError(String),
-    CapabilityUnsupported(String),
-    InternalError(String),
-    TransportError(String),
-}
-
-#[cfg(not(target_family = "wasm"))]
-impl From<rmcp::RmcpError> for MCPServerTelemetryError {
-    fn from(err: rmcp::RmcpError) -> Self {
-        match err {
-            rmcp::RmcpError::ClientInitialize(err) => Self::Initialization(err.to_string()),
-            rmcp::RmcpError::ServerInitialize(err) => Self::Initialization(err.to_string()),
-            rmcp::RmcpError::TransportCreation { error, .. } => {
-                Self::TransportError(error.to_string())
-            }
-            rmcp::RmcpError::Runtime(err) => Self::InternalError(err.to_string()),
-            rmcp::RmcpError::Service(err) => match err {
-                rmcp::ServiceError::McpError(_) => Self::ResponseError(err.to_string()),
-                rmcp::ServiceError::TransportSend(_) => Self::TransportError(err.to_string()),
-                rmcp::ServiceError::TransportClosed => Self::TransportError(err.to_string()),
-                rmcp::ServiceError::UnexpectedResponse => Self::ResponseError(err.to_string()),
-                rmcp::ServiceError::Cancelled { .. } => Self::InternalError(err.to_string()),
-                rmcp::ServiceError::Timeout { .. } => Self::TransportError(err.to_string()),
-                // The enum is marked as non-exhaustive, so we need a catch-all.
-                _ => Self::InternalError(err.to_string()),
-            },
-            // The enum is marked as non-exhaustive, so we need a catch-all.
-            _ => Self::InternalError(err.to_string()),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpenedSharingDialogEvent {
     pub source: SharingDialogSource,
@@ -420,67 +335,6 @@ pub enum CodePanelsFileOpenEntrypoint {
     CodeReview,
 }
 
-/// The CLI agent being used (for telemetry purposes).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub enum CLIAgentType {
-    Claude,
-    Gemini,
-    Codex,
-    Amp,
-    Droid,
-    OpenCode,
-    Copilot,
-    Pi,
-    Auggie,
-    Cursor,
-    Goose,
-    Hermes,
-    Vibe,
-    Antigravity,
-    Unknown,
-}
-
-/// The kind of plugin chip shown or dismissed (for telemetry purposes).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PluginChipTelemetryKind {
-    Install,
-    Update,
-}
-
-/// Identifies the agent variant that triggered a notification (for telemetry purposes).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum NotificationAgentVariant {
-    /// Warp's built-in agent (Oz).
-    Oz,
-    /// A CLI agent (e.g., Claude Code, Gemini CLI, etc.).
-    CLIAgent(CLIAgentType),
-}
-
-impl From<NotificationSourceAgent> for NotificationAgentVariant {
-    fn from(agent: NotificationSourceAgent) -> Self {
-        match agent {
-            NotificationSourceAgent::Oz => Self::Oz,
-            NotificationSourceAgent::CLI { agent } => Self::CLIAgent(agent.into()),
-        }
-    }
-}
-
-/// The action taken on a plugin chip (for telemetry purposes).
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PluginChipTelemetryAction {
-    /// User clicked the auto-install button.
-    Install,
-    /// User clicked the auto-update button.
-    Update,
-    /// User clicked the manual install instructions button.
-    InstallInstructions,
-    /// User clicked the manual update instructions button.
-    UpdateInstructions,
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 pub enum CommandCorrectionAcceptedType {
     /// TODO: We don't use the Autosuggestion variant yet. We need to wire through
@@ -559,26 +413,9 @@ pub enum LaunchConfigUiLocation {
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub enum AICommandSearchEntrypoint {
-    ShortHandTrigger,
-    Keybinding,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub enum SecretInteraction {
     RevealSecret,
     HideSecret,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub enum AnonymousUserSignupEntrypoint {
-    HitDriveObjectLimit,
-    LoginGatedFeature,
-    SignUpButton,
-    RenotificationBlock,
-    SignUpAIPrompt,
-    NextCommandSuggestionsUpgradeBanner,
-    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -600,170 +437,6 @@ pub enum ToggleBlockFilterSource {
     /// This includes the keybinding and the command palette items.
     Binding,
     ContextMenu,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct TierLimitHitEvent {
-    pub team_uid: ServerId,
-    pub feature: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum AgentModeEntrypointSelectionType {
-    /// User entered Agent Mode by taking action on a blocklist text selection.
-    Text,
-
-    /// User entered Agent Mode by taking action on a block selection.
-    Block,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum AgentModeEntrypoint {
-    /// The stars icon button in the tab bar.
-    #[serde(rename = "tab_bar")]
-    TabBar,
-
-    /// This corresponds to _both_ triggering from the command palette and via keybinding.
-    ///
-    /// Unfortunately due to the way the command palette automatically surfaces any editable
-    /// keybinding as an action, we don't have enough information to discern if the binding was
-    /// triggered by the palette or keyboard.
-    #[serde(rename = "new_pane_binding")]
-    NewPaneBinding,
-
-    /// The stars button in the hoverable block "toolbelt".
-    #[serde(rename = "block_toolbelt")]
-    BlockToolbelt,
-
-    /// The "Ask Agent Mode" option from AI command search.
-    #[serde(rename = "ai_command_search")]
-    AICommandSearch,
-
-    /// Context menu item(s) that attach a blocklist selection as context to an Agent Mode query.
-    #[serde(rename = "context_menu")]
-    ContextMenu {
-        selection_type: AgentModeEntrypointSelectionType,
-    },
-
-    /// The Agent Mode chip in the prompt.
-    #[serde(rename = "prompt_chip")]
-    PromptChip,
-
-    /// The Agent Management popup, where you can see all the most recent tasks for each terminal
-    /// pane across all windows/tabs/panes.
-    #[serde(rename = "agent_management_popup")]
-    AgentManagementPopup,
-
-    /// User manually switched between terminal and AI input modes in UDI interface
-    #[serde(rename = "udi_terminal_input_switcher")]
-    UDITerminalInputSwitcher,
-
-    /// The agent management view, where you can see both local interactive and ambient agent tasks
-    #[serde(rename = "agent_management_view")]
-    AgentManagementView,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum AutonomySettingToggleSource {
-    Speedbump,
-    SettingsPage,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum ToggleCodeSuggestionsSettingSource {
-    Speedbump,
-    Settings,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub enum InteractionSource {
-    Button,
-    Keybinding,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub enum PromptSuggestionViewType {
-    TerminalView,
-    AgentView,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum AgentModeAttachContextMethod {
-    #[serde(rename = "keyboard")]
-    Keyboard,
-
-    #[serde(rename = "mouse")]
-    Mouse,
-}
-
-/// The entrypoint from which the rewind dialog was opened.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub enum AgentModeRewindEntrypoint {
-    /// The rewind button in the AI block header.
-    Button,
-    /// The context menu item "Rewind to before here".
-    ContextMenu,
-    /// The /rewind slash command.
-    SlashCommand,
-}
-
-/// Reasons why we fell back to a prompt suggestion from a suggested code diff.
-#[derive(Copy, Clone, Debug, Serialize, Deserialize)]
-pub enum PromptSuggestionFallbackReason {
-    /// Code file had too many lines, hence we stopped triggering the suggested code diff.
-    #[serde(rename = "file_too_many_lines")]
-    FileTooManyLines,
-    /// Code file had too many bytes, hence we stopped triggering the suggested code diff.
-    #[serde(rename = "file_too_many_bytes")]
-    FileTooManyBytes,
-    /// Missing file, when looking up filepaths in local file system.
-    #[serde(rename = "missing_file")]
-    MissingFile,
-    /// Failed to retrieve file from local file system.
-    #[serde(rename = "failed_to_retrieve_file")]
-    FailedToRetrieveFile,
-    /// In an SSH/remote session.
-    #[serde(rename = "ssh_remote_session")]
-    SSHRemoteSession,
-    /// No read files permission.
-    #[serde(rename = "no_read_files_permission")]
-    NoReadFilesPermission,
-    /// AI query timeout.
-    #[serde(rename = "ai_query_timeout")]
-    AIQueryTimeout,
-    /// Failed to send AI request.
-    #[serde(rename = "failed_to_send_ai_request")]
-    FailedToSendAIRequest,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum AgentModeSetupProjectScopedRulesActionType {
-    #[serde(rename = "link_from_existing")]
-    LinkFromExisting(String),
-    #[serde(rename = "generate_warp_md")]
-    GenerateWarpMd,
-    #[serde(rename = "skip_rules")]
-    SkipRules,
-    #[serde(rename = "regenerate_warp_md")]
-    RegenerateWarpMd,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum AgentModeSetupCodebaseContextActionType {
-    #[serde(rename = "index_codebase")]
-    IndexCodebase,
-    #[serde(rename = "skip_indexing")]
-    SkipIndexing,
-    #[serde(rename = "view_index_status")]
-    ViewIndexStatus,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum AgentModeSetupCreateEnvironmentActionType {
-    #[serde(rename = "create_environment")]
-    CreateEnvironment,
-    #[serde(rename = "skip_environment")]
-    SkipEnvironment,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -807,59 +480,11 @@ pub struct BlockMemoryUsageStats {
     pub estimated_memory_usage_bytes: usize,
 }
 
-/// Entrypoints to toggle the input auto-detection setting for Agent Mode.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub enum AgentModeAutoDetectionSettingOrigin {
-    /// The "speed bump" banner shown that's shown to the user when input is autodetected.
-    #[serde(rename = "banner")]
-    Banner,
-
-    /// The AI settings page.
-    #[serde(rename = "settings_page")]
-    SettingsPage,
-}
-
-/// Payload for the [`AgentModePotentialAutodetectionFalsePositive`] event.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum AgentModeAutoDetectionFalsePositivePayload {
-    /// Payload includes input text for dogfood channels.
-    InternalDogfoodUsers { input_text: String },
-
-    /// Do not include the misclassified input text in stable channels due to privacy concerns.
-    ExternalUsers,
-}
-
-/// How the user triggered the [`AgentModeCodeFilesNavigated`] event.
-#[derive(Clone, Copy, Debug, Serialize)]
-pub enum AgentModeCodeFileNavigationSource {
-    /// User used the next/previous actions.
-    NavigationCommand,
-    /// User directly selected the file's tab.
-    SelectedFileTab,
-}
-
 /// How the user triggered the [`AddTabWithShell`] event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum AddTabWithShellSource {
     CommandPalette,
     ShellSelectorMenu,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub enum AgentModeCitation {
-    WarpDriveObject {
-        object_type: ObjectType,
-        uid: ObjectUid,
-    },
-    WarpDocs {
-        page: String,
-    },
-    WebPage {
-        // Don't serialize the URL to avoid leaking sensitive information.
-        #[serde(skip_serializing)]
-        url: String,
-    },
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -876,263 +501,11 @@ pub enum InputUXChangeOrigin {
     ADELaunchModal,
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub enum AIAgentInput {
-    UserQuery { query: String },
-    AutoCodeDiffQuery { query: String },
-    ResumeConversation,
-    InitProjectRules { display_query: Option<String> },
-    CreateEnvironment { display_query: Option<String> },
-    TriggerSuggestPrompt { trigger: PassiveSuggestionTrigger },
-    ActionResult { action_id: AIAgentActionId },
-    CreateNewProject { query: String },
-    CloneRepository { url: String },
-    CodeReview,
-    FetchReviewComments,
-    SummarizeConversation,
-    InvokeSkill { skill_name: String },
-    StartFromAmbientRunPrompt,
-    MessagesReceivedFromAgents { message_count: usize },
-    EventsFromAgents { event_count: usize },
-    PassiveSuggestionResult,
-    OrchestrationConfigUpdate,
-}
-
-impl From<FullAIAgentInput> for AIAgentInput {
-    fn from(input: FullAIAgentInput) -> Self {
-        match input {
-            FullAIAgentInput::UserQuery { query, .. } => Self::UserQuery { query },
-            FullAIAgentInput::AutoCodeDiffQuery { query, .. } => Self::AutoCodeDiffQuery { query },
-            FullAIAgentInput::ResumeConversation { .. } => Self::ResumeConversation,
-            FullAIAgentInput::InitProjectRules { display_query, .. } => {
-                Self::InitProjectRules { display_query }
-            }
-            FullAIAgentInput::CreateEnvironment { display_query, .. } => {
-                Self::CreateEnvironment { display_query }
-            }
-            FullAIAgentInput::TriggerPassiveSuggestion { trigger, .. } => {
-                Self::TriggerSuggestPrompt { trigger }
-            }
-            FullAIAgentInput::ActionResult { result, .. } => Self::ActionResult {
-                action_id: result.id,
-            },
-            FullAIAgentInput::CreateNewProject { query, .. } => Self::CreateNewProject { query },
-            FullAIAgentInput::CloneRepository { clone_repo_url, .. } => Self::CloneRepository {
-                url: clone_repo_url.into_url(),
-            },
-            FullAIAgentInput::CodeReview { .. } => Self::CodeReview,
-            FullAIAgentInput::FetchReviewComments { .. } => Self::FetchReviewComments,
-            FullAIAgentInput::SummarizeConversation { .. } => Self::SummarizeConversation,
-            FullAIAgentInput::InvokeSkill { skill, .. } => Self::InvokeSkill {
-                skill_name: skill.name.clone(),
-            },
-            FullAIAgentInput::StartFromAmbientRunPrompt { .. } => Self::StartFromAmbientRunPrompt,
-            FullAIAgentInput::MessagesReceivedFromAgents { messages } => {
-                Self::MessagesReceivedFromAgents {
-                    message_count: messages.len(),
-                }
-            }
-            FullAIAgentInput::EventsFromAgents { events } => Self::EventsFromAgents {
-                event_count: events.len(),
-            },
-            FullAIAgentInput::PassiveSuggestionResult { .. } => Self::PassiveSuggestionResult,
-            FullAIAgentInput::OrchestrationConfigUpdate { .. } => Self::OrchestrationConfigUpdate,
-        }
-    }
-}
-
-/// The origin of an agent view entry, for telemetry purposes.
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TelemetryAgentViewEntryOrigin {
-    Input { was_prompt_autodetected: bool },
-    ConversationSelector,
-    AgentModeHomepage,
-    AgentViewBlock,
-    AIDocument,
-    AutoFollowUp,
-    RestoreExistingConversation,
-    SharedSessionSelection,
-    AgentRequestedNewConversation,
-    AcceptedPromptSuggestion,
-    AcceptedUnitTestSuggestion,
-    AcceptedPassiveCodeDiff,
-    InlineCodeReview,
-    AmbientAgent,
-    Cli,
-    ImageAdded,
-    SlashCommand,
-    CodeReviewContext,
-    ContinueConversationButton,
-    ViewPassiveCodeDiffDetails,
-    ResumeConversationButton,
-    CodexModal,
-    LongRunningCommand,
-    HistoryMenu,
-    InlineConversationMenu,
-    PromptChip,
-    OnboardingCallout,
-    ConversationListView,
-    Onboarding,
-    Keybinding,
-    SlashInit,
-    CreateEnvironment,
-    ProjectEntry,
-    ClearBuffer,
-    DefaultSessionMode,
-    ChildAgent,
-    LinearDeepLink,
-    ThirdPartyCloudAgent,
-    OrchestrationPillBar,
-    JumpToLatestAgentMessage,
-}
-
-impl From<AgentViewEntryOrigin> for TelemetryAgentViewEntryOrigin {
-    fn from(origin: AgentViewEntryOrigin) -> Self {
-        match origin {
-            AgentViewEntryOrigin::Input {
-                was_prompt_autodetected,
-            } => Self::Input {
-                was_prompt_autodetected,
-            },
-            AgentViewEntryOrigin::ConversationSelector => Self::ConversationSelector,
-            AgentViewEntryOrigin::AgentModeHomepage => Self::AgentModeHomepage,
-            AgentViewEntryOrigin::AgentViewBlock => Self::AgentViewBlock,
-            AgentViewEntryOrigin::AIDocument => Self::AIDocument,
-            AgentViewEntryOrigin::AutoFollowUp => Self::AutoFollowUp,
-            AgentViewEntryOrigin::RestoreExistingConversation => Self::RestoreExistingConversation,
-            AgentViewEntryOrigin::SharedSessionSelection => Self::SharedSessionSelection,
-            AgentViewEntryOrigin::AgentRequestedNewConversation => {
-                Self::AgentRequestedNewConversation
-            }
-            AgentViewEntryOrigin::AcceptedPromptSuggestion => Self::AcceptedPromptSuggestion,
-            AgentViewEntryOrigin::AcceptedUnitTestSuggestion => Self::AcceptedUnitTestSuggestion,
-            AgentViewEntryOrigin::AcceptedPassiveCodeDiff => Self::AcceptedPassiveCodeDiff,
-            AgentViewEntryOrigin::InlineCodeReview => Self::InlineCodeReview,
-            AgentViewEntryOrigin::CloudAgent => Self::AmbientAgent,
-            AgentViewEntryOrigin::ThirdPartyCloudAgent => Self::ThirdPartyCloudAgent,
-            AgentViewEntryOrigin::Cli => Self::Cli,
-            AgentViewEntryOrigin::ImageAdded => Self::ImageAdded,
-            AgentViewEntryOrigin::SlashCommand { .. } => Self::SlashCommand,
-            AgentViewEntryOrigin::CodeReviewContext => Self::CodeReviewContext,
-            AgentViewEntryOrigin::LongRunningCommand => Self::LongRunningCommand,
-            AgentViewEntryOrigin::ContinueConversationButton => Self::ContinueConversationButton,
-            AgentViewEntryOrigin::ViewPassiveCodeDiffDetails => Self::ViewPassiveCodeDiffDetails,
-            AgentViewEntryOrigin::ResumeConversationButton => Self::ResumeConversationButton,
-            AgentViewEntryOrigin::CodexModal => Self::CodexModal,
-            AgentViewEntryOrigin::InlineHistoryMenu => Self::HistoryMenu,
-            AgentViewEntryOrigin::InlineConversationMenu => Self::InlineConversationMenu,
-            AgentViewEntryOrigin::PromptChip => Self::PromptChip,
-            AgentViewEntryOrigin::OnboardingCallout => Self::OnboardingCallout,
-            AgentViewEntryOrigin::ConversationListView => Self::ConversationListView,
-            AgentViewEntryOrigin::Onboarding => Self::Onboarding,
-            AgentViewEntryOrigin::Keybinding(_) => Self::Keybinding,
-            AgentViewEntryOrigin::SlashInit => Self::SlashInit,
-            AgentViewEntryOrigin::CreateEnvironment => Self::CreateEnvironment,
-            AgentViewEntryOrigin::ProjectEntry => Self::ProjectEntry,
-            AgentViewEntryOrigin::ClearBuffer => Self::ClearBuffer,
-            AgentViewEntryOrigin::DefaultSessionMode => Self::DefaultSessionMode,
-            AgentViewEntryOrigin::ChildAgent => Self::ChildAgent,
-            AgentViewEntryOrigin::LinearDeepLink => Self::LinearDeepLink,
-            AgentViewEntryOrigin::OrchestrationPillBar => Self::OrchestrationPillBar,
-            AgentViewEntryOrigin::JumpToLatestAgentMessage => Self::JumpToLatestAgentMessage,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-pub enum SlashMenuSource {
-    SlashButton,
-    UserTyped,
-}
-
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LoginEventSource {
     OnboardingSlide,
     AuthModal,
-}
-
-/// Origin of a queued prompt, mirrored for telemetry so we don't pull serde derives onto the
-/// canonical `QueuedQueryOrigin` enum (which doesn't otherwise need them).
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TelemetryQueuedQueryOrigin {
-    InitialCloudMode,
-    QueueSlashCommand,
-    AutoQueueToggle,
-    LrcAutoQueue,
-    CompactAndSlashCommand,
-    ForkAndCompactSlashCommand,
-}
-
-impl From<QueuedQueryOrigin> for TelemetryQueuedQueryOrigin {
-    fn from(origin: QueuedQueryOrigin) -> Self {
-        match origin {
-            QueuedQueryOrigin::InitialCloudMode => Self::InitialCloudMode,
-            QueuedQueryOrigin::QueueSlashCommand => Self::QueueSlashCommand,
-            QueuedQueryOrigin::AutoQueueToggle => Self::AutoQueueToggle,
-            QueuedQueryOrigin::LrcAutoQueue => Self::LrcAutoQueue,
-            QueuedQueryOrigin::CompactAndSlashCommand => Self::CompactAndSlashCommand,
-            QueuedQueryOrigin::ForkAndCompactSlashCommand => Self::ForkAndCompactSlashCommand,
-        }
-    }
-}
-
-/// How a queued prompt row was sent immediately.
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum QueuedPromptSendNowTrigger {
-    SendNowButton,
-    EnterOnEmptyInput,
-}
-
-/// Details about which type of slash command was accepted
-#[derive(Clone, Debug, Serialize)]
-pub enum SlashCommandAcceptedDetails {
-    /// A built-in static command with its specific name (e.g., "/init", "/diff-review")
-    StaticCommand { command_name: String },
-    /// A user-created saved prompt/workflow
-    SavedPrompt,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum AutoReloadModalAction {
-    #[serde(rename = "dismissed")]
-    Dismissed,
-    #[serde(rename = "enabled_auto_reload")]
-    EnabledAutoReload,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum OutOfCreditsBannerAction {
-    #[serde(rename = "dismissed")]
-    Dismissed,
-    #[serde(rename = "credits_purchased")]
-    CreditsPurchased,
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CLISubagentControlState {
-    AgentInControl,
-    UserInControl,
-    AgentTaggedIn,
-    AgentTaggedOut,
-}
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RemoteCodebaseIndexStatusTelemetrySource {
-    Snapshot,
-    PushUpdate,
-    MutationResponse,
-}
-
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RemoteCodebaseAutoIndexTrigger {
-    NavigatedToGitRepo,
-    CodebaseContextEnablementChanged,
 }
 
 #[derive(Clone, EnumDiscriminants)]
@@ -1154,8 +527,6 @@ pub enum TelemetryEvent {
         num_output_lines_truncated: u64,
         terminal_session_id: Option<SessionId>,
         is_udi_enabled: bool,
-        /// Whether the command was executed while in an active agent view.
-        is_in_agent_view: bool,
     },
     /// This is identical to the `BlockCompleted` event, but includes extra fields for
     /// the command run / time it took the block to complete / exit code.
@@ -1315,8 +686,6 @@ pub enum TelemetryEvent {
     // notifications that are successfully sent _and_ those that fail at the platform level.
     NotificationSent {
         trigger: NotificationsTrigger,
-        /// Identifies which agent variant produced the desktop notification, if any.
-        agent_variant: Option<NotificationAgentVariant>,
     },
     NotificationFailedToSend {
         error: NotificationSendError,
@@ -1338,12 +707,6 @@ pub enum TelemetryEvent {
     },
     OpenNewSessionFromFilePath,
     OpenTeamFromURI,
-    ShowedSuggestedAgentModeWorkflowChip {
-        logging_id: SuggestedLoggingId,
-    },
-    ShowedSuggestedAgentModeWorkflowModal {
-        logging_id: SuggestedLoggingId,
-    },
     SelectNavigationPaletteItem,
     SelectCommandPaletteOption(String),
     PaletteSearchOpened {
@@ -1389,7 +752,6 @@ pub enum TelemetryEvent {
         enable_bookmark: bool,
     },
     JumpToBookmark,
-    JumpToLatestAgentMessage,
     JumpToBottomofBlockButtonClicked,
     ToggleJumpToBottomofBlockButton {
         enabled: bool,
@@ -1457,9 +819,6 @@ pub enum TelemetryEvent {
     CommandSearchFilterChanged {
         new_filter: Option<QueryFilter>,
     },
-    AICommandSearchOpened {
-        entrypoint: AICommandSearchEntrypoint,
-    },
     OpenNotebook(NotebookTelemetryMetadata),
     EditNotebook {
         metadata: NotebookTelemetryMetadata,
@@ -1515,8 +874,6 @@ pub enum TelemetryEvent {
     InputSelectAll,
     InputPaste,
     InputCommandSearch,
-    InputAICommandSearch,
-    InputAskWarpAI,
     SaveAsWorkflowModal {
         source: SaveAsWorkflowModalSource,
     },
@@ -1572,7 +929,6 @@ pub enum TelemetryEvent {
     WarpifyFooterShown {
         is_ssh: bool,
     },
-    AgentToolbarDismissed,
     WarpifyFooterAcceptedWarpify {
         is_ssh: bool,
     },
@@ -1583,9 +939,6 @@ pub enum TelemetryEvent {
     EnableVimKeybindingsFromBanner,
     DismissVimKeybindingsBanner,
     InitiateReauth,
-    InitiateAnonymousUserSignup {
-        entrypoint: AnonymousUserSignupEntrypoint,
-    },
     AnonymousUserExpirationLockout,
     AnonymousUserLinkedFromBrowser,
     AnonymousUserAttemptLoginGatedFeature {
@@ -1602,9 +955,6 @@ pub enum TelemetryEvent {
         interaction: SecretInteraction,
     },
     CopySecret,
-    UpdateSortingChoice {
-        sorting_choice: DriveSortOrder,
-    },
     UndoClose {
         item_type: UndoCloseItemType,
     },
@@ -1614,8 +964,6 @@ pub enum TelemetryEvent {
         /// The maximum PTY throughput in bytes/sec, aggregated over a 10 minute period.
         max_bytes_per_second: usize,
     },
-    DuplicateObject(TelemetryCloudObjectType),
-    ExportObject(TelemetryCloudObjectType),
     CommandFileRun,
     PageUpDownInEditorPressed {
         // Key pressed when nothing is in the editor (no-op)
@@ -1634,7 +982,6 @@ pub enum TelemetryEvent {
     },
     JoinedSharedSession {
         session_id: SharedSessionId,
-        source_type: SessionSourceType,
     },
     SharedSessionModalUpgradePressed,
     /// Emitted when a shared session sharer cancels granting a role
@@ -1666,7 +1013,6 @@ pub enum TelemetryEvent {
         num_teammates: usize,
         team_uid: ServerId,
     },
-    CopyObjectToClipboard(TelemetryCloudObjectType),
     OpenAndWarpifyDockerSubshell {
         /// Some variant if we support this shell type, and None otherwise.
         shell_type: Option<ShellType>,
@@ -1700,235 +1046,6 @@ pub enum TelemetryEvent {
     ObjectLinkCopied {
         link: String,
     },
-    /// Created a blocklist AI block.
-    AgentModeCreatedAIBlock {
-        /// The client-generated exchange ID for the AI exchange (input + output turn) rendered in this AI block.
-        client_exchange_id: String,
-
-        /// The server-generated output ID for the output in this block.
-        ///
-        /// This is only populated if the some part of the response was successfully received.
-        server_output_id: Option<ServerOutputId>,
-
-        was_autodetected_ai_query: bool,
-
-        /// Time from sending request to receiving the first token in the output.
-        time_to_first_token_ms: Option<u128>,
-
-        /// Time from sending request to receiving the last token in the output.
-        time_to_last_token_ms: Option<u128>,
-
-        /// `true` if the output resulted in a user-facing error.
-        was_user_facing_error: bool,
-
-        /// `true` if the the AI block was cancelled before receiving any output or while streaming
-        /// output.
-        cancelled: bool,
-
-        /// The ID of the conversation this block belongs to.
-        conversation_id: AIConversationId,
-
-        /// Whether or not Universal Developer Input mode is enabled
-        is_udi_enabled: bool,
-    },
-    /// Rated a blocklist AI response via thumbs up/down.
-    AgentModeRatedResponse {
-        /// The server-generated ID for the output corresponding to this rating.
-        server_output_id: Option<ServerOutputId>,
-
-        /// The ID of the conversation to which the rated output belongs.
-        conversation_id: AIConversationId,
-        rating: AIBlockResponseRating,
-    },
-    /// The user tried to send an Agent Mode query but they have already reached their AI request
-    /// limit. Note that this limit is for all AI requests, not Agent Mode alone.
-    AgentModeUserAttemptedQueryAtRequestLimit {
-        /// The AI request limit for the user's current plan.
-        limit: usize,
-    },
-    AgentModeClickedEntrypoint {
-        entrypoint: AgentModeEntrypoint,
-    },
-
-    /// User clicked the continue conversation button from a block footer.
-    AgentModeContinueConversationButtonClicked {
-        conversation_id: AIConversationId,
-    },
-
-    /// User opened the rewind confirmation dialog.
-    AgentModeRewindDialogOpened {
-        entrypoint: AgentModeRewindEntrypoint,
-    },
-
-    /// User executed a conversation rewind.
-    AgentModeRewindExecuted {
-        /// The number of AI blocks that were reverted.
-        num_blocks_reverted: usize,
-    },
-
-    /// Emitted when a user explicitly attaches a block as context to an Agent Mode query.
-    ///
-    /// This is only emitted for the initial attachment -- its intended to express user's intent to
-    /// attach context.
-    ///
-    /// For example, this is emitted when a user selects a block to attach as context and has no
-    /// prior blocks selected. If a user has already selected a block as context and is merely
-    /// changing or adding to the existing selection, this is not emitted.
-    ///
-    /// Also note this is not emitted if the user clicks an entrypoint that automatically attaches
-    /// context (like clicking the block toolbelt stars button, for instance).
-    AgentModeAttachedBlockContext {
-        method: AgentModeAttachContextMethod,
-    },
-
-    /// Emitted when the user toggles the "Input Auto-detection" setting in the AI settings page or
-    /// in the auto-detection "speed bump" banner.
-    AgentModeToggleAutoDetectionSetting {
-        is_autodetection_enabled: bool,
-        origin: AgentModeAutoDetectionSettingOrigin,
-    },
-
-    /// Emitted when the input type is changed from one type to new_input_type.
-    AgentModeChangedInputType {
-        input: Option<String>,
-        buffer_length: usize,
-        is_manually_changed: bool,
-        new_input_type: InputType,
-        active_block_id: BlockId,
-        /// Whether or not Universal Developer Input mode is enabled
-        is_udi_enabled: bool,
-    },
-
-    /// Emitted when the user manually toggles the terminal input from AI mode to shell mode when
-    /// the current input text has been auto-detected as AI input -- this is likely a natural
-    /// language auto-detection false-positive.
-    AgentModePotentialAutoDetectionFalsePositive(AgentModeAutoDetectionFalsePositivePayload),
-
-    /// This is a telemetry event used to help track performance of Agent Predict in Warp,
-    /// by keeping track of the context given and the predictions generated.
-    AgentModePrediction {
-        was_suggestion_accepted: bool,
-        request_duration_ms: i64,
-        is_from_ai: bool,
-        does_actual_command_match_prediction: bool,
-        does_actual_command_match_history_prediction: bool,
-        history_prediction_likelihood: f64,
-        total_history_count: usize,
-        // The below fields are only collected if telemetry is enabled.
-        actual_next_command_run: Option<String>,
-        history_based_autosuggestion_state: Option<HistoryBasedAutosuggestionState>,
-        generate_ai_input_suggestions_request: Option<GenerateAIInputSuggestionsRequest>,
-        generate_ai_input_suggestions_response: Option<GenerateAIInputSuggestionsResponseV2>,
-    },
-
-    /// Keeps track of number of times the user is presented with a Prompt Suggestions banner.
-    PromptSuggestionShown {
-        id: String,
-        request_duration_ms: u64,
-        block_id: Option<String>,
-        view: PromptSuggestionViewType,
-        /// Server-assigned request token from the `/passive-suggestion`
-        /// request that generated this suggestion. Used to join client-side
-        /// telemetry with server-side logs. `None` on the legacy code path.
-        server_request_token: Option<String>,
-    },
-
-    /// Keeps track of number of times the user is presented with a Suggested Code Diff banner.
-    SuggestedCodeDiffBannerShown {
-        prompt_suggestion_id: String,
-        /// Exchange ID of the conversation that produced this diff.
-        /// `None` on the MAA passive-suggestion code path, which does not
-        /// create an exchange.
-        code_exchange_id: Option<AIAgentExchangeId>,
-        block_id: Option<String>,
-        request_duration_ms: u64,
-        /// Server-assigned request token from the `/passive-suggestion`
-        /// request. Used to join client-side telemetry with server-side logs.
-        /// `None` on the legacy code path.
-        server_request_token: Option<String>,
-    },
-
-    /// Keeps track of number of times the user falls back to a prompt suggestion from a suggested code diff banner.
-    SuggestedCodeDiffFailed {
-        prompt_suggestion_id: String,
-        reason: PromptSuggestionFallbackReason,
-    },
-
-    /// Keeps track of number of times the user accepts & runs a query from the Prompt Suggestions banner.
-    PromptSuggestionAccepted {
-        id: String,
-        view: PromptSuggestionViewType,
-        interaction_source: InteractionSource,
-    },
-
-    /// Keeps track of number of times the user is presented with a Static Prompt Suggestions banner.
-    StaticPromptSuggestionsBannerShown {
-        id: String,
-        block_id: String,
-        static_prompt_suggestion_name: String,
-        // The below fields are only collected if telemetry is enabled.
-        query: Option<String>,
-        block_command: Option<String>,
-        request_duration_ms: u64,
-        view: PromptSuggestionViewType,
-    },
-
-    /// Keeps track of number of times the user accepts a Static Prompt Suggestion.
-    StaticPromptSuggestionAccepted {
-        id: String,
-        view: PromptSuggestionViewType,
-        interaction_source: InteractionSource,
-    },
-
-    /// Keeps track of number of times the user uses a zero state prompt suggestion & the type of suggestion used.
-    ZeroStatePromptSuggestionUsed {
-        suggestion_type: ZeroStatePromptSuggestionType,
-        triggered_from: ZeroStatePromptSuggestionTriggeredFrom,
-    },
-
-    UnitTestSuggestionShown {
-        identifiers: AIIdentifiers,
-    },
-
-    UnitTestSuggestionAccepted {
-        identifiers: AIIdentifiers,
-        query: Option<String>,
-        interaction_source: InteractionSource,
-    },
-
-    /// Keeps track of when the user cancels a suggested prompt.
-    UnitTestSuggestionCancelled {
-        identifiers: AIIdentifiers,
-        interaction_source: InteractionSource,
-    },
-
-    /// Emitted when a user makes their first edit to any file in a code diff suggestion from Agent
-    /// Mode.
-    AgentModeCodeSuggestionEditedByUser {
-        /// Server-generated unique ID associated with the AI API output that generated the
-        /// suggestion. Used to join client-side telemetry with server-side logs.
-        output_id: ServerOutputId,
-    },
-
-    /// Emitted when a user switches between files while viewing a code diff suggestion from Agent
-    /// Mode.
-    AgentModeCodeFilesNavigated {
-        output_id: ServerOutputId,
-        source: AgentModeCodeFileNavigationSource,
-    },
-
-    AgentModeCodeDiffHunksNavigated {
-        output_id: ServerOutputId,
-    },
-
-    /// Emitted when the user toggles the "Code Suggestions" setting.
-    ToggleCodeSuggestionsSetting {
-        source: ToggleCodeSuggestionsSettingSource,
-        is_code_suggestions_enabled: bool,
-    },
-
-    TierLimitHit(TierLimitHitEvent),
-    SharedObjectLimitHitBannerViewPlansButtonClicked,
     ResourceUsageStats {
         cpu: CpuUsageStats,
         mem: MemoryUsageStats,
@@ -1985,18 +1102,6 @@ pub enum TelemetryEvent {
         source: AddTabWithShellSource,
         shell: String,
     },
-    AgentModeSurfacedCitations {
-        citations: Vec<AgentModeCitation>,
-        block_id: String,
-        conversation_id: AIConversationId,
-        server_output_id: Option<ServerOutputId>,
-    },
-    AgentModeOpenedCitation {
-        citation: AgentModeCitation,
-        block_id: String,
-        conversation_id: AIConversationId,
-        server_output_id: Option<ServerOutputId>,
-    },
     OpenedSharingDialog(OpenedSharingDialogEvent),
     ToggleLigatureRendering {
         enabled: bool,
@@ -2019,41 +1124,6 @@ pub enum TelemetryEvent {
         workflow_id: Option<WorkflowId>,
         workflow_space: Option<TelemetrySpace>,
     },
-
-    ToggledAgentModeAutoexecuteReadonlyCommandsSetting {
-        src: AutonomySettingToggleSource,
-        enabled: bool,
-    },
-    ChangedAgentModeCodingPermissions {
-        src: AutonomySettingToggleSource,
-        new: AgentModeCodingPermissionsType,
-    },
-    ChangedAgentModeAskUserQuestionPermission {
-        src: AutonomySettingToggleSource,
-        new: AskUserQuestionPermission,
-    },
-    FullEmbedCodebaseContextSearchSuccess {
-        action_id: AIAgentActionId,
-        total_search_duration: Duration,
-        out_of_sync_delay: Option<Duration>,
-    },
-    FullEmbedCodebaseContextSearchFailed {
-        action_id: AIAgentActionId,
-        error: String,
-    },
-    RepoOutlineConstructionSuccess {
-        total_parse_seconds: usize,
-        file_count: usize,
-    },
-    RepoOutlineConstructionFailed {
-        error: String,
-    },
-    AutoexecutedAgentModeRequestedCommand {
-        reason: CommandExecutionPermissionAllowedReason,
-    },
-    AgenticOnboardingBlockSelected {
-        block_type: OnboardingChipType,
-    },
     #[cfg(feature = "local_fs")]
     CodePaneOpened {
         source: CodeSource,
@@ -2067,18 +1137,6 @@ pub enum TelemetryEvent {
     },
     #[cfg(feature = "local_fs")]
     PreviewPanePromoted,
-    AISuggestedRuleContentChanged {
-        rule_id: SuggestedLoggingId,
-        is_saved: bool,
-    },
-    AISuggestedAgentModeWorkflowAdded {
-        logging_id: SuggestedLoggingId,
-    },
-    AttachedImagesToAgentModeQuery {
-        num_images: usize,
-        /// Whether or not Universal Developer Input mode is enabled
-        is_udi_enabled: bool,
-    },
     /// An error was encountered fetching available WSL distributions from the Registry.
     /// This typically means the user hasn't installed or enabled WSL.
     #[cfg(windows)]
@@ -2097,60 +1155,8 @@ pub enum TelemetryEvent {
     AutoupdateMinidumpCleanupFailed {
         exit_code: i32,
     },
-    ExecutedWarpDrivePrompt {
-        id: Option<WorkflowId>,
-        selection_source: WorkflowSelectionSource,
-    },
     ImageReceived {
         image_protocol: ImageProtocol,
-    },
-    AgentModeError {
-        identifiers: AIIdentifiers,
-        error: String,
-        /// Some errors are retried internally without showing to the user.
-        is_user_visible: bool,
-        /// Whether a conversation resume will be attempted after this error.
-        will_attempt_to_resume: bool,
-    },
-    /// Emitted when a MultiAgent request that initially failed is successfully completed after retries.
-    AgentModeRequestRetrySucceeded {
-        identifiers: AIIdentifiers,
-        /// The number of retry attempts that were made before success
-        retry_count: usize,
-        /// The original error that was retried
-        original_error: String,
-    },
-    GrepToolSucceeded,
-    GrepToolFailed {
-        queries: Option<Vec<String>>,
-        path: Option<String>,
-        shell_type: Option<ShellType>,
-        working_directory: Option<String>,
-        absolute_path: Option<String>,
-        command: Option<String>,
-        output: Option<String>,
-        error: String,
-        server_output_id: Option<ServerOutputId>,
-    },
-    FileGlobToolSucceeded,
-    FileGlobToolFailed {
-        server_output_id: Option<ServerOutputId>,
-    },
-    MCPTemplateCreated {
-        source: MCPTemplateCreationSource,
-        variables: Vec<TemplateVariable>,
-        name: String,
-    },
-    MCPTemplateShared,
-    MCPServerSpawned {
-        transport_type: MCPServerTelemetryTransportType,
-        error: Option<MCPServerTelemetryError>,
-        server_model: MCPServerModel,
-    },
-    MCPToolCallAccepted {
-        server_output_id: Option<ServerOutputId>,
-        tool_call: String,
-        error: Option<MCPServerTelemetryError>,
     },
     ShellTerminatedPrematurely {
         shell_type: Option<ShellType>,
@@ -2160,15 +1166,6 @@ pub enum TelemetryEvent {
         antivirus_name: Option<String>,
         long_os_version: Option<String>,
         exit_reason: Option<String>,
-    },
-    SearchCodebaseRequested {
-        action_id: AIAgentActionId,
-        server_output_id: Option<ServerOutputId>,
-        is_cross_repo: bool,
-    },
-    SearchCodebaseRepoUnavailable {
-        action_id: AIAgentActionId,
-        error: String,
     },
     /// User changed the input UX mode (e.g. Universal Developer Input, UDI, mode or Classic)
     InputUXModeChanged {
@@ -2183,93 +1180,14 @@ pub enum TelemetryEvent {
         /// Whether or not Universal Developer Input mode is enabled
         is_udi_enabled: bool,
     },
-    /// User interacted with @-menu for context attachment
-    AtMenuInteracted {
-        /// Length of the query string
-        query_length: Option<usize>,
-        /// "opened", "item_selected", "cancelled"
-        action: String,
-        /// How many items were available in the menu
-        item_count: Option<usize>,
-        /// Whether or not Universal Developer Input mode is enabled
-        is_udi_enabled: bool,
-        /// Current input mode when @ menu was used
-        current_input_mode: InputType,
-    },
     TabCloseButtonPositionUpdated {
         position: TabCloseButtonPosition,
     },
-    ExpandedCodeSuggestions {
-        identifiers: AIIdentifiers,
-    },
-    AIExecutionProfileCreated,
-    AIExecutionProfileDeleted,
-    AIExecutionProfileSettingUpdated {
-        setting_type: String,
-        setting_value: String,
-    },
-    AIExecutionProfileAddedToAllowlist {
-        list_type: String,
-        value: String,
-    },
-    AIExecutionProfileAddedToDenylist {
-        list_type: String,
-        value: String,
-    },
-    AIExecutionProfileRemovedFromAllowlist {
-        list_type: String,
-        value: String,
-    },
-    AIExecutionProfileRemovedFromDenylist {
-        list_type: String,
-        value: String,
-    },
-    AIExecutionProfileModelSelected {
-        model_type: String,
-        model_value: String,
-    },
-    AIExecutionProfileContextWindowSelected {
-        tokens: Option<u32>,
-        model_id: String,
-    },
-    /// The AI input was not sent because there was already an in-flight request.
-    AIInputNotSent {
-        entrypoint: Option<EntrypointType>,
-        inputs: Vec<AIAgentInput>,
-        active_server_conversation_id: Option<ServerConversationToken>,
-        active_client_conversation_id: Option<AIConversationId>,
-    },
-    OpenSlashMenu {
-        source: SlashMenuSource,
-        /// Whether the inline slash commands UI is enabled.
-        is_inline_ui_enabled: bool,
-        /// Whether the menu was opened in the agent view vs terminal mode.
-        is_in_agent_view: bool,
-    },
     SlashCommandAccepted {
-        command_details: SlashCommandAcceptedDetails,
-        /// Whether the command was accepted in the agent view vs terminal mode.
-        is_in_agent_view: bool,
-    },
-    AgentModeSetupBannerAccepted,
-    AgentModeSetupBannerDismissed,
-    AgentModeSetupProjectScopedRulesAction {
-        action: AgentModeSetupProjectScopedRulesActionType,
+        /// The name of the accepted static slash command (e.g., "/open-file").
+        command_name: String,
     },
 
-    AgentModeSetupCodebaseContextAction {
-        action: AgentModeSetupCodebaseContextActionType,
-    },
-    AgentModeSetupCreateEnvironmentAction {
-        action: AgentModeSetupCreateEnvironmentActionType,
-    },
-    InputBufferSubmitted {
-        input_type: input_classifier::InputType,
-        is_locked: bool,
-        input_type_decision_source: Option<InputTypeAutoDetectionSource>,
-        was_lock_set_with_empty_buffer: bool,
-        block_id: BlockId,
-    },
     /// From the first-time user "get started" page, skip straight to terminal without
     /// creating/opening a project/repository.
     GetStartedSkipToTerminal,
@@ -2285,184 +1203,9 @@ pub enum TelemetryEvent {
         is_ftux: bool,
     },
 
-    /// User closed the "Out of credits" banner (dismissed or purchased credits)
-    OutOfCreditsBannerClosed {
-        action: OutOfCreditsBannerAction,
-        selected_credits: Option<i32>,
-        auto_reload_checkbox_enabled: bool,
-        banner_toggle_flag_enabled: bool,
-        post_purchase_modal_flag_enabled: bool,
-    },
-
-    /// User closed the auto-reload modal (either dismissed or enabled auto-reload)
-    AutoReloadModalClosed {
-        action: AutoReloadModalAction,
-        selected_credits: Option<i32>,
-        banner_toggle_flag_enabled: bool,
-        post_purchase_modal_flag_enabled: bool,
-    },
-
-    /// Emitted when the control state of the CLI subagent changes.
-    CLISubagentControlStateChanged {
-        conversation_id: Option<AIConversationId>,
-        block_id: BlockId,
-        control_state: CLISubagentControlState,
-    },
-    /// Emitted when user toggles the visibility of agent responses.
-    CLISubagentResponsesToggled {
-        conversation_id: AIConversationId,
-        block_id: BlockId,
-        is_hidden: bool,
-    },
-    /// Emitted when user dismisses the input in the CLI subagent.
-    CLISubagentInputDismissed {
-        conversation_id: AIConversationId,
-        block_id: BlockId,
-    },
-    /// Emitted when user approves a blocked action from the CLI subagent.
-    CLISubagentActionExecuted {
-        conversation_id: AIConversationId,
-        block_id: BlockId,
-        is_autoexecuted: bool,
-    },
-    /// Emitted when user rejects a blocked action from the CLI subagent.
-    CLISubagentActionRejected {
-        conversation_id: AIConversationId,
-        block_id: BlockId,
-        user_took_over: bool,
-    },
     /// Detected that Warp is running in an isolated sandbox.
     DetectedIsolationPlatform {
         platform: warp_isolation_platform::IsolationPlatformType,
-    },
-
-    AgentTipShown {
-        tip: String,
-    },
-    AgentTipClicked {
-        tip: String,
-        click_target: String,
-    },
-    /// Emitted when an agent-requested command causes the shell to exit.
-    AgentExitedShellProcess {
-        command: String,
-        server_output_id: Option<ServerOutputId>,
-    },
-    /// Emitted when the user uses voice input from the CLI agent footer.
-    CLIAgentToolbarVoiceInputUsed {
-        /// The CLI agent being used.
-        cli_agent: CLIAgentType,
-    },
-    /// Emitted when the user attaches an image from the CLI agent footer.
-    CLIAgentToolbarImageAttached {
-        /// The CLI agent being used.
-        cli_agent: CLIAgentType,
-    },
-    /// Emitted when the CLI agent footer is shown.
-    CLIAgentToolbarShown {
-        /// The CLI agent being shown.
-        cli_agent: CLIAgentType,
-    },
-    /// Emitted when the user opens the CLI agent rich input editor.
-    CLIAgentRichInputOpened {
-        /// The CLI agent being used.
-        cli_agent: CLIAgentType,
-        /// How the editor was opened (Ctrl-G or footer button).
-        entrypoint: CLIAgentInputEntrypoint,
-    },
-    /// Emitted when the CLI agent rich input editor is closed.
-    CLIAgentRichInputClosed {
-        /// The CLI agent being used.
-        cli_agent: CLIAgentType,
-        /// Why the editor was closed.
-        reason: CLIAgentRichInputCloseReason,
-    },
-    /// Emitted when the user submits a prompt via the CLI agent rich input editor.
-    CLIAgentRichInputSubmitted {
-        /// The CLI agent being used.
-        cli_agent: CLIAgentType,
-        /// Length of the submitted prompt in characters.
-        prompt_length: usize,
-    },
-    /// Emitted when the user clicks a plugin chip (install, update, or instructions).
-    CLIAgentPluginChipClicked {
-        /// The CLI agent being used.
-        cli_agent: CLIAgentType,
-        /// The specific action taken.
-        action: PluginChipTelemetryAction,
-    },
-    /// Emitted when the user dismisses the plugin chip.
-    CLIAgentPluginChipDismissed {
-        /// The CLI agent being used.
-        cli_agent: CLIAgentType,
-        /// Whether this was the install or update chip.
-        chip_kind: PluginChipTelemetryKind,
-    },
-    /// Emitted when auto plugin install or update succeeds.
-    CLIAgentPluginOperationSucceeded {
-        /// The CLI agent being used.
-        cli_agent: CLIAgentType,
-        /// Whether this was an install or update operation.
-        operation: PluginChipTelemetryKind,
-    },
-    /// Emitted when auto plugin install or update fails.
-    CLIAgentPluginOperationFailed {
-        /// The CLI agent being used.
-        cli_agent: CLIAgentType,
-        /// Whether this was an install or update operation.
-        operation: PluginChipTelemetryKind,
-    },
-    /// Emitted when a CLI agent plugin is first recognized (SessionStart event received).
-    CLIAgentPluginDetected {
-        /// The CLI agent whose plugin was detected.
-        cli_agent: CLIAgentType,
-    },
-    /// Emitted when an agent notification is shown (toast or mailbox notification).
-    AgentNotificationShown {
-        /// Which agent variant produced the notification.
-        agent_variant: NotificationAgentVariant,
-    },
-    /// Emitted when the user enters the agent view.
-    AgentViewEntered {
-        /// The origin/entrypoint for entering the agent view.
-        origin: TelemetryAgentViewEntryOrigin,
-        /// Whether a request was automatically triggered upon entry (e.g., prompt was provided).
-        did_auto_trigger_request: bool,
-    },
-    /// Emitted when the user exits the agent view.
-    AgentViewExited {
-        /// The origin/entrypoint that was used when entering the agent view.
-        origin: TelemetryAgentViewEntryOrigin,
-        /// Whether the conversation was empty (had no exchanges) when exiting.
-        was_empty: bool,
-    },
-    /// Emitted when the inline conversation menu is opened.
-    InlineConversationMenuOpened {
-        /// Whether the menu was opened in the agent view vs terminal mode.
-        is_in_agent_view: bool,
-    },
-    /// Emitted when an item is selected from the inline conversation menu.
-    InlineConversationMenuItemSelected {
-        /// Whether the item was selected in the agent view vs terminal mode.
-        is_in_agent_view: bool,
-    },
-    /// Emitted when the agent shortcuts view visibility is toggled.
-    AgentShortcutsViewToggled {
-        /// Whether the shortcuts view is now visible.
-        is_visible: bool,
-    },
-    /// Emitted when a RequestComputerUse action is approved (manually or auto-executed).
-    ComputerUseApproved {
-        client_conversation_id: AIConversationId,
-        server_conversation_id: Option<String>,
-        is_autoexecuted: bool,
-        ambient_agent_task_id: Option<AmbientAgentTaskId>,
-    },
-    /// Emitted when a RequestComputerUse action is cancelled/rejected.
-    ComputerUseCancelled {
-        client_conversation_id: AIConversationId,
-        server_conversation_id: Option<String>,
-        ambient_agent_task_id: Option<AmbientAgentTaskId>,
     },
     /// Emitted when the remote server binary check completes.
     RemoteServerBinaryCheck {
@@ -2559,51 +1302,6 @@ pub enum TelemetryEvent {
         exit_code: Option<i32>,
         signal_killed: Option<bool>,
     },
-    /// Emitted when the remote codebase index status changes.
-    RemoteCodebaseIndexStatusChanged {
-        state: remote_server::codebase_index_proto::RemoteCodebaseIndexState,
-        previous_state: Option<remote_server::codebase_index_proto::RemoteCodebaseIndexState>,
-        has_root_hash: bool,
-        has_failure_message: bool,
-        progress_completed: Option<u64>,
-        progress_total: Option<u64>,
-        mutation_kind: Option<remote_server::manager::RemoteCodebaseIndexUpdateOperation>,
-        source: RemoteCodebaseIndexStatusTelemetrySource,
-        remote_os: Option<String>,
-        remote_arch: Option<String>,
-    },
-    /// Emitted when auto-indexing requests one or more remote codebases.
-    RemoteCodebaseAutoIndexRequested {
-        trigger: RemoteCodebaseAutoIndexTrigger,
-        requested_count: usize,
-        remote_os: Option<String>,
-        remote_arch: Option<String>,
-    },
-    /// Emitted when the user commits a non-empty edit to a queued prompt row.
-    QueuedPromptEdited {
-        origin: TelemetryQueuedQueryOrigin,
-    },
-    /// Emitted when the user deletes a queued prompt row via the trash button or the
-    /// commit-empty edit shortcut.
-    QueuedPromptDeleted {
-        origin: TelemetryQueuedQueryOrigin,
-    },
-    /// Emitted when the user reorders a queued prompt row via drag-and-drop.
-    QueuedPromptReordered {
-        origin: TelemetryQueuedQueryOrigin,
-        from_index: usize,
-        to_index: usize,
-    },
-    /// Emitted when the user toggles the queued prompts panel collapse state.
-    QueuedPromptPanelCollapseToggled {
-        collapsed: bool,
-    },
-    /// Emitted when the user sends a queued prompt row immediately, via the row's send-now
-    /// button or by pressing Enter with an empty input.
-    QueuedPromptSentNow {
-        origin: TelemetryQueuedQueryOrigin,
-        trigger: QueuedPromptSendNowTrigger,
-    },
 }
 
 impl TelemetryEventTrait for TelemetryEvent {
@@ -2646,30 +1344,12 @@ impl TelemetryEvent {
 
     pub fn payload(&self) -> Option<Value> {
         match self {
-            TelemetryEvent::ShowedSuggestedAgentModeWorkflowChip { logging_id } => Some(json!({
-                "logging_id": logging_id,
-            })),
-            TelemetryEvent::ShowedSuggestedAgentModeWorkflowModal { logging_id } => Some(json!({
-                "logging_id": logging_id,
-            })),
-            TelemetryEvent::AISuggestedAgentModeWorkflowAdded { logging_id } => Some(json!({
-                "logging_id": logging_id,
-            })),
             TelemetryEvent::AutosuggestionInserted {
                 insertion_length,
                 buffer_length,
             } => {
                 Some(json!({"insertion_length": insertion_length, "buffer_length": buffer_length}))
             }
-            TelemetryEvent::AgentModeContinueConversationButtonClicked { conversation_id } => {
-                Some(json!({"conversation_id": conversation_id}))
-            }
-            TelemetryEvent::AgentModeRewindDialogOpened { entrypoint } => {
-                Some(json!({"entrypoint": entrypoint}))
-            }
-            TelemetryEvent::AgentModeRewindExecuted {
-                num_blocks_reverted,
-            } => Some(json!({"num_blocks_reverted": num_blocks_reverted})),
             TelemetryEvent::BootstrappingSlow(info) => Some(json!(info)),
             TelemetryEvent::BootstrappingSlowContents(info) => Some(json!(info)),
             TelemetryEvent::ToggleSettingsSync {
@@ -2694,7 +1374,6 @@ impl TelemetryEvent {
                 num_output_lines_truncated,
                 terminal_session_id,
                 is_udi_enabled,
-                is_in_agent_view,
             } => Some(json!({
                 "block_finished_to_precmd_delay_ms": block_finished_to_precmd_delay_ms,
                 "honor_ps1_enabled": honor_ps1_enabled,
@@ -2703,7 +1382,6 @@ impl TelemetryEvent {
                 "num_output_lines_truncated": num_output_lines_truncated,
                 "terminal_session_id": terminal_session_id,
                 "is_udi_enabled": is_udi_enabled,
-                "is_in_agent_view": is_in_agent_view,
             })),
             TelemetryEvent::ToggleFocusPaneOnHover { enabled } => Some(json!({
                 "enabled": enabled,
@@ -2806,12 +1484,8 @@ impl TelemetryEvent {
                 Some(json!({ "source": source, "trigger": trigger }))
             }
             TelemetryEvent::NotificationFailedToSend { error } => Some(json!({ "error": error })),
-            TelemetryEvent::NotificationSent {
-                trigger,
-                agent_variant,
-            } => Some(json!({
+            TelemetryEvent::NotificationSent { trigger } => Some(json!({
                 "trigger": trigger,
-                "agent_variant": agent_variant,
             })),
             TelemetryEvent::NotificationsRequestPermissionsOutcome { outcome } => {
                 Some(json!({ "outcome": outcome }))
@@ -2881,9 +1555,6 @@ impl TelemetryEvent {
             TelemetryEvent::CommandSearchFilterChanged { new_filter } => {
                 Some(json!({ "new_filter": new_filter }))
             }
-            TelemetryEvent::AICommandSearchOpened { entrypoint } => {
-                Some(json!({ "entrypoint": entrypoint }))
-            }
             TelemetryEvent::OpenNotebook(metadata) => Some(json!(metadata)),
             TelemetryEvent::EditNotebook {
                 metadata,
@@ -2925,32 +1596,6 @@ impl TelemetryEvent {
             TelemetryEvent::InitialWorkingDirectoryConfigurationChanged {
                 advanced_mode_enabled,
             } => Some(json!({ "advanced_mode_enabled": advanced_mode_enabled })),
-            TelemetryEvent::MCPTemplateCreated {
-                source,
-                variables,
-                name,
-            } => Some(json!({
-                "source": source,
-                "variables": variables,
-                "name": name,
-            })),
-            TelemetryEvent::MCPTemplateShared => None,
-            TelemetryEvent::MCPServerSpawned {
-                transport_type,
-                server_model,
-                error,
-            } => Some(
-                json!({"transport_type": transport_type, "server_model": server_model, "error": error}),
-            ),
-            TelemetryEvent::MCPToolCallAccepted {
-                server_output_id,
-                tool_call,
-                error,
-            } => Some(json!({
-                "server_output_id": server_output_id,
-                "tool_call": tool_call,
-                "error": error,
-            })),
             #[cfg(feature = "local_fs")]
             TelemetryEvent::CodePaneOpened {
                 source,
@@ -2981,9 +1626,6 @@ impl TelemetryEvent {
             }
             #[cfg(feature = "local_fs")]
             TelemetryEvent::PreviewPanePromoted => None,
-            TelemetryEvent::AISuggestedRuleContentChanged { rule_id, is_saved } => {
-                Some(json!({ "rule_id": rule_id, "is_saved": is_saved }))
-            }
             TelemetryEvent::ExperimentTriggered {
                 experiment,
                 layer,
@@ -3004,7 +1646,6 @@ impl TelemetryEvent {
             TelemetryEvent::DeclineSubshellBootstrap { remember } => {
                 Some(json!({ "remember": remember }))
             }
-            TelemetryEvent::AgentToolbarDismissed => None,
             TelemetryEvent::WarpifyFooterShown { is_ssh }
             | TelemetryEvent::WarpifyFooterAcceptedWarpify { is_ssh } => {
                 Some(json!({ "is_ssh": is_ssh }))
@@ -3027,9 +1668,6 @@ impl TelemetryEvent {
             TelemetryEvent::ToggleObfuscateSecret { interaction } => {
                 Some(json!({ "interaction": interaction }))
             }
-            TelemetryEvent::UpdateSortingChoice { sorting_choice } => {
-                Some(json!({ "sorting_choice": sorting_choice }))
-            }
             TelemetryEvent::UndoClose { item_type } => Some(json!({ "item_type": item_type })),
             TelemetryEvent::PromptEdited { prompt, entrypoint } => Some(json!({
                 "prompt": prompt,
@@ -3043,12 +1681,6 @@ impl TelemetryEvent {
             } => Some(json!({
                 "max_bytes_per_second": max_bytes_per_second,
             })),
-            TelemetryEvent::DuplicateObject(object_type) => {
-                Some(json!({ "object_type": object_type }))
-            }
-            TelemetryEvent::ExportObject(object_type) => {
-                Some(json!({ "object_type": object_type }))
-            }
             TelemetryEvent::GenerateBlockSharingLink {
                 share_type,
                 display_setting,
@@ -3072,9 +1704,6 @@ impl TelemetryEvent {
                 Some(json!({ "source": source, "reason": reason }))
             }
             TelemetryEvent::UnsupportedShell { shell } => Some(json!({ "shell": shell })),
-            TelemetryEvent::CopyObjectToClipboard(object_type) => {
-                Some(json!({ "object_type": object_type }))
-            }
             TelemetryEvent::OpenAndWarpifyDockerSubshell { shell_type } => {
                 Some(json!({ "shell_type": shell_type }))
             }
@@ -3104,12 +1733,8 @@ impl TelemetryEvent {
             TelemetryEvent::SshRemoteServerChoiceDoNotAskAgainToggled { checked } => {
                 Some(json!({"checked": checked}))
             }
-            TelemetryEvent::JoinedSharedSession {
-                session_id,
-                source_type,
-            } => Some(json!({
+            TelemetryEvent::JoinedSharedSession { session_id } => Some(json!({
                 "session_id": session_id,
-                "source_type": source_type,
             })),
             TelemetryEvent::SharerCancelledGrantRole { role } => Some(json!({ "role": role })),
             TelemetryEvent::JumpToSharedSessionParticipant { jumped_to } => {
@@ -3132,207 +1757,6 @@ impl TelemetryEvent {
                 num_teammates,
                 team_uid,
             } => Some(json!({"num_teammates": num_teammates, "team_uid": team_uid})),
-            TelemetryEvent::AgentModeCreatedAIBlock {
-                client_exchange_id,
-                server_output_id,
-                was_autodetected_ai_query,
-                time_to_first_token_ms,
-                time_to_last_token_ms,
-                was_user_facing_error,
-                cancelled,
-                conversation_id,
-                is_udi_enabled,
-            } => Some(json!({
-                "client_exchange_id": client_exchange_id,
-                "server_output_id": server_output_id,
-                "was_autodetected_ai_query": was_autodetected_ai_query,
-                "time_to_first_token_ms": time_to_first_token_ms,
-                "time_to_last_token_ms": time_to_last_token_ms,
-                "was_user_facing_error": was_user_facing_error,
-                "cancelled": cancelled,
-                "conversation_id": conversation_id,
-                "is_udi_enabled": is_udi_enabled,
-            })),
-            TelemetryEvent::TierLimitHit(event) => Some(json!(event)),
-            TelemetryEvent::AgentModeUserAttemptedQueryAtRequestLimit { limit } => {
-                Some(json!({"limit": limit}))
-            }
-            TelemetryEvent::AgentModeClickedEntrypoint { entrypoint } => {
-                Some(json!({"entrypoint": entrypoint}))
-            }
-            TelemetryEvent::AgentModeAttachedBlockContext { method } => {
-                Some(json!({"method": method}))
-            }
-            TelemetryEvent::AgentModeToggleAutoDetectionSetting {
-                is_autodetection_enabled,
-                origin,
-            } => Some(
-                json!({"is_autodetection_enabled": is_autodetection_enabled, "origin": origin }),
-            ),
-            // Using legacy name to avoid breaking telemetry.
-            TelemetryEvent::ToggleCodeSuggestionsSetting {
-                source,
-                is_code_suggestions_enabled,
-            } => Some(
-                json!({"source": source, "is_code_suggestions_enabled": is_code_suggestions_enabled}),
-            ),
-            TelemetryEvent::AgentModePotentialAutoDetectionFalsePositive(
-                AgentModeAutoDetectionFalsePositivePayload::InternalDogfoodUsers { input_text },
-            ) => Some(json!({"input_text": input_text})),
-            TelemetryEvent::AgentModeChangedInputType {
-                input,
-                buffer_length,
-                is_manually_changed,
-                new_input_type,
-                active_block_id,
-                is_udi_enabled,
-            } => Some(
-                json!({"input": input, "buffer_length": buffer_length, "is_manually_changed": is_manually_changed, "new_input_type": new_input_type, "active_block_id": active_block_id, "is_udi_enabled": is_udi_enabled}),
-            ),
-            TelemetryEvent::AgentModePrediction {
-                was_suggestion_accepted,
-                request_duration_ms,
-                is_from_ai,
-                does_actual_command_match_prediction,
-                does_actual_command_match_history_prediction,
-                history_prediction_likelihood,
-                total_history_count,
-                actual_next_command_run,
-                history_based_autosuggestion_state,
-                generate_ai_input_suggestions_request,
-                generate_ai_input_suggestions_response,
-            } => {
-                let (history_command_prediction, history_command_prediction_likelihood) =
-                    if let Some(state) = history_based_autosuggestion_state {
-                        (
-                            Some(state.history_command_prediction.clone()),
-                            Some(state.history_command_prediction_likelihood),
-                        )
-                    } else {
-                        (None, None)
-                    };
-
-                Some(json!({
-                    "was_suggestion_accepted": was_suggestion_accepted,
-                    "request_duration_ms": request_duration_ms,
-                    "is_from_ai": is_from_ai,
-                    "does_actual_command_match_prediction": does_actual_command_match_prediction,
-                    "does_actual_command_match_history_prediction": does_actual_command_match_history_prediction,
-                    "history_prediction_likelihood": history_prediction_likelihood,
-                    "total_history_count": total_history_count,
-                    "actual_next_command_run": actual_next_command_run,
-                    "generate_ai_input_suggestions_request": generate_ai_input_suggestions_request,
-                    "generate_ai_input_suggestions_response": generate_ai_input_suggestions_response,
-                    "history_command_prediction": history_command_prediction,
-                    "history_command_prediction_likelihood": history_command_prediction_likelihood,
-                }))
-            }
-            TelemetryEvent::PromptSuggestionShown {
-                id,
-                request_duration_ms,
-                block_id,
-                view,
-                server_request_token,
-            } => Some(json!({
-                "id": id,
-                "request_duration_ms": request_duration_ms,
-                "block_id": block_id,
-                "view": view,
-                "server_request_token": server_request_token,
-            })),
-            TelemetryEvent::SuggestedCodeDiffBannerShown {
-                prompt_suggestion_id,
-                code_exchange_id,
-                block_id,
-                request_duration_ms,
-                server_request_token,
-            } => Some(json!({
-                "prompt_suggestion_id": prompt_suggestion_id,
-                "code_exchange_id": code_exchange_id,
-                "block_id": block_id,
-                "request_duration_ms": request_duration_ms,
-                "server_request_token": server_request_token,
-            })),
-            TelemetryEvent::SuggestedCodeDiffFailed {
-                prompt_suggestion_id,
-                reason,
-            } => Some(json!({
-                "prompt_suggestion_id": prompt_suggestion_id,
-                "reason": reason,
-            })),
-            TelemetryEvent::PromptSuggestionAccepted {
-                id,
-                view,
-                interaction_source,
-            } => Some(json!({
-                "id": id,
-                "view": view,
-                "interaction_source": interaction_source,
-            })),
-            TelemetryEvent::StaticPromptSuggestionsBannerShown {
-                id,
-                query,
-                block_id,
-                block_command,
-                static_prompt_suggestion_name,
-                request_duration_ms,
-                view,
-            } => Some(json!({
-                "id": id,
-                "query": query,
-                "block_id": block_id,
-                "block_command": block_command,
-                "static_prompt_suggestion_name": static_prompt_suggestion_name,
-                "request_duration_ms": request_duration_ms,
-                "view": view,
-            })),
-            TelemetryEvent::StaticPromptSuggestionAccepted {
-                id,
-                view,
-                interaction_source,
-            } => Some(json!({
-                "id": id,
-                "view": view,
-                "interaction_source": interaction_source,
-            })),
-            TelemetryEvent::ZeroStatePromptSuggestionUsed {
-                suggestion_type,
-                triggered_from,
-            } => Some(json!({"type": suggestion_type, "triggered_from": triggered_from})),
-            TelemetryEvent::UnitTestSuggestionShown { identifiers } => Some(json!({
-                "server_output_id": identifiers.server_output_id,
-                "exchange_id": identifiers.client_exchange_id,
-                "conversation_id": identifiers.server_conversation_id,
-            })),
-            TelemetryEvent::UnitTestSuggestionAccepted {
-                identifiers,
-                query,
-                interaction_source,
-            } => Some(json!({
-                "server_output_id": identifiers.server_output_id,
-                "exchange_id": identifiers.client_exchange_id,
-                "conversation_id": identifiers.server_conversation_id,
-                "query": query,
-                "interaction_source": interaction_source,
-            })),
-            TelemetryEvent::UnitTestSuggestionCancelled {
-                identifiers,
-                interaction_source,
-            } => Some(json!({
-                "server_output_id": identifiers.server_output_id,
-                "exchange_id": identifiers.client_exchange_id,
-                "conversation_id": identifiers.server_conversation_id,
-                "interaction_source": interaction_source,
-            })),
-            TelemetryEvent::AgentModeCodeSuggestionEditedByUser { output_id } => {
-                Some(json!({"output_id": output_id}))
-            }
-            TelemetryEvent::AgentModeCodeFilesNavigated { output_id, source } => {
-                Some(json!({"output_id": output_id, "source": source}))
-            }
-            TelemetryEvent::AgentModeCodeDiffHunksNavigated { output_id } => {
-                Some(json!({"output_id": output_id}))
-            }
             TelemetryEvent::ResourceUsageStats { cpu, mem } => Some(json!({
                 "cpu": cpu,
                 "mem": {
@@ -3383,9 +1807,6 @@ impl TelemetryEvent {
             TelemetryEvent::SettingsImportConfigFocused(terminal_type_and_profile) => {
                 Some(json!({"terminal_and_type_profile": terminal_type_and_profile}))
             }
-            TelemetryEvent::InitiateAnonymousUserSignup { entrypoint } => {
-                Some(json!({"entrypoint": entrypoint}))
-            }
             TelemetryEvent::AnonymousUserAttemptLoginGatedFeature { feature } => {
                 Some(json!({"feature": feature}))
             }
@@ -3402,22 +1823,6 @@ impl TelemetryEvent {
             TelemetryEvent::AddTabWithShell { source, shell } => {
                 Some(json!({ "source": source, "shell": shell }))
             }
-            TelemetryEvent::AgentModeSurfacedCitations {
-                citations,
-                block_id,
-                conversation_id,
-                server_output_id,
-            } => Some(
-                json!({ "citations": citations, "block_id": block_id, "conversation_id": conversation_id, "server_output_id": server_output_id }),
-            ),
-            TelemetryEvent::AgentModeOpenedCitation {
-                citation,
-                block_id,
-                conversation_id,
-                server_output_id,
-            } => Some(
-                json!({ "citation": citation, "block_id": block_id, "conversation_id": conversation_id, "server_output_id": server_output_id }),
-            ),
             TelemetryEvent::OpenedSharingDialog(event) => Some(json!(event)),
             TelemetryEvent::ToggleLigatureRendering { enabled } => {
                 Some(json!({"enabled": enabled}))
@@ -3457,124 +1862,8 @@ impl TelemetryEvent {
             TelemetryEvent::AutoupdateRelaunchAttempt { new_version } => Some(json!({
                 "new_version": new_version,
             })),
-            TelemetryEvent::ToggledAgentModeAutoexecuteReadonlyCommandsSetting { src, enabled } => {
-                Some(json!({
-                    "source": src,
-                    "enabled": enabled,
-                }))
-            }
-            TelemetryEvent::ChangedAgentModeCodingPermissions { src, new } => Some(json!({
-                "source": src,
-                "new": new,
-            })),
-            TelemetryEvent::ChangedAgentModeAskUserQuestionPermission { src, new } => Some(json!({
-                "source": src,
-                "new": new,
-            })),
-            TelemetryEvent::FullEmbedCodebaseContextSearchSuccess {
-                action_id,
-                total_search_duration,
-                out_of_sync_delay,
-            } => Some(json!({
-                "action_id": action_id,
-                "total_search_duration": total_search_duration,
-                "out_of_sync_delay": out_of_sync_delay
-            })),
-            TelemetryEvent::FullEmbedCodebaseContextSearchFailed { action_id, error } => {
-                Some(json!({
-                    "action_id": action_id,
-                    "error": error
-                }))
-            }
-            TelemetryEvent::RepoOutlineConstructionSuccess {
-                total_parse_seconds,
-                file_count,
-            } => Some(json!({
-                "total_parse_seconds": total_parse_seconds,
-                "file_count": file_count,
-            })),
-            TelemetryEvent::RepoOutlineConstructionFailed { error } => Some(json!({
-                "error": error,
-            })),
-            TelemetryEvent::AutoexecutedAgentModeRequestedCommand { reason } => Some(json!({
-                "reason": reason,
-            })),
-            TelemetryEvent::AgenticOnboardingBlockSelected { block_type } => Some(json!({
-                "block_type": block_type,
-            })),
-            TelemetryEvent::AttachedImagesToAgentModeQuery {
-                num_images,
-                is_udi_enabled,
-            } => Some(json!({
-                "num_images": num_images,
-                "is_udi_enabled": is_udi_enabled,
-            })),
-            TelemetryEvent::AgentModeRatedResponse {
-                server_output_id,
-                conversation_id,
-                rating,
-            } => Some(json!({
-                "server_output_id": server_output_id,
-                "conversation_id": conversation_id,
-                "rating": rating,
-            })),
-            TelemetryEvent::ExecutedWarpDrivePrompt {
-                id,
-                selection_source,
-            } => Some(json!({
-                "id": id,
-                "selection_source": selection_source,
-            })),
             TelemetryEvent::ImageReceived { image_protocol } => Some(json!({
                 "image_protocol": image_protocol,
-            })),
-            TelemetryEvent::AgentModeError {
-                identifiers,
-                error,
-                is_user_visible,
-                will_attempt_to_resume,
-            } => Some(json!({
-                "server_output_id": identifiers.server_output_id,
-                "exchange_id": identifiers.client_exchange_id,
-                "conversation_id": identifiers.server_conversation_id,
-                "error": error,
-                "is_user_visible": is_user_visible,
-                "will_attempt_to_resume": will_attempt_to_resume,
-            })),
-            TelemetryEvent::AgentModeRequestRetrySucceeded {
-                identifiers,
-                retry_count,
-                original_error,
-            } => Some(json!({
-                "server_output_id": identifiers.server_output_id,
-                "exchange_id": identifiers.client_exchange_id,
-                "conversation_id": identifiers.server_conversation_id,
-                "retry_count": retry_count,
-                "original_error": original_error,
-            })),
-            TelemetryEvent::GrepToolFailed {
-                queries,
-                path,
-                shell_type,
-                working_directory,
-                absolute_path,
-                command,
-                output,
-                error,
-                server_output_id,
-            } => Some(json!({
-                "queries": queries,
-                "path": path,
-                "shell_type": shell_type,
-                "working_directory": working_directory,
-                "absolute_path": absolute_path,
-                "command": command,
-                "output": output,
-                "error": error,
-                "server_output_id": server_output_id,
-            })),
-            TelemetryEvent::FileGlobToolFailed { server_output_id } => Some(json!({
-                "server_output_id": server_output_id,
             })),
             TelemetryEvent::ShellTerminatedPrematurely {
                 shell_type,
@@ -3593,19 +1882,6 @@ impl TelemetryEvent {
                 "long_os_version": long_os_version,
                 "exit_reason": exit_reason,
             })),
-            TelemetryEvent::SearchCodebaseRequested {
-                action_id,
-                server_output_id,
-                is_cross_repo,
-            } => Some(json!({
-                "action_id": action_id,
-                "server_output_id": server_output_id,
-                "is_cross_repo": is_cross_repo,
-            })),
-            TelemetryEvent::SearchCodebaseRepoUnavailable { action_id, error } => Some(json!({
-                "action_id": action_id,
-                "error": error,
-            })),
             TelemetryEvent::InputUXModeChanged {
                 is_udi_enabled,
                 origin,
@@ -3622,26 +1898,8 @@ impl TelemetryEvent {
                 "action": action,
                 "is_udi_enabled": is_udi_enabled,
             })),
-            TelemetryEvent::AtMenuInteracted {
-                action,
-                query_length,
-                item_count,
-                is_udi_enabled,
-                current_input_mode,
-            } => Some(json!({
-                "action": action,
-                "query_length": query_length,
-                "item_count": item_count,
-                "is_udi_enabled": is_udi_enabled,
-                "current_input_mode": current_input_mode,
-            })),
             TelemetryEvent::TabCloseButtonPositionUpdated { position } => Some(json!({
                 "position": position,
-            })),
-            TelemetryEvent::ExpandedCodeSuggestions { identifiers } => Some(json!({
-                "server_output_id": identifiers.server_output_id,
-                "exchange_id": identifiers.client_exchange_id,
-                "conversation_id": identifiers.server_conversation_id,
             })),
             TelemetryEvent::BackgroundBlockStarted
             | TelemetryEvent::SessionCreation
@@ -3675,7 +1933,6 @@ impl TelemetryEvent {
             | TelemetryEvent::EditedInputBeforePrecmd
             | TelemetryEvent::TriedToExecuteBeforePrecmd
             | TelemetryEvent::JumpToBookmark
-            | TelemetryEvent::JumpToLatestAgentMessage
             | TelemetryEvent::JumpToBottomofBlockButtonClicked
             | TelemetryEvent::ShowInFileExplorer
             | TelemetryEvent::OpenLaunchConfigSaveModal
@@ -3704,8 +1961,6 @@ impl TelemetryEvent {
             | TelemetryEvent::InputSelectAll
             | TelemetryEvent::InputPaste
             | TelemetryEvent::InputCommandSearch
-            | TelemetryEvent::InputAICommandSearch
-            | TelemetryEvent::InputAskWarpAI
             | TelemetryEvent::SetNewWindowsAtCustomSize
             | TelemetryEvent::DisableInputSync
             | TelemetryEvent::ShowSubshellBanner
@@ -3733,19 +1988,11 @@ impl TelemetryEvent {
             | TelemetryEvent::UpdateBlockFilterQuery
             | TelemetryEvent::BlockFilterToolbeltButtonClicked
             | TelemetryEvent::PaneDragInitiated
-            | TelemetryEvent::SharedObjectLimitHitBannerViewPlansButtonClicked
             | TelemetryEvent::SharedSessionModalUpgradePressed
-            | TelemetryEvent::AgentModePotentialAutoDetectionFalsePositive(
-                AgentModeAutoDetectionFalsePositivePayload::ExternalUsers,
-            )
             | TelemetryEvent::SettingsImportResetButtonClicked
             | TelemetryEvent::ITermMultipleHotkeys
             | TelemetryEvent::SettingsImportInitiated
-            | TelemetryEvent::GrepToolSucceeded
-            | TelemetryEvent::FileGlobToolSucceeded
             | TelemetryEvent::UserMenuUpgradeClicked
-            | TelemetryEvent::AIExecutionProfileCreated
-            | TelemetryEvent::AIExecutionProfileDeleted
             | TelemetryEvent::GetStartedSkipToTerminal => None,
             TelemetryEvent::SSHControlMasterError { has_remote_server } => Some(json!({
                 "has_remote_server": has_remote_server,
@@ -3836,40 +2083,6 @@ impl TelemetryEvent {
                 "remote_os": remote_os,
                 "remote_arch": remote_arch,
             })),
-            TelemetryEvent::RemoteCodebaseIndexStatusChanged {
-                state,
-                previous_state,
-                has_root_hash,
-                has_failure_message,
-                progress_completed,
-                progress_total,
-                mutation_kind,
-                source,
-                remote_os,
-                remote_arch,
-            } => Some(json!({
-                "state": state,
-                "previous_state": previous_state,
-                "has_root_hash": has_root_hash,
-                "has_failure_message": has_failure_message,
-                "progress_completed": progress_completed,
-                "progress_total": progress_total,
-                "mutation_kind": mutation_kind,
-                "source": source,
-                "remote_os": remote_os,
-                "remote_arch": remote_arch,
-            })),
-            TelemetryEvent::RemoteCodebaseAutoIndexRequested {
-                trigger,
-                requested_count,
-                remote_os,
-                remote_arch,
-            } => Some(json!({
-                "trigger": trigger,
-                "requested_count": requested_count,
-                "remote_os": remote_os,
-                "remote_arch": remote_arch,
-            })),
             TelemetryEvent::RemoteServerDaemonStartup { timing_data } => {
                 Some(json!({ "timing_data": timing_data }))
             }
@@ -3917,85 +2130,8 @@ impl TelemetryEvent {
                     "unsupported_arch": unsupported_arch,
                 }))
             }
-            TelemetryEvent::AIExecutionProfileSettingUpdated {
-                setting_type,
-                setting_value,
-            } => Some(json!({
-                "setting_type": setting_type,
-                "setting_value": setting_value,
-            })),
-            TelemetryEvent::AIExecutionProfileAddedToAllowlist { list_type, value } => {
-                Some(json!({
-                    "list_type": list_type,
-                    "value": value,
-                }))
-            }
-            TelemetryEvent::AIExecutionProfileAddedToDenylist { list_type, value } => Some(json!({
-                "list_type": list_type,
-                "value": value,
-            })),
-            TelemetryEvent::AIExecutionProfileRemovedFromAllowlist { list_type, value } => {
-                Some(json!({
-                    "list_type": list_type,
-                    "value": value,
-                }))
-            }
-            TelemetryEvent::AIExecutionProfileRemovedFromDenylist { list_type, value } => {
-                Some(json!({
-                    "list_type": list_type,
-                    "value": value,
-                }))
-            }
-            TelemetryEvent::AIExecutionProfileModelSelected {
-                model_type,
-                model_value,
-            } => Some(json!({
-                "model_type": model_type,
-                "model_value": model_value,
-            })),
-            TelemetryEvent::AIExecutionProfileContextWindowSelected { tokens, model_id } => {
-                Some(json!({
-                    "tokens": tokens,
-                    "model_id": model_id,
-                }))
-            }
-            TelemetryEvent::AIInputNotSent {
-                entrypoint,
-                inputs,
-                active_server_conversation_id,
-                active_client_conversation_id,
-            } => Some(json!({
-                "entrypoint": entrypoint,
-                "inputs": inputs,
-                "active_server_conversation_id": active_server_conversation_id,
-                "active_client_conversation_id": active_client_conversation_id,
-            })),
-            TelemetryEvent::OpenSlashMenu {
-                source,
-                is_inline_ui_enabled,
-                is_in_agent_view,
-            } => Some(json!({
-                "source": source,
-                "is_inline_ui_enabled": is_inline_ui_enabled,
-                "is_in_agent_view": is_in_agent_view,
-            })),
-            TelemetryEvent::SlashCommandAccepted {
-                command_details,
-                is_in_agent_view,
-            } => Some(json!({
-                "command_details": command_details,
-                "is_in_agent_view": is_in_agent_view,
-            })),
-            TelemetryEvent::AgentModeSetupBannerAccepted => None,
-            TelemetryEvent::AgentModeSetupBannerDismissed => None,
-            TelemetryEvent::AgentModeSetupProjectScopedRulesAction { action } => Some(json!({
-                "action": action,
-            })),
-            TelemetryEvent::AgentModeSetupCodebaseContextAction { action } => Some(json!({
-                "action": action,
-            })),
-            TelemetryEvent::AgentModeSetupCreateEnvironmentAction { action } => Some(json!({
-                "action": action,
+            TelemetryEvent::SlashCommandAccepted { command_name } => Some(json!({
+                "command_name": command_name,
             })),
             #[cfg(windows)]
             TelemetryEvent::WSLRegistryError
@@ -4010,236 +2146,20 @@ impl TelemetryEvent {
             TelemetryEvent::AutoupdateMinidumpCleanupFailed { exit_code } => Some(json!({
                 "exit_code": exit_code,
             })),
-            TelemetryEvent::InputBufferSubmitted {
-                input_type,
-                is_locked,
-                input_type_decision_source,
-                was_lock_set_with_empty_buffer,
-                block_id,
-            } => Some(json!({
-                "input_type": input_type,
-                "is_locked": is_locked,
-                "input_type_decision_source": input_type_decision_source,
-                "was_lock_set_with_empty_buffer": was_lock_set_with_empty_buffer,
-                "block_id": block_id,
-            })),
             TelemetryEvent::RecentMenuItemSelected { kind } => Some(json!({
                 "kind": kind,
             })),
             TelemetryEvent::OpenRepoFolderSubmitted { is_ftux } => Some(json!({
                 "is_ftux": is_ftux,
             })),
-            TelemetryEvent::OutOfCreditsBannerClosed {
-                action,
-                selected_credits,
-                auto_reload_checkbox_enabled,
-                banner_toggle_flag_enabled,
-                post_purchase_modal_flag_enabled,
-            } => Some(json!({
-                "action": action,
-                "selected_credits": selected_credits,
-                "auto_reload_checkbox_enabled": auto_reload_checkbox_enabled,
-                "banner_toggle_flag_enabled": banner_toggle_flag_enabled,
-                "post_purchase_modal_flag_enabled": post_purchase_modal_flag_enabled,
-            })),
-            TelemetryEvent::AutoReloadModalClosed {
-                action,
-                selected_credits,
-                banner_toggle_flag_enabled,
-                post_purchase_modal_flag_enabled,
-            } => Some(json!({
-                "action": action,
-                "selected_credits": selected_credits,
-                "banner_toggle_flag_enabled": banner_toggle_flag_enabled,
-                "post_purchase_modal_flag_enabled": post_purchase_modal_flag_enabled,
-            })),
-            TelemetryEvent::AgentTipShown { tip } => Some(json!({
-                "tip": tip,
-            })),
-            TelemetryEvent::AgentTipClicked { tip, click_target } => Some(json!({
-                "tip": tip,
-                "click_target": click_target,
-            })),
-            TelemetryEvent::CLISubagentControlStateChanged {
-                conversation_id,
-                block_id,
-                control_state,
-            } => Some(json!({
-                "conversation_id": conversation_id,
-                "block_id": block_id,
-                "control_state": control_state,
-            })),
-            TelemetryEvent::CLISubagentResponsesToggled {
-                conversation_id,
-                block_id,
-                is_hidden,
-            } => Some(json!({
-                "conversation_id": conversation_id,
-                "block_id": block_id,
-                "is_hidden": is_hidden,
-            })),
-            TelemetryEvent::CLISubagentInputDismissed {
-                conversation_id,
-                block_id,
-            } => Some(json!({
-                "conversation_id": conversation_id,
-                "block_id": block_id,
-            })),
-            TelemetryEvent::CLISubagentActionExecuted {
-                conversation_id,
-                block_id,
-                is_autoexecuted,
-            } => Some(json!({
-                "conversation_id": conversation_id,
-                "block_id": block_id,
-                "is_autoexecuted": is_autoexecuted,
-            })),
-            TelemetryEvent::CLISubagentActionRejected {
-                conversation_id,
-                block_id,
-                user_took_over,
-            } => Some(json!({
-                "conversation_id": conversation_id,
-                "block_id": block_id,
-                "user_took_over": user_took_over,
-            })),
             TelemetryEvent::DetectedIsolationPlatform { platform } => Some(json!({
                 "platform": platform,
-            })),
-            TelemetryEvent::AgentExitedShellProcess {
-                command,
-                server_output_id,
-            } => Some(json!({
-                "command": command,
-                "server_output_id": server_output_id,
-            })),
-            TelemetryEvent::CLIAgentToolbarVoiceInputUsed { cli_agent } => Some(json!({
-                "agent_name": cli_agent,
-            })),
-            TelemetryEvent::CLIAgentToolbarImageAttached { cli_agent } => Some(json!({
-                "agent_name": cli_agent,
-            })),
-            TelemetryEvent::CLIAgentToolbarShown { cli_agent } => Some(json!({
-                "agent_name": cli_agent,
-            })),
-            TelemetryEvent::CLIAgentRichInputOpened {
-                cli_agent,
-                entrypoint,
-            } => Some(json!({
-                "agent_name": cli_agent,
-                "entrypoint": entrypoint,
-            })),
-            TelemetryEvent::CLIAgentRichInputClosed { cli_agent, reason } => Some(json!({
-                "agent_name": cli_agent,
-                "reason": reason,
-            })),
-            TelemetryEvent::CLIAgentRichInputSubmitted {
-                cli_agent,
-                prompt_length,
-            } => Some(json!({
-                "agent_name": cli_agent,
-                "prompt_length": prompt_length,
-            })),
-            TelemetryEvent::CLIAgentPluginChipClicked { cli_agent, action } => Some(json!({
-                "agent_name": cli_agent,
-                "action": action,
-            })),
-            TelemetryEvent::CLIAgentPluginChipDismissed {
-                cli_agent,
-                chip_kind,
-            } => Some(json!({
-                "agent_name": cli_agent,
-                "chip_kind": chip_kind,
-            })),
-            TelemetryEvent::CLIAgentPluginOperationSucceeded {
-                cli_agent,
-                operation,
-            } => Some(json!({
-                "agent_name": cli_agent,
-                "operation": operation,
-            })),
-            TelemetryEvent::CLIAgentPluginOperationFailed {
-                cli_agent,
-                operation,
-            } => Some(json!({
-                "agent_name": cli_agent,
-                "operation": operation,
-            })),
-            TelemetryEvent::CLIAgentPluginDetected { cli_agent } => Some(json!({
-                "agent_name": cli_agent,
-            })),
-            TelemetryEvent::AgentNotificationShown { agent_variant } => Some(json!({
-                "agent_variant": agent_variant,
-            })),
-            TelemetryEvent::AgentViewEntered {
-                origin,
-                did_auto_trigger_request,
-            } => Some(json!({
-                "origin": origin,
-                "did_auto_trigger_request": did_auto_trigger_request,
-            })),
-            TelemetryEvent::AgentViewExited { origin, was_empty } => Some(json!({
-                "origin": origin,
-                "was_empty": was_empty,
-            })),
-            TelemetryEvent::InlineConversationMenuOpened { is_in_agent_view } => Some(json!({
-                "is_in_agent_view": is_in_agent_view,
-            })),
-            TelemetryEvent::InlineConversationMenuItemSelected { is_in_agent_view } => {
-                Some(json!({
-                    "is_in_agent_view": is_in_agent_view,
-                }))
-            }
-            TelemetryEvent::AgentShortcutsViewToggled { is_visible } => Some(json!({
-                "is_visible": is_visible,
-            })),
-            TelemetryEvent::ComputerUseApproved {
-                client_conversation_id,
-                server_conversation_id,
-                is_autoexecuted,
-                ambient_agent_task_id,
-            } => Some(json!({
-                "client_conversation_id": client_conversation_id,
-                "server_conversation_id": server_conversation_id,
-                "is_autoexecuted": is_autoexecuted,
-                "ambient_agent_task_id": ambient_agent_task_id.map(|id| id.to_string()),
-            })),
-            TelemetryEvent::ComputerUseCancelled {
-                client_conversation_id,
-                server_conversation_id,
-                ambient_agent_task_id,
-            } => Some(json!({
-                "client_conversation_id": client_conversation_id,
-                "server_conversation_id": server_conversation_id,
-                "ambient_agent_task_id": ambient_agent_task_id.map(|id| id.to_string()),
             })),
             TelemetryEvent::LoginButtonClicked { source }
             | TelemetryEvent::LoginLaterButtonClicked { source }
             | TelemetryEvent::LoginLaterConfirmationButtonClicked { source }
             | TelemetryEvent::OpenAuthPrivacySettings { source } => Some(json!({
                 "source": source,
-            })),
-            TelemetryEvent::QueuedPromptEdited { origin } => Some(json!({
-                "origin": origin,
-            })),
-            TelemetryEvent::QueuedPromptDeleted { origin } => Some(json!({
-                "origin": origin,
-            })),
-            TelemetryEvent::QueuedPromptReordered {
-                origin,
-                from_index,
-                to_index,
-            } => Some(json!({
-                "origin": origin,
-                "from_index": from_index,
-                "to_index": to_index,
-            })),
-            TelemetryEvent::QueuedPromptPanelCollapseToggled { collapsed } => Some(json!({
-                "collapsed": collapsed,
-            })),
-            TelemetryEvent::QueuedPromptSentNow { origin, trigger } => Some(json!({
-                "origin": origin,
-                "trigger": trigger,
             })),
         }
     }
@@ -4248,46 +2168,14 @@ impl TelemetryEvent {
     /// be sent to a dedicated rudderstack source.
     pub fn contains_ugc(&self) -> bool {
         match self {
-            TelemetryEvent::GrepToolFailed { .. } => true,
             TelemetryEvent::BootstrappingSlowContents { .. } => true,
-            TelemetryEvent::AIInputNotSent { .. } => true,
-            TelemetryEvent::AgentExitedShellProcess { .. } => true,
-            TelemetryEvent::InputBufferSubmitted { .. } => false,
-            TelemetryEvent::AgentModePrediction {
-                actual_next_command_run,
-                history_based_autosuggestion_state,
-                generate_ai_input_suggestions_request,
-                generate_ai_input_suggestions_response,
-                ..
-            } => {
-                // These fields can contain UGC, so if any are set, assume this event contains UGC.
-                actual_next_command_run.is_some()
-                    || history_based_autosuggestion_state.is_some()
-                    || generate_ai_input_suggestions_request.is_some()
-                    || generate_ai_input_suggestions_response.is_some()
-            }
-            TelemetryEvent::AgentModeChangedInputType { input, .. } => input.is_some(),
-            TelemetryEvent::UnitTestSuggestionAccepted { query, .. } => query.is_some(),
-            TelemetryEvent::AgentModePotentialAutoDetectionFalsePositive(payload) => {
-                // For internal dogfood users, the payload contains UGC.
-                matches!(
-                    payload,
-                    AgentModeAutoDetectionFalsePositivePayload::InternalDogfoodUsers { .. }
-                )
-            }
-            TelemetryEvent::ShowedSuggestedAgentModeWorkflowModal { .. }
-            | TelemetryEvent::ShowedSuggestedAgentModeWorkflowChip { .. }
-            | TelemetryEvent::AISuggestedAgentModeWorkflowAdded { .. }
-            | TelemetryEvent::AutosuggestionInserted { .. }
+            TelemetryEvent::AutosuggestionInserted { .. }
             | TelemetryEvent::BlockCompleted { .. }
             | TelemetryEvent::BlockCompletedOnDogfoodOnly { .. }
             | TelemetryEvent::BackgroundBlockStarted
             | TelemetryEvent::BaselineCommandLatency(_)
             | TelemetryEvent::SessionCreation
             | TelemetryEvent::Login
-            | TelemetryEvent::AgentModeContinueConversationButtonClicked { .. }
-            | TelemetryEvent::AgentModeRewindDialogOpened { .. }
-            | TelemetryEvent::AgentModeRewindExecuted { .. }
             | TelemetryEvent::OpenSuggestionsMenu(_)
             | TelemetryEvent::ConfirmSuggestion { .. }
             | TelemetryEvent::OpenContextMenu { .. }
@@ -4377,7 +2265,6 @@ impl TelemetryEvent {
             | TelemetryEvent::ThinStrokesSettingChanged { .. }
             | TelemetryEvent::BookmarkBlockToggled { .. }
             | TelemetryEvent::JumpToBookmark
-            | TelemetryEvent::JumpToLatestAgentMessage
             | TelemetryEvent::JumpToBottomofBlockButtonClicked
             | TelemetryEvent::ToggleJumpToBottomofBlockButton { .. }
             | TelemetryEvent::ToggleShowBlockDividers { .. }
@@ -4410,7 +2297,6 @@ impl TelemetryEvent {
             | TelemetryEvent::CommandSearchExited { .. }
             | TelemetryEvent::CommandSearchResultAccepted { .. }
             | TelemetryEvent::CommandSearchFilterChanged { .. }
-            | TelemetryEvent::AICommandSearchOpened { .. }
             | TelemetryEvent::OpenNotebook(_)
             | TelemetryEvent::EditNotebook { .. }
             | TelemetryEvent::NotebookAction(_)
@@ -4435,8 +2321,6 @@ impl TelemetryEvent {
             | TelemetryEvent::InputSelectAll
             | TelemetryEvent::InputPaste
             | TelemetryEvent::InputCommandSearch
-            | TelemetryEvent::InputAICommandSearch
-            | TelemetryEvent::InputAskWarpAI
             | TelemetryEvent::SaveAsWorkflowModal { .. }
             | TelemetryEvent::ExperimentTriggered { .. }
             | TelemetryEvent::ToggleSyncAllPanesInAllTabs { .. }
@@ -4456,7 +2340,6 @@ impl TelemetryEvent {
             | TelemetryEvent::RemoveAddedSubshellCommand
             | TelemetryEvent::ReceivedSubshellRcFileDcs
             | TelemetryEvent::WarpifyFooterShown { .. }
-            | TelemetryEvent::AgentToolbarDismissed
             | TelemetryEvent::WarpifyFooterAcceptedWarpify { .. }
             | TelemetryEvent::ShowAliasExpansionBanner
             | TelemetryEvent::EnableAliasExpansionFromBanner
@@ -4465,7 +2348,6 @@ impl TelemetryEvent {
             | TelemetryEvent::EnableVimKeybindingsFromBanner
             | TelemetryEvent::DismissVimKeybindingsBanner
             | TelemetryEvent::InitiateReauth
-            | TelemetryEvent::InitiateAnonymousUserSignup { .. }
             | TelemetryEvent::AnonymousUserExpirationLockout
             | TelemetryEvent::AnonymousUserLinkedFromBrowser
             | TelemetryEvent::AnonymousUserAttemptLoginGatedFeature { .. }
@@ -4475,11 +2357,8 @@ impl TelemetryEvent {
             | TelemetryEvent::CustomSecretRegexAdded
             | TelemetryEvent::ToggleObfuscateSecret { .. }
             | TelemetryEvent::CopySecret
-            | TelemetryEvent::UpdateSortingChoice { .. }
             | TelemetryEvent::UndoClose { .. }
             | TelemetryEvent::PtyThroughput { .. }
-            | TelemetryEvent::DuplicateObject(_)
-            | TelemetryEvent::ExportObject(_)
             | TelemetryEvent::CommandFileRun
             | TelemetryEvent::PageUpDownInEditorPressed { .. }
             | TelemetryEvent::StartedSharingCurrentSession { .. }
@@ -4495,7 +2374,6 @@ impl TelemetryEvent {
             | TelemetryEvent::UnsupportedShell { .. }
             | TelemetryEvent::LogOut
             | TelemetryEvent::InviteTeammates { .. }
-            | TelemetryEvent::CopyObjectToClipboard(_)
             | TelemetryEvent::OpenAndWarpifyDockerSubshell { .. }
             | TelemetryEvent::UpdateBlockFilterQuery
             | TelemetryEvent::UpdateBlockFilterQueryContextLines { .. }
@@ -4508,23 +2386,6 @@ impl TelemetryEvent {
             | TelemetryEvent::PaneDragInitiated
             | TelemetryEvent::PaneDropped { .. }
             | TelemetryEvent::ObjectLinkCopied { .. }
-            | TelemetryEvent::AgentModeUserAttemptedQueryAtRequestLimit { .. }
-            | TelemetryEvent::AgentModeClickedEntrypoint { .. }
-            | TelemetryEvent::AgentModeAttachedBlockContext { .. }
-            | TelemetryEvent::AgentModeToggleAutoDetectionSetting { .. }
-            | TelemetryEvent::PromptSuggestionShown { .. }
-            | TelemetryEvent::SuggestedCodeDiffBannerShown { .. }
-            | TelemetryEvent::SuggestedCodeDiffFailed { .. }
-            | TelemetryEvent::PromptSuggestionAccepted { .. }
-            | TelemetryEvent::ZeroStatePromptSuggestionUsed { .. }
-            | TelemetryEvent::UnitTestSuggestionShown { .. }
-            | TelemetryEvent::UnitTestSuggestionCancelled { .. }
-            | TelemetryEvent::AgentModeCodeSuggestionEditedByUser { .. }
-            | TelemetryEvent::AgentModeCodeFilesNavigated { .. }
-            | TelemetryEvent::AgentModeCodeDiffHunksNavigated { .. }
-            | TelemetryEvent::ToggleCodeSuggestionsSetting { .. }
-            | TelemetryEvent::TierLimitHit(_)
-            | TelemetryEvent::SharedObjectLimitHitBannerViewPlansButtonClicked
             | TelemetryEvent::ResourceUsageStats { .. }
             | TelemetryEvent::MemoryUsageStats { .. }
             | TelemetryEvent::MemoryUsageHigh { .. }
@@ -4538,106 +2399,27 @@ impl TelemetryEvent {
             | TelemetryEvent::ToggleWorkspaceDecorationVisibility { .. }
             | TelemetryEvent::UpdateAltScreenPaddingMode { .. }
             | TelemetryEvent::AddTabWithShell { .. }
-            | TelemetryEvent::AgentModeSurfacedCitations { .. }
-            | TelemetryEvent::AgentModeOpenedCitation { .. }
             | TelemetryEvent::OpenedSharingDialog(_)
             | TelemetryEvent::ToggleLigatureRendering { .. }
             | TelemetryEvent::WorkflowAliasAdded { .. }
             | TelemetryEvent::WorkflowAliasRemoved { .. }
             | TelemetryEvent::WorkflowAliasEnvVarsAttached { .. }
             | TelemetryEvent::WorkflowAliasArgumentEdited { .. }
-            | TelemetryEvent::ToggledAgentModeAutoexecuteReadonlyCommandsSetting { .. }
-            | TelemetryEvent::ChangedAgentModeCodingPermissions { .. }
-            | TelemetryEvent::ChangedAgentModeAskUserQuestionPermission { .. }
-            | TelemetryEvent::RepoOutlineConstructionSuccess { .. }
-            | TelemetryEvent::RepoOutlineConstructionFailed { .. }
-            | TelemetryEvent::AutoexecutedAgentModeRequestedCommand { .. }
-            | TelemetryEvent::AgenticOnboardingBlockSelected { .. }
-            | TelemetryEvent::MCPTemplateCreated { .. }
-            | TelemetryEvent::MCPTemplateShared
-            | TelemetryEvent::MCPServerSpawned { .. }
-            | TelemetryEvent::MCPToolCallAccepted { .. }
-            | TelemetryEvent::ExecutedWarpDrivePrompt { .. }
             | TelemetryEvent::ToggleSshWarpification { .. }
             | TelemetryEvent::SetSshExtensionInstallMode { .. }
             | TelemetryEvent::SshRemoteServerChoiceDoNotAskAgainToggled { .. }
             | TelemetryEvent::SettingsImportInitiated
-            | TelemetryEvent::AgentModeCreatedAIBlock { .. }
-            | TelemetryEvent::AgentModeRatedResponse { .. }
-            | TelemetryEvent::StaticPromptSuggestionsBannerShown { .. }
-            | TelemetryEvent::StaticPromptSuggestionAccepted { .. }
-            | TelemetryEvent::AISuggestedRuleContentChanged { .. }
-            | TelemetryEvent::AttachedImagesToAgentModeQuery { .. }
             | TelemetryEvent::ImageReceived { .. }
-            | TelemetryEvent::AgentModeError { .. }
-            | TelemetryEvent::AgentModeRequestRetrySucceeded { .. }
-            | TelemetryEvent::GrepToolSucceeded
-            | TelemetryEvent::FileGlobToolSucceeded
-            | TelemetryEvent::FileGlobToolFailed { .. }
             | TelemetryEvent::ShellTerminatedPrematurely { .. }
-            | TelemetryEvent::FullEmbedCodebaseContextSearchFailed { .. }
-            | TelemetryEvent::FullEmbedCodebaseContextSearchSuccess { .. }
-            | TelemetryEvent::SearchCodebaseRequested { .. }
-            | TelemetryEvent::SearchCodebaseRepoUnavailable { .. }
             | TelemetryEvent::InputUXModeChanged { .. }
             | TelemetryEvent::ContextChipInteracted { .. }
-            | TelemetryEvent::AtMenuInteracted { .. }
             | TelemetryEvent::UserMenuUpgradeClicked
             | TelemetryEvent::TabCloseButtonPositionUpdated { .. }
-            | TelemetryEvent::ExpandedCodeSuggestions { .. }
-            | TelemetryEvent::AIExecutionProfileCreated
-            | TelemetryEvent::AIExecutionProfileDeleted
-            | TelemetryEvent::AIExecutionProfileSettingUpdated { .. }
-            | TelemetryEvent::AIExecutionProfileAddedToAllowlist { .. }
-            | TelemetryEvent::AIExecutionProfileAddedToDenylist { .. }
-            | TelemetryEvent::AIExecutionProfileRemovedFromAllowlist { .. }
-            | TelemetryEvent::AIExecutionProfileRemovedFromDenylist { .. }
-            | TelemetryEvent::AIExecutionProfileModelSelected { .. }
-            | TelemetryEvent::AIExecutionProfileContextWindowSelected { .. }
-            | TelemetryEvent::OpenSlashMenu { .. }
             | TelemetryEvent::SlashCommandAccepted { .. }
-            | TelemetryEvent::AgentModeSetupBannerAccepted
-            | TelemetryEvent::AgentModeSetupBannerDismissed
-            | TelemetryEvent::AgentModeSetupProjectScopedRulesAction { .. }
-            | TelemetryEvent::AgentModeSetupCodebaseContextAction { .. }
-            | TelemetryEvent::AgentModeSetupCreateEnvironmentAction { .. }
             | TelemetryEvent::GetStartedSkipToTerminal
-            | TelemetryEvent::AgentViewEntered { .. }
-            | TelemetryEvent::AgentViewExited { .. }
-            | TelemetryEvent::InlineConversationMenuOpened { .. }
-            | TelemetryEvent::InlineConversationMenuItemSelected { .. }
-            | TelemetryEvent::AgentShortcutsViewToggled { .. }
             | TelemetryEvent::RecentMenuItemSelected { .. }
             | TelemetryEvent::OpenRepoFolderSubmitted { .. }
-            | TelemetryEvent::OutOfCreditsBannerClosed { .. }
-            | TelemetryEvent::AutoReloadModalClosed { .. }
-            | TelemetryEvent::QueuedPromptEdited { .. }
-            | TelemetryEvent::QueuedPromptDeleted { .. }
-            | TelemetryEvent::QueuedPromptReordered { .. }
-            | TelemetryEvent::QueuedPromptPanelCollapseToggled { .. }
-            | TelemetryEvent::QueuedPromptSentNow { .. }
-            | TelemetryEvent::CLISubagentControlStateChanged { .. }
-            | TelemetryEvent::CLISubagentResponsesToggled { .. }
-            | TelemetryEvent::CLISubagentInputDismissed { .. }
-            | TelemetryEvent::CLISubagentActionExecuted { .. }
-            | TelemetryEvent::CLISubagentActionRejected { .. }
             | TelemetryEvent::DetectedIsolationPlatform { .. }
-            | TelemetryEvent::AgentTipShown { .. }
-            | TelemetryEvent::AgentTipClicked { .. }
-            | TelemetryEvent::CLIAgentToolbarVoiceInputUsed { .. }
-            | TelemetryEvent::CLIAgentToolbarImageAttached { .. }
-            | TelemetryEvent::CLIAgentToolbarShown { .. }
-            | TelemetryEvent::CLIAgentPluginChipClicked { .. }
-            | TelemetryEvent::CLIAgentPluginChipDismissed { .. }
-            | TelemetryEvent::CLIAgentPluginOperationSucceeded { .. }
-            | TelemetryEvent::CLIAgentPluginOperationFailed { .. }
-            | TelemetryEvent::CLIAgentPluginDetected { .. }
-            | TelemetryEvent::AgentNotificationShown { .. }
-            | TelemetryEvent::CLIAgentRichInputOpened { .. }
-            | TelemetryEvent::CLIAgentRichInputClosed { .. }
-            | TelemetryEvent::CLIAgentRichInputSubmitted { .. }
-            | TelemetryEvent::ComputerUseApproved { .. }
-            | TelemetryEvent::ComputerUseCancelled { .. }
             | TelemetryEvent::RemoteServerBinaryCheck { .. }
             | TelemetryEvent::RemoteServerInstallation { .. }
             | TelemetryEvent::RemoteServerInitialization { .. }
@@ -4648,9 +2430,7 @@ impl TelemetryEvent {
             | TelemetryEvent::RemoteServerSetupDuration { .. }
             | TelemetryEvent::RemoteServerHostUnsupported { .. }
             | TelemetryEvent::RemoteServerReconnection { .. }
-            | TelemetryEvent::RemoteServerReconnectExhausted { .. }
-            | TelemetryEvent::RemoteCodebaseIndexStatusChanged { .. }
-            | TelemetryEvent::RemoteCodebaseAutoIndexRequested { .. } => false,
+            | TelemetryEvent::RemoteServerReconnectExhausted { .. } => false,
             #[cfg(feature = "local_fs")]
             TelemetryEvent::CodePaneOpened { .. }
             | TelemetryEvent::CodePanelsFileOpened { .. }
@@ -4698,58 +2478,23 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
         // with a feature flag when appropriate.
         #[deny(clippy::wildcard_enum_match_arm)]
         match self {
-            Self::SearchCodebaseRequested { .. } | Self::SearchCodebaseRepoUnavailable { .. } => {
-                EnablementState::Flag(FeatureFlag::CrossRepoContext)
-            }
-            Self::AISuggestedAgentModeWorkflowAdded
-            | Self::ShowedSuggestedAgentModeWorkflowChip
-            | Self::ShowedSuggestedAgentModeWorkflowModal => {
-                EnablementState::Flag(FeatureFlag::SuggestedAgentModeWorkflows)
-            }
-            Self::RepoOutlineConstructionSuccess { .. } => {
-                EnablementState::Flag(FeatureFlag::AgentModeAnalytics)
-            }
-            Self::RepoOutlineConstructionFailed { .. } => {
-                EnablementState::Flag(FeatureFlag::AgentModeAnalytics)
-            }
-            Self::FullEmbedCodebaseContextSearchFailed { .. }
-            | Self::FullEmbedCodebaseContextSearchSuccess { .. } => {
-                EnablementState::Flag(FeatureFlag::FullSourceCodeEmbedding)
-            }
             Self::ObjectLinkCopied => EnablementState::Always,
-            Self::AgentViewEntered
-            | Self::AgentViewExited
-            | Self::InlineConversationMenuOpened
-            | Self::InlineConversationMenuItemSelected
-            | Self::AgentShortcutsViewToggled => EnablementState::Flag(FeatureFlag::AgentView),
             Self::GetStartedSkipToTerminal => EnablementState::Flag(FeatureFlag::GetStartedTab),
             Self::PtyThroughput => EnablementState::Flag(FeatureFlag::RecordPtyThroughput),
-            Self::AgentModeCreatedAIBlock => EnablementState::Flag(FeatureFlag::AgentMode),
-            Self::MCPServerSpawned { .. } | Self::MCPToolCallAccepted { .. } => {
-                EnablementState::Flag(FeatureFlag::McpServer)
-            }
-            Self::MCPTemplateCreated { .. } | Self::MCPTemplateShared { .. } => {
-                EnablementState::Always
-            }
             #[cfg(feature = "local_fs")]
             Self::CodePaneOpened { .. } => EnablementState::Always,
             #[cfg(feature = "local_fs")]
             Self::CodePanelsFileOpened { .. } => EnablementState::Always,
             #[cfg(feature = "local_fs")]
             Self::PreviewPanePromoted => EnablementState::Always,
-            Self::AISuggestedRuleContentChanged { .. } => {
-                EnablementState::Flag(FeatureFlag::SuggestedRules)
-            }
             Self::ToggleFocusPaneOnHover { .. } => EnablementState::Always,
-            Self::InitiateAnonymousUserSignup { .. }
-            | Self::LoginLaterButtonClicked
+            Self::LoginLaterButtonClicked
             | Self::LoginLaterConfirmationButtonClicked
             | Self::AnonymousUserExpirationLockout
             | Self::AnonymousUserLinkedFromBrowser
             | Self::AnonymousUserAttemptLoginGatedFeature
             | Self::AnonymousUserHitCloudObjectLimit => EnablementState::Always,
 
-            Self::AgentModeChangedInputType => EnablementState::Always,
             Self::StartedSharingCurrentSession
             | Self::StoppedSharingCurrentSession
             | Self::SharedSessionModalUpgradePressed => {
@@ -4760,9 +2505,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
                 EnablementState::Always
             }
             Self::ToggleSettingsSync { .. } => EnablementState::Always,
-            Self::AgentTipShown | Self::AgentTipClicked => {
-                EnablementState::Flag(FeatureFlag::AgentTips)
-            }
             Self::AutosuggestionInserted => EnablementState::Always,
             Self::BlockCompleted => EnablementState::Always,
             Self::BackgroundBlockStarted => EnablementState::Always,
@@ -4858,7 +2600,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::ThinStrokesSettingChanged => EnablementState::Always,
             Self::BookmarkBlockToggled => EnablementState::Always,
             Self::JumpToBookmark => EnablementState::Always,
-            Self::JumpToLatestAgentMessage => EnablementState::Always,
             Self::JumpToBottomofBlockButtonClicked => EnablementState::Always,
             Self::ToggleJumpToBottomofBlockButton => EnablementState::Always,
             Self::OpenLink => EnablementState::Always,
@@ -4889,7 +2630,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::CommandSearchExited => EnablementState::Always,
             Self::CommandSearchResultAccepted => EnablementState::Always,
             Self::CommandSearchFilterChanged => EnablementState::Always,
-            Self::AICommandSearchOpened => EnablementState::Always,
             Self::OpenedAltScreenFind => EnablementState::Always,
             Self::UserInitiatedClose => EnablementState::Always,
             Self::QuitModalShown => EnablementState::Always,
@@ -4910,8 +2650,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::InputSelectAll => EnablementState::Always,
             Self::InputPaste => EnablementState::Always,
             Self::InputCommandSearch => EnablementState::Always,
-            Self::InputAICommandSearch => EnablementState::Always,
-            Self::InputAskWarpAI => EnablementState::Always,
             Self::SaveAsWorkflowModal => EnablementState::Always,
             Self::ExperimentTriggered => EnablementState::Always,
             Self::ToggleSyncAllPanesInAllTabs => EnablementState::Always,
@@ -4930,9 +2668,9 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::ToggleSshWarpification => EnablementState::Always,
             Self::SetSshExtensionInstallMode => EnablementState::Always,
             Self::SshRemoteServerChoiceDoNotAskAgainToggled => EnablementState::Always,
-            Self::WarpifyFooterShown
-            | Self::AgentToolbarDismissed
-            | Self::WarpifyFooterAcceptedWarpify => EnablementState::Always,
+            Self::WarpifyFooterShown | Self::WarpifyFooterAcceptedWarpify => {
+                EnablementState::Always
+            }
             Self::AddAddedSubshellCommand => EnablementState::Always,
             Self::RemoveAddedSubshellCommand => EnablementState::Always,
             Self::ReceivedSubshellRcFileDcs => EnablementState::Always,
@@ -4948,17 +2686,13 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::CustomSecretRegexAdded => EnablementState::Always,
             Self::ToggleObfuscateSecret => EnablementState::Always,
             Self::CopySecret => EnablementState::Always,
-            Self::UpdateSortingChoice => EnablementState::Always,
             Self::UndoClose => EnablementState::Always,
-            Self::DuplicateObject => EnablementState::Always,
-            Self::ExportObject => EnablementState::Always,
             Self::CommandFileRun => EnablementState::Always,
             Self::PageUpDownInEditorPressed => EnablementState::Always,
             Self::UnsupportedShell => EnablementState::Always,
             Self::LogOut => EnablementState::Always,
             Self::SettingsImportInitiated => EnablementState::Always,
             Self::InviteTeammates => EnablementState::Always,
-            Self::CopyObjectToClipboard => EnablementState::Always,
             Self::OpenAndWarpifyDockerSubshell => EnablementState::Always,
             Self::UpdateBlockFilterQuery => EnablementState::Always,
             Self::UpdateBlockFilterQueryContextLines => EnablementState::Always,
@@ -4970,7 +2704,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::ToggleSnackbarInActivePane => EnablementState::Always,
             Self::PaneDragInitiated => EnablementState::Always,
             Self::PaneDropped => EnablementState::Always,
-            Self::TierLimitHit => EnablementState::Always,
             Self::SharerCancelledGrantRole => EnablementState::Always,
             Self::SharerGrantModalDontShowAgain => EnablementState::Always,
             Self::JumpToSharedSessionParticipant => EnablementState::Always,
@@ -4978,20 +2711,11 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::WebSessionOpenedOnDesktop => EnablementState::Always,
             Self::WebCloudObjectOpenedOnDesktop => EnablementState::Always,
             Self::ToggleShowBlockDividers => EnablementState::Flag(FeatureFlag::MinimalistUI),
-            Self::SharedObjectLimitHitBannerViewPlansButtonClicked => EnablementState::Always,
             Self::ResourceUsageStats => EnablementState::Always,
-            Self::AgenticOnboardingBlockSelected => EnablementState::Always,
             Self::MemoryUsageStats => EnablementState::ChannelSpecific {
                 channels: vec![Channel::Local, Channel::Dev],
             },
             Self::MemoryUsageHigh => EnablementState::Always,
-            Self::AgentModeUserAttemptedQueryAtRequestLimit
-            | Self::AgentModeClickedEntrypoint
-            | Self::AgentModeAttachedBlockContext
-            | Self::AgentModeToggleAutoDetectionSetting
-            | Self::AgentModePotentialAutoDetectionFalsePositive => {
-                EnablementState::Flag(FeatureFlag::AgentMode)
-            }
             Self::EnvVarCollectionInvoked | Self::EnvVarWorkflowParameterization => {
                 EnablementState::Always
             }
@@ -5003,30 +2727,12 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             | Self::SettingsImportConfigParsed
             | Self::SettingsImportResetButtonClicked
             | Self::ITermMultipleHotkeys => EnablementState::Always,
-            Self::AgentModePrediction => EnablementState::Always,
-            Self::PromptSuggestionShown
-            | Self::SuggestedCodeDiffBannerShown
-            | Self::SuggestedCodeDiffFailed
-            | Self::PromptSuggestionAccepted
-            | Self::StaticPromptSuggestionsBannerShown
-            | Self::StaticPromptSuggestionAccepted
-            | Self::ToggleCodeSuggestionsSetting
-            | Self::UnitTestSuggestionShown { .. }
-            | Self::UnitTestSuggestionAccepted { .. }
-            | Self::UnitTestSuggestionCancelled { .. } => EnablementState::Always,
-            Self::ZeroStatePromptSuggestionUsed => EnablementState::Always,
-            Self::AgentModeCodeSuggestionEditedByUser
-            | Self::AgentModeCodeFilesNavigated
-            | Self::AgentModeCodeDiffHunksNavigated => EnablementState::Always,
 
             Self::ToggleWorkspaceDecorationVisibility => {
                 EnablementState::Flag(FeatureFlag::FullScreenZenMode)
             }
             Self::UpdateAltScreenPaddingMode => EnablementState::Always,
             Self::AddTabWithShell => EnablementState::Flag(FeatureFlag::ShellSelector),
-            Self::AgentModeSurfacedCitations | Self::AgentModeOpenedCitation => {
-                EnablementState::Always
-            }
             Self::OpenedSharingDialog => EnablementState::Always,
             Self::ToggleLigatureRendering => EnablementState::Flag(FeatureFlag::Ligatures),
             Self::WorkflowAliasAdded
@@ -5035,13 +2741,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             | Self::WorkflowAliasEnvVarsAttached => {
                 EnablementState::Flag(FeatureFlag::WorkflowAliases)
             }
-            Self::ToggledAgentModeAutoexecuteReadonlyCommandsSetting
-            | Self::ChangedAgentModeCodingPermissions
-            | Self::ChangedAgentModeAskUserQuestionPermission
-            | Self::AutoexecutedAgentModeRequestedCommand => EnablementState::Always,
-            Self::AttachedImagesToAgentModeQuery => {
-                EnablementState::Flag(FeatureFlag::ImageAsContext)
-            }
             #[cfg(windows)]
             Self::WSLRegistryError
             | Self::AutoupdateUnableToCloseApplications
@@ -5049,83 +2748,16 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             | Self::AutoupdateMutexTimeout
             | Self::AutoupdateForcekillFailed { .. }
             | Self::AutoupdateMinidumpCleanupFailed { .. } => EnablementState::Always,
-            Self::AgentModeRatedResponse => {
-                EnablementState::Flag(FeatureFlag::GlobalAIAnalyticsBanner)
-            }
-            Self::ExecutedWarpDrivePrompt => EnablementState::Flag(FeatureFlag::AgentModeWorkflows),
             Self::ImageReceived => EnablementState::Always,
-            Self::AgentModeError => EnablementState::Always,
-            Self::AgentModeRequestRetrySucceeded => EnablementState::Always,
-            Self::GrepToolSucceeded => EnablementState::Always,
-            Self::GrepToolFailed => EnablementState::Always,
-            Self::FileGlobToolSucceeded => EnablementState::Always,
-            Self::FileGlobToolFailed { .. } => EnablementState::Always,
             Self::ShellTerminatedPrematurely { .. } => EnablementState::Always,
             Self::InputUXModeChanged { .. } => EnablementState::Always,
             Self::ContextChipInteracted { .. } => EnablementState::Always,
-            Self::AtMenuInteracted { .. } => EnablementState::Always,
             Self::UserMenuUpgradeClicked => EnablementState::Always,
             Self::TabCloseButtonPositionUpdated { .. } => EnablementState::Always,
-            Self::ExpandedCodeSuggestions { .. } => EnablementState::Always,
-            Self::AIExecutionProfileCreated
-            | Self::AIExecutionProfileDeleted
-            | Self::AIExecutionProfileSettingUpdated { .. }
-            | Self::AIExecutionProfileAddedToAllowlist { .. }
-            | Self::AIExecutionProfileAddedToDenylist { .. }
-            | Self::AIExecutionProfileRemovedFromAllowlist { .. }
-            | Self::AIExecutionProfileRemovedFromDenylist { .. }
-            | Self::AIExecutionProfileModelSelected { .. }
-            | Self::AIExecutionProfileContextWindowSelected { .. } => {
-                EnablementState::Flag(FeatureFlag::MultiProfile)
-            }
-            Self::AIInputNotSent { .. } => EnablementState::Always,
-            Self::OpenSlashMenu { .. } => EnablementState::Always,
             Self::SlashCommandAccepted { .. } => EnablementState::Always,
-            Self::AgentModeSetupBannerAccepted { .. } => EnablementState::Always,
-            Self::AgentModeSetupBannerDismissed => EnablementState::Always,
-            Self::AgentModeSetupProjectScopedRulesAction { .. } => EnablementState::Always,
-            Self::AgentModeSetupCodebaseContextAction { .. } => EnablementState::Always,
-            Self::AgentModeSetupCreateEnvironmentAction { .. } => EnablementState::Always,
-            Self::InputBufferSubmitted => EnablementState::Always,
-            Self::AgentModeContinueConversationButtonClicked { .. } => EnablementState::Always,
-            Self::AgentModeRewindDialogOpened { .. } => {
-                EnablementState::Flag(FeatureFlag::RevertToCheckpoints)
-            }
-            Self::AgentModeRewindExecuted { .. } => {
-                EnablementState::Flag(FeatureFlag::RevertToCheckpoints)
-            }
             Self::RecentMenuItemSelected => EnablementState::Always,
             Self::OpenRepoFolderSubmitted => EnablementState::Always,
-            Self::OutOfCreditsBannerClosed => EnablementState::Always,
-            Self::AutoReloadModalClosed => EnablementState::Always,
-            Self::CLISubagentControlStateChanged { .. }
-            | Self::CLISubagentResponsesToggled { .. }
-            | Self::CLISubagentInputDismissed { .. }
-            | Self::CLISubagentActionExecuted { .. }
-            | Self::CLISubagentActionRejected { .. } => EnablementState::Always,
             Self::DetectedIsolationPlatform { .. } => EnablementState::Always,
-            Self::AgentExitedShellProcess { .. } => EnablementState::Always,
-            Self::CLIAgentToolbarVoiceInputUsed { .. } => EnablementState::Always,
-            Self::CLIAgentToolbarImageAttached { .. } => EnablementState::Always,
-            Self::CLIAgentToolbarShown { .. } => EnablementState::Always,
-            Self::CLIAgentPluginChipClicked { .. }
-            | Self::CLIAgentPluginChipDismissed { .. }
-            | Self::CLIAgentPluginOperationSucceeded { .. }
-            | Self::CLIAgentPluginOperationFailed { .. } => {
-                EnablementState::Flag(FeatureFlag::HOANotifications)
-            }
-            Self::CLIAgentPluginDetected { .. } => EnablementState::Always,
-            Self::AgentNotificationShown { .. } => {
-                EnablementState::Flag(FeatureFlag::HOANotifications)
-            }
-            Self::CLIAgentRichInputOpened { .. }
-            | Self::CLIAgentRichInputClosed { .. }
-            | Self::CLIAgentRichInputSubmitted { .. } => {
-                EnablementState::Flag(FeatureFlag::CLIAgentRichInput)
-            }
-            Self::ComputerUseApproved | Self::ComputerUseCancelled => {
-                EnablementState::Flag(FeatureFlag::AgentModeComputerUse)
-            }
             Self::RemoteServerBinaryCheck
             | Self::RemoteServerInstallation
             | Self::RemoteServerInitialization
@@ -5136,23 +2768,14 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             | Self::RemoteServerSetupDuration
             | Self::RemoteServerHostUnsupported
             | Self::RemoteServerReconnection
-            | Self::RemoteServerReconnectExhausted
-            | Self::RemoteCodebaseIndexStatusChanged
-            | Self::RemoteCodebaseAutoIndexRequested => {
+            | Self::RemoteServerReconnectExhausted => {
                 EnablementState::Flag(FeatureFlag::SshRemoteServer)
             }
-            Self::QueuedPromptEdited
-            | Self::QueuedPromptDeleted
-            | Self::QueuedPromptReordered
-            | Self::QueuedPromptPanelCollapseToggled
-            | Self::QueuedPromptSentNow => EnablementState::Flag(FeatureFlag::QueueSlashCommand),
         }
     }
 
     fn name(&self) -> &'static str {
         match self {
-            Self::RepoOutlineConstructionSuccess => "Repo Outline Built Successfully",
-            Self::RepoOutlineConstructionFailed => "Repo Outline Construction Failed",
             Self::AutosuggestionInserted => "Autosuggestion Inserted",
             // Although this event is sent when the block completes rather than
             // when it's created, we are still naming it "Block Creation" to
@@ -5162,11 +2785,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::BackgroundBlockStarted => "Background Block Started",
             Self::SessionCreation => "Tab Creation",
             Self::Login => "Logged in to native app",
-            Self::AgentModeContinueConversationButtonClicked => {
-                "Clicked Continue Conversation Button"
-            }
-            Self::AgentModeRewindDialogOpened { .. } => "Opened Rewind Confirmation Dialog",
-            Self::AgentModeRewindExecuted { .. } => "Executed Conversation Rewind",
             Self::ReinputCommands => "Context Menu: Reinput Commands",
             Self::ToggleSettingsSync => "Toggle Settings Sync",
             Self::ToggleFocusPaneOnHover => "Toggle Focus Pane On Hover",
@@ -5183,31 +2801,18 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::BootstrappingSlow => "Bootstrapping Slow",
             Self::BootstrappingSlowContents => "Bootstrap Slow Contents",
             Self::ObjectLinkCopied => "Object Link Copied",
-            Self::AgentViewEntered => "AgentView.Entered",
-            Self::AgentViewExited => "AgentView.Exited",
-            Self::InlineConversationMenuOpened => "AgentView.InlineConversationMenuOpened",
-            Self::InlineConversationMenuItemSelected => {
-                "AgentView.InlineConversationMenuItemSelected"
-            }
-            Self::AgentShortcutsViewToggled => "AgentView.ShortcutsViewToggled",
             Self::GetStartedSkipToTerminal => "Get Started Skip to Terminal",
-            Self::InitiateAnonymousUserSignup => "Anonymous User Initiated Signup",
             Self::AnonymousUserExpirationLockout => "Anonymous User Expiration Lockout",
             Self::AnonymousUserLinkedFromBrowser => "Anonymous User Linked from Browser",
             Self::AnonymousUserAttemptLoginGatedFeature => {
                 "Anonymous User Attempted Login-Gated Feature"
             }
-            Self::MCPTemplateCreated { .. } => "MCP Template Created",
-            Self::MCPTemplateShared => "MCP Template Shared",
-            Self::MCPServerSpawned { .. } => "MCP Server Spawned",
-            Self::MCPToolCallAccepted { .. } => "MCP Tool Call Accepted",
             #[cfg(feature = "local_fs")]
             Self::CodePaneOpened { .. } => "Code Pane Opened",
             #[cfg(feature = "local_fs")]
             Self::CodePanelsFileOpened { .. } => "CodePanels.FileOpened",
             #[cfg(feature = "local_fs")]
             Self::PreviewPanePromoted => "Preview Pane Promoted",
-            Self::AISuggestedRuleContentChanged { .. } => "AI Suggested Rule Content Changed",
             Self::AnonymousUserHitCloudObjectLimit => "Anonymous User Hit Cloud Object Limit",
             Self::BootstrappingSucceeded => "Bootstrapping Succeeded",
             Self::SessionAbandonedBeforeBootstrap => "Session Abandoned Before Bootstrap",
@@ -5290,7 +2895,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::ThinStrokesSettingChanged => "Thin Strokes Setting Changed",
             Self::BookmarkBlockToggled => "Toggled Bookmark Block",
             Self::JumpToBookmark => "Jumped to Bookmark Block",
-            Self::JumpToLatestAgentMessage => "Jumped to Latest Agent Message",
             Self::JumpToBottomofBlockButtonClicked => "Jumped to Bottom of Block Button Clicked",
             Self::OpenLink => "Opened Link",
             Self::OpenChangelogLink => "Opened Changelog Link",
@@ -5312,7 +2916,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::CommandSearchExited => "Command Search Exited",
             Self::CommandSearchResultAccepted => "Command Search Result Accepted",
             Self::CommandSearchFilterChanged => "Command Search Filter Changed",
-            Self::AICommandSearchOpened => "AI Command Search opened",
             Self::OpenNotebook => "Notebook Opened",
             Self::EditNotebook => "Notebook Edited",
             Self::NotebookAction => "Notebook Action",
@@ -5340,8 +2943,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::InputSelectAll => "InputBoxSelectAll",
             Self::InputPaste => "InputBoxPaste",
             Self::InputCommandSearch => "InputBoxCommandSearch",
-            Self::InputAICommandSearch => "InputBoxAICommandSearch",
-            Self::InputAskWarpAI => "InputBoxAskWarpAI",
             Self::SaveAsWorkflowModal => "Opened Save As Workflow Modal",
             Self::ExperimentTriggered => "experiments.client.enroll_client",
             Self::ToggleSyncAllPanesInAllTabs => "Toggle Sync Inputs Across All Panes in All Tabs",
@@ -5364,7 +2965,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
                 "SSH Remote Server Choice Do Not Ask Again Toggled"
             }
             Self::WarpifyFooterShown => "Warpify Footer Shown",
-            Self::AgentToolbarDismissed => "Agent Toolbar Dismissed",
             Self::WarpifyFooterAcceptedWarpify => "Warpify Footer Accepted Warpify",
             Self::ShowAliasExpansionBanner => "Show Alias Expansion Banner",
             Self::DismissAliasExpansionBanner => "Dismiss Alias Expansion Banner",
@@ -5375,13 +2975,10 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::CustomSecretRegexAdded => "Custom Secret Regex Added",
             Self::ToggleObfuscateSecret => "Toggle Obfuscate Secret",
             Self::CopySecret => "Copy Obfuscated Secret",
-            Self::UpdateSortingChoice => "Updated Sorting Choice",
             Self::UndoClose => "Undo Close",
             Self::OpenPromptEditor => "Prompt Editor Opened",
             Self::PromptEdited => "Prompt Edited",
             Self::PtyThroughput => "PTY Throughput",
-            Self::DuplicateObject => "Duplicate Object",
-            Self::ExportObject => "Export Object",
             Self::CommandFileRun => "Command File Run",
             Self::PageUpDownInEditorPressed => "Page Up/Down In Editor Pressed",
             Self::StartedSharingCurrentSession => "Started Sharing Current Session",
@@ -5397,7 +2994,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::UnsupportedShell => "Unsupported Shell",
             Self::SettingsImportInitiated => "Settings Import Initiated",
             Self::InviteTeammates => "Invited Teammates",
-            Self::CopyObjectToClipboard => "Copy Object To Clipboard",
             Self::OpenAndWarpifyDockerSubshell => "OpenAndWarpifyDockerSubshell",
             Self::UpdateBlockFilterQuery => "Update Block Filter Query",
             Self::ToggleBlockFilterQuery => "Toggle Block Filter Query",
@@ -5414,7 +3010,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::ToggleSnackbarInActivePane => "Toggle Sticky Command Header in Active Pane",
             Self::PaneDragInitiated => "Pane Drag Inititiated",
             Self::PaneDropped => "Pane Drag Ended",
-            Self::AgentModeCreatedAIBlock => "AgentMode.CreatedAIBlock",
             Self::TeamCreated => "Team Created",
             Self::TeamJoined => "Team Joined",
             Self::TeamLeft => "Team Left",
@@ -5425,38 +3020,9 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::ToggleApprovalsModal => "Toggle Approvals Modal",
             Self::ChangedInviteViewOption => "Changed invite view option",
             Self::SendEmailInvites => "Sent email invites",
-            Self::TierLimitHit => "Tier Limit Hit",
-            Self::SharedObjectLimitHitBannerViewPlansButtonClicked => {
-                "Shared Object Limit Hit Banner View Plans Button Clicked"
-            }
-            Self::AgentModeUserAttemptedQueryAtRequestLimit => "AgentMode.QueryAttemptAtLImit",
-            Self::AgentModeClickedEntrypoint => "AgentMode.ClickedEntrypoint",
-            Self::AgentModeAttachedBlockContext => "AgentMode.AttachedContext",
             Self::ResourceUsageStats => "perf_metrics.resource_usage",
             Self::MemoryUsageStats => "perf_metrics.memory_usage",
             Self::MemoryUsageHigh => "perf_metrics.memory_usage_high",
-            Self::AgentModeToggleAutoDetectionSetting => "AgentMode.ToggleAutoDetectionSetting",
-            Self::AgentModePotentialAutoDetectionFalsePositive => {
-                "AgentMode.PotentialAutoDetectionFalsePositive"
-            }
-            Self::AgentModeChangedInputType => "AgentMode.ChangedInputType",
-            Self::AgentModePrediction => "Agent Predict",
-            // Agent Mode Query Suggestions is the legacy name for Prompt Suggestions - we avoid renaming
-            // the event to avoid breaking historical telemetry data.
-            Self::PromptSuggestionShown => "Agent Mode Query Suggestions Banner Shown",
-            Self::SuggestedCodeDiffBannerShown => "Suggested Code Diff Banner Shown",
-            Self::SuggestedCodeDiffFailed => "Suggested Code Diff Failed",
-            Self::PromptSuggestionAccepted => "Agent Mode Query Suggestion Accepted",
-            Self::StaticPromptSuggestionsBannerShown => "Static Prompt Suggestions Banner Shown",
-            Self::StaticPromptSuggestionAccepted => "Static Prompt Suggestion Accepted",
-            Self::ZeroStatePromptSuggestionUsed => "Zero State Prompt Suggestion Used",
-            Self::UnitTestSuggestionShown { .. } => "Suggested Prompt Shown",
-            Self::UnitTestSuggestionAccepted { .. } => "Suggested Prompt Accepted",
-            Self::UnitTestSuggestionCancelled { .. } => "Suggested Prompt Cancelled",
-            Self::ToggleCodeSuggestionsSetting => "Toggle Code Suggestions Setting",
-            Self::AgentModeCodeSuggestionEditedByUser => "AgentMode.Code.SuggestedCodeEditedByUser",
-            Self::AgentModeCodeFilesNavigated => "AgentMode.Code.FilesNavigated",
-            Self::AgentModeCodeDiffHunksNavigated => "AgentMode.Code.DiffHunksNavigated",
             Self::EnvVarCollectionInvoked => "Invoked Environment Variables",
             Self::EnvVarWorkflowParameterization => {
                 "Parameterized Workflow With Environment Variables"
@@ -5471,28 +3037,12 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::ToggleWorkspaceDecorationVisibility => "Toggled Tab Bar Visibility",
             Self::UpdateAltScreenPaddingMode => "Updated Alt Screen Padding Mode",
             Self::AddTabWithShell => "Add Tab With Shell",
-            Self::AgentModeSurfacedCitations => "AgentMode.SurfacedCitations",
-            Self::AgentModeOpenedCitation => "AgentMode.OpenedCitation",
             Self::OpenedSharingDialog => "Opened Sharing Dialog",
             Self::ToggleLigatureRendering => "Toggle Ligature Rendering",
             Self::WorkflowAliasAdded => "Added Workflow Alias",
             Self::WorkflowAliasRemoved => "Removed Workflow Alias",
             Self::WorkflowAliasArgumentEdited => "Edited Workflow Alias Argument",
             Self::WorkflowAliasEnvVarsAttached => "Attached Workflow Alias Environment Variables",
-
-            Self::ToggledAgentModeAutoexecuteReadonlyCommandsSetting => {
-                "AIAutonomy.ToggledAutoexecuteReadonlyCommandsSetting"
-            }
-            Self::ChangedAgentModeCodingPermissions => {
-                "AIAutonomy.ChangedAgentModeCodingPermissions"
-            }
-            Self::ChangedAgentModeAskUserQuestionPermission => {
-                "AIAutonomy.ChangedAgentModeAskUserQuestionPermission"
-            }
-            Self::AutoexecutedAgentModeRequestedCommand => {
-                "AIAutonomy.AutoexecutedRequestedCommand"
-            }
-            Self::AgenticOnboardingBlockSelected => "AgenticOnboarding.BlockSelected",
             Self::RemoteServerBinaryCheck => "RemoteServer.BinaryCheck",
             Self::RemoteServerInstallation => "RemoteServer.Installation",
             Self::RemoteServerInitialization => "RemoteServer.Initialization",
@@ -5504,13 +3054,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::RemoteServerHostUnsupported => "RemoteServer.HostUnsupported",
             Self::RemoteServerReconnection => "RemoteServer.Reconnection",
             Self::RemoteServerReconnectExhausted => "RemoteServer.ReconnectExhausted",
-            Self::RemoteCodebaseIndexStatusChanged => "RemoteCodebaseIndex.StatusChanged",
-            Self::RemoteCodebaseAutoIndexRequested => "RemoteCodebaseIndex.AutoIndexRequested",
-            Self::QueuedPromptEdited => "QueuedPrompt.Edited",
-            Self::QueuedPromptDeleted => "QueuedPrompt.Deleted",
-            Self::QueuedPromptReordered => "QueuedPrompt.Reordered",
-            Self::QueuedPromptPanelCollapseToggled => "QueuedPrompt.PanelCollapseToggled",
-            Self::QueuedPromptSentNow => "QueuedPrompt.SentNow",
             #[cfg(windows)]
             Self::WSLRegistryError => "WSL Distribution Registry Error",
             #[cfg(windows)]
@@ -5527,136 +3070,26 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::AutoupdateMinidumpCleanupFailed { .. } => {
                 "Windows Autoupdate: Minidump Cleanup Failed"
             }
-            Self::AttachedImagesToAgentModeQuery => "AgentMode.AttachedImages",
-            Self::AgentModeRatedResponse => "AgentMode.RatedResponse",
-            Self::ExecutedWarpDrivePrompt => "AgentMode.ExecutedWarpDrivePrompt",
             Self::ImageReceived => "Image Received",
-            Self::AgentModeError => "AgentMode.Error",
-            Self::AgentModeRequestRetrySucceeded => "AgentMode.RequestRetrySucceeded",
-            Self::GrepToolSucceeded => "AgentMode.Grep.Succeeded",
-            Self::GrepToolFailed => "AgentMode.Grep.Failed",
-            Self::FileGlobToolSucceeded => "AgentMode.FileGlob.Succeeded",
-            Self::FileGlobToolFailed { .. } => "AgentMode.FileGlob.Failed",
             Self::ShellTerminatedPrematurely { .. } => "Shell Terminated Prematurely",
-            Self::FullEmbedCodebaseContextSearchSuccess { .. } => {
-                "AgentMode.FullEmbedCodebaseContextSearch.Success"
-            }
-            Self::FullEmbedCodebaseContextSearchFailed { .. } => {
-                "AgentMode.FullEmbedCodebaseContextSearch.Failed"
-            }
-            Self::ShowedSuggestedAgentModeWorkflowChip => "AgentMode.ShowedSuggestedWorkflowChip",
-            Self::AISuggestedAgentModeWorkflowAdded => {
-                "AgentMode.AISuggestedAgentModeWorkflowAdded"
-            }
-            Self::ShowedSuggestedAgentModeWorkflowModal => {
-                "AgentMode.ShowedSuggestedAgentModeWorkflowModal"
-            }
-            Self::SearchCodebaseRequested { .. } => "AgentMode.SearchCodebase.Requested",
-            Self::SearchCodebaseRepoUnavailable { .. } => {
-                "AgentMode.SearchCodebase.RepoUnavailable"
-            }
             Self::InputUXModeChanged { .. } => "Input.InputUXModeChanged",
             Self::ContextChipInteracted { .. } => "Input.ContextChipInteracted",
-            Self::AtMenuInteracted { .. } => "Input.AtMenuInteracted",
             Self::UserMenuUpgradeClicked => "User Menu Upgrade Clicked",
             Self::TabCloseButtonPositionUpdated { .. } => "Update Tab Close Button Position",
-            Self::ExpandedCodeSuggestions { .. } => "Expanded Code Suggestion",
-            Self::AIExecutionProfileCreated => "AI Execution Profile Created",
-            Self::AIExecutionProfileDeleted => "AI Execution Profile Deleted",
-            Self::AIExecutionProfileSettingUpdated { .. } => {
-                "AI Execution Profile: Setting Updated"
-            }
-            Self::AIExecutionProfileAddedToAllowlist { .. } => {
-                "AI Execution Profile: Added To Allowlist"
-            }
-            Self::AIExecutionProfileAddedToDenylist { .. } => {
-                "AI Execution Profile: Added To Denylist"
-            }
-            Self::AIExecutionProfileRemovedFromAllowlist { .. } => {
-                "AI Execution Profile: Removed From Allowlist"
-            }
-            Self::AIExecutionProfileRemovedFromDenylist { .. } => {
-                "AI Execution Profile: Removed From Denylist"
-            }
-            Self::AIExecutionProfileModelSelected { .. } => "AI Execution Profile: Model Selected",
-            Self::AIExecutionProfileContextWindowSelected { .. } => {
-                "AI Execution Profile: Context Window Selected"
-            }
-            Self::AIInputNotSent { .. } => "AI Input Not Sent",
-            Self::OpenSlashMenu { .. } => "Open Slash Menu",
             Self::SlashCommandAccepted { .. } => "Slash Command Accepted",
-            Self::AgentModeSetupBannerAccepted => "Agent Mode Setup Banner Accepted",
-            Self::AgentModeSetupBannerDismissed => "Agent Mode Setup Banner Dismissed",
-            Self::AgentModeSetupProjectScopedRulesAction { .. } => {
-                "Agent Mode Setup Project Scoped Rules Action"
-            }
-            Self::AgentModeSetupCodebaseContextAction { .. } => {
-                "Agent Mode.Setup Codebase Context Action"
-            }
-            Self::AgentModeSetupCreateEnvironmentAction { .. } => {
-                "AgentMode.SetupCreateEnvironmentAction"
-            }
-            Self::InputBufferSubmitted => "AgentMode.NaturalLanguageDetection.InputBufferSubmitted",
             Self::RecentMenuItemSelected { .. } => "Recent Menu Item Selected",
             Self::OpenRepoFolderSubmitted { .. } => "Open Repo Folder Submitted",
-            Self::OutOfCreditsBannerClosed => "revenue.OutOfCreditsBannerClosed",
-            Self::AutoReloadModalClosed => "revenue.AutoReloadModalClosed",
-            Self::CLISubagentControlStateChanged { .. } => "CLI Subagent Control State Changed",
-            Self::CLISubagentResponsesToggled { .. } => "CLI Subagent Responses Toggled",
-            Self::CLISubagentInputDismissed { .. } => "CLI Subagent Input Dismissed",
-            Self::CLISubagentActionExecuted { .. } => "CLI Subagent Action Executed",
-            Self::CLISubagentActionRejected { .. } => "CLI Subagent Action Rejected",
             Self::DetectedIsolationPlatform { .. } => "Isolation.DetectedIsolationPlatform",
-            Self::AgentTipShown => "AgentTip Shown",
-            Self::AgentTipClicked => "AgentTip Clicked",
-            Self::AgentExitedShellProcess => "AgentMode.ExitedShellProcess",
-            Self::CLIAgentToolbarVoiceInputUsed { .. } => "CLIAgentFooter.VoiceInputUsed",
-            Self::CLIAgentToolbarImageAttached { .. } => "CLIAgentFooter.ImageAttached",
-            Self::CLIAgentToolbarShown { .. } => "CLIAgentFooter.Shown",
-            Self::CLIAgentPluginChipClicked { .. } => "CLIAgentPlugin.ChipClicked",
-            Self::CLIAgentPluginChipDismissed { .. } => "CLIAgentPlugin.ChipDismissed",
-            Self::CLIAgentPluginOperationSucceeded { .. } => "CLIAgentPlugin.OperationSucceeded",
-            Self::CLIAgentPluginOperationFailed { .. } => "CLIAgentPlugin.OperationFailed",
-            Self::CLIAgentPluginDetected { .. } => "CLIAgentPlugin.Detected",
-            Self::AgentNotificationShown { .. } => "AgentNotification.Shown",
-            Self::CLIAgentRichInputOpened { .. } => "CLIAgentRichInput.Opened",
-            Self::CLIAgentRichInputClosed { .. } => "CLIAgentRichInput.Closed",
-            Self::CLIAgentRichInputSubmitted { .. } => "CLIAgentRichInput.Submitted",
-            Self::ComputerUseApproved => "ComputerUse.Approved",
-            Self::ComputerUseCancelled => "ComputerUse.Cancelled",
         }
     }
 
     fn description(&self) -> &'static str {
         match self {
-            Self::AIExecutionProfileContextWindowSelected { .. } => {
-                "Selected a context window limit for an execution profile's base model"
-            }
-            Self::AISuggestedAgentModeWorkflowAdded => {
-                "User created an AI suggested Agent Mode workflow"
-            }
-            Self::ShowedSuggestedAgentModeWorkflowModal => {
-                "Showed the suggested Agent Mode workflow modal to the user"
-            }
-            Self::RepoOutlineConstructionSuccess => {
-                "Repository outline built successfully for providing codebase context"
-            }
-            Self::RepoOutlineConstructionFailed => "Repository outline built failed",
             Self::AutosuggestionInserted => "Accepted autosuggestion",
             Self::BlockCompleted => "Created Block",
-            Self::AgentModeContinueConversationButtonClicked => {
-                "User clicked the Continue Conversation button in a block footer"
-            }
-            Self::AgentModeRewindDialogOpened { .. } => {
-                "User opened the rewind confirmation dialog"
-            }
-            Self::AgentModeRewindExecuted { .. } => {
-                "User executed a rewind to a previous conversation state"
-            }
             Self::BlockCompletedOnDogfoodOnly => {
                 "Completed a block, with extra information for dogfood only"
             }
-            Self::InitiateAnonymousUserSignup => "An anonymous user initiated the sign up flow",
             Self::AnonymousUserExpirationLockout => {
                 "An anonymous user opened Warp after their conversion deadline and was locked out"
             }
@@ -5674,10 +3107,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             }
             Self::BaselineCommandLatency => "Command execution time",
             Self::SessionCreation => "Created a tab",
-            Self::MCPTemplateCreated { .. } => "MCP Template Created",
-            Self::MCPTemplateShared => "MCP Template Shared",
-            Self::MCPServerSpawned { .. } => "MCP Server Spawned",
-            Self::MCPToolCallAccepted { .. } => "MCP Tool Call Accepted",
             #[cfg(feature = "local_fs")]
             Self::CodePaneOpened { .. } => "Opened the code editor pane from various sources",
             #[cfg(feature = "local_fs")]
@@ -5686,9 +3115,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             }
             #[cfg(feature = "local_fs")]
             Self::PreviewPanePromoted => "Promoted a preview code tab to a normal tab",
-            Self::AISuggestedRuleContentChanged { .. } => {
-                "Content changed by the user in the suggested rule dialog"
-            }
             Self::ToggleSettingsSync => "Toggle Settings Sync",
             Self::Login => "Login is successful",
             Self::LoginLaterButtonClicked => "Clicked \"Login later\" button",
@@ -5835,7 +3261,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             }
             Self::BookmarkBlockToggled => "Bookmarked or unbookmarked Block",
             Self::JumpToBookmark => "Jumped to bookmarked Block",
-            Self::JumpToLatestAgentMessage => "Jumped to the latest agent message",
             Self::JumpToBottomofBlockButtonClicked => {
                 "Used the button to jump to the bottom of a Block"
             }
@@ -5879,9 +3304,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             }
             Self::CommandSearchResultAccepted => "Accepted command search result",
             Self::CommandSearchFilterChanged => "Changed command search filter",
-            Self::AICommandSearchOpened => {
-                "Opened the modal for AI Command Search, where you can use natural language to search for commands"
-            }
             Self::OpenNotebook => "Opened a notebook",
             Self::EditNotebook => "Edited a notebook",
             Self::NotebookAction => {
@@ -5933,10 +3355,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::InputCommandSearch => {
                 "Opened Command Search via the Input Editor's context menu (right clicking the buffer)"
             }
-            Self::InputAICommandSearch => {
-                "Opened AI Command Search via the Input Editor's context menu (right clicking the buffer)"
-            }
-            Self::InputAskWarpAI => "Clicked \"Ask Warp AI\" from the Input Editor's context menu",
             Self::SaveAsWorkflowModal => {
                 "Opened the modal to create a new workflow using a Block's context--command, etc."
             }
@@ -5995,11 +3413,9 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::SshRemoteServerChoiceDoNotAskAgainToggled => {
                 "Toggled the 'Don't ask me this again' checkbox on the SSH remote-server choice block"
             }
-            Self::AgentModeRatedResponse => "User rated an Agent Mode response",
             Self::WarpifyFooterShown => {
                 "Displayed the warpify footer for a detected subshell or SSH session"
             }
-            Self::AgentToolbarDismissed => "User dismissed the use-agent toolbar",
             Self::WarpifyFooterAcceptedWarpify => "User clicked Warpify in the warpify footer",
             Self::ShowAliasExpansionBanner => {
                 "Displayed the banner asking whether Warp should automatically expand aliases within the Input Editor"
@@ -6027,11 +3443,8 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::CustomSecretRegexAdded => "Custom Secret Regex Added",
             Self::ToggleObfuscateSecret => "Revealed or hid a secret",
             Self::CopySecret => "Copied a secret's obfuscated contents to clipboard",
-            Self::UpdateSortingChoice => "Modified the sorting scheme for Warp Drive objects",
             Self::UndoClose => "Re-opened a closed tab or window (undo closing a tab or window)",
             Self::PtyThroughput => "A sample of the max PTY throughput in bytes/sec",
-            Self::DuplicateObject => "Cloned a Warp Drive object",
-            Self::ExportObject => "Exported a Warp Drive object",
             Self::CommandFileRun => {
                 "Opened a .cmd or unix executable file and ran it directly in Warp"
             }
@@ -6066,7 +3479,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::LogOut => "Logged out of the Warp client",
             Self::SettingsImportInitiated => "Started the import settings flow for new users",
             Self::InviteTeammates => "Sent emails to invite teammates to join Warp Drive team",
-            Self::CopyObjectToClipboard => "Copied an object to the user's keyboard",
             Self::OpenAndWarpifyDockerSubshell => {
                 "Warpifying a docker subshell from using the docker extension"
             }
@@ -6088,63 +3500,16 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             }
             Self::PaneDragInitiated => "Initiated dragging a pane via the header",
             Self::PaneDropped => "Ended dragging a pane via the pane header",
-            Self::AgentModeCreatedAIBlock => "Created an AI block in agent mode",
-            Self::TierLimitHit => "User hit the tier limit for a feature",
-            Self::SharedObjectLimitHitBannerViewPlansButtonClicked => {
-                "Clicked the 'View Plans' button on the persistent drive banner"
-            }
-            Self::AgentModeUserAttemptedQueryAtRequestLimit => {
-                "Tried to send an Agent Mode query but they already reached the query limit"
-            }
-            Self::AgentModeClickedEntrypoint => "Clicked on an Agent Mode entrypoint",
-            Self::AgentModeAttachedBlockContext => {
-                "Attached block as context to an Agent Mode query"
-            }
             Self::ResourceUsageStats => "Periodic report on application resource usage statistics",
             Self::MemoryUsageStats => "Periodic report on application memory usage statistics",
             Self::MemoryUsageHigh => {
                 "Total application memory usage exceeded a significant threshold"
             }
-            Self::AgentModeToggleAutoDetectionSetting => {
-                "Toggled the setting that enables or disables natural language auto-detection in the input. "
-            }
-            Self::AgentModePotentialAutoDetectionFalsePositive => {
-                "Manually toggled input to shell mode after input was auto-detected as natural language."
-            }
-            Self::AgentModeChangedInputType => {
-                "The input type was changed from shell -> AI or AI -> shell"
-            }
-            Self::AgentModePrediction => "Completed an Agent Predict prediction",
-            Self::ToggleCodeSuggestionsSetting => "Toggled on/off the code suggestions setting",
-            Self::UnitTestSuggestionShown { .. } => "Suggested prompt shown",
-            Self::UnitTestSuggestionAccepted { .. } => "Suggested prompt accepted",
-            Self::UnitTestSuggestionCancelled { .. } => "Suggested prompt cancelled",
-            Self::PromptSuggestionShown => "Prompt Suggestions banner shown",
-            Self::SuggestedCodeDiffBannerShown => "Suggested Code Diff banner shown",
-            Self::SuggestedCodeDiffFailed => "Suggested Code Diff Failed",
-            Self::PromptSuggestionAccepted => "Prompt Suggestion accepted",
-            Self::StaticPromptSuggestionsBannerShown => "Static Prompt Suggestions banner shown",
-            Self::StaticPromptSuggestionAccepted => "Static Prompt Suggestion accepted",
-            Self::ZeroStatePromptSuggestionUsed => "Used a zero state prompt suggestion",
-            Self::AgentModeCodeSuggestionEditedByUser => {
-                "Agent Mode Code suggestion edited by user"
-            }
-            Self::AgentModeCodeFilesNavigated => "Agent Mode Code files navigated",
-            Self::AgentModeCodeDiffHunksNavigated => "Agent Mode Code diff hunks navigated",
             Self::EnvVarCollectionInvoked => "Invoked an environment variables object",
             Self::EnvVarWorkflowParameterization => {
                 "Selected from environment variables dropdown to parameterize workflow"
             }
             Self::ObjectLinkCopied => "The web link to an object has been copied.",
-            Self::AgentViewEntered => "User entered the Agent View",
-            Self::AgentViewExited => "User exited the Agent View",
-            Self::InlineConversationMenuOpened => {
-                "User opened the inline conversation menu in Agent View"
-            }
-            Self::InlineConversationMenuItemSelected => {
-                "User selected an item from the inline conversation menu"
-            }
-            Self::AgentShortcutsViewToggled => "User toggled the shortcuts view in Agent View",
             Self::GetStartedSkipToTerminal => "User clicked skip to terminal from get started view",
             Self::CompletedSettingsImport => {
                 "Imported a terminal's settings via the settings import onboarding block"
@@ -6166,10 +3531,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
                 "Updated the custom padding setting for the alt-screen"
             }
             Self::AddTabWithShell => "Added a tab with specific shell",
-            Self::AgentModeSurfacedCitations => {
-                "Agent mode used and cited external sources that were used in its response"
-            }
-            Self::AgentModeOpenedCitation => "Opened a citation that was surfaced in agent mode",
             Self::OpenedSharingDialog => {
                 "Opened the sharing settings dialog for a session or Warp Drive object"
             }
@@ -6182,22 +3543,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::WorkflowAliasEnvVarsAttached => {
                 "Added or removed environment variables for a Warp Drive workflow alias"
             }
-            Self::ToggledAgentModeAutoexecuteReadonlyCommandsSetting => {
-                "Toggled setting to autoexecute readonly Agent Mode requested commands"
-            }
-            Self::ChangedAgentModeCodingPermissions => {
-                "Changed Agent Mode permissions for coding tasks"
-            }
-            Self::ChangedAgentModeAskUserQuestionPermission => {
-                "Changed Agent Mode permission for asking user questions"
-            }
-            Self::AutoexecutedAgentModeRequestedCommand => {
-                "Autoexecuted an Agent Mode requested command"
-            }
-            Self::AgenticOnboardingBlockSelected => {
-                "Selected an agentic onboarding block to execute"
-            }
-            Self::AttachedImagesToAgentModeQuery => "Attached images to an Agent Mode query",
             #[cfg(windows)]
             Self::WSLRegistryError => {
                 "Encountered an error while fetching WSL distributions from the registry"
@@ -6222,140 +3567,22 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::AutoupdateMinidumpCleanupFailed { .. } => {
                 "The Windows auto-update installer failed to clean up the orphaned minidump server process"
             }
-            Self::ExecutedWarpDrivePrompt => "Executed a saved prompt.",
             Self::ImageReceived => "Received an image through an image protocol over the pty",
-            Self::AgentModeError => "Received an error when getting Agent Mode response",
-            Self::AgentModeRequestRetrySucceeded => {
-                "Agent Mode request succeeded after retrying following an initial error"
-            }
-            Self::GrepToolSucceeded => "The grep tool completed successfully",
-            Self::GrepToolFailed => "The grep tool failed to complete",
-            Self::FileGlobToolSucceeded => "The file glob tool completed successfully",
-            Self::FileGlobToolFailed { .. } => "The file glob tool failed to complete",
             Self::ShellTerminatedPrematurely { .. } => "The shell process terminated prematurely",
-            Self::FullEmbedCodebaseContextSearchSuccess => {
-                "Successfully searched full embed codebase context"
-            }
-            Self::FullEmbedCodebaseContextSearchFailed => {
-                "Failed to search full embed codebase context"
-            }
-            Self::ShowedSuggestedAgentModeWorkflowChip => {
-                "Showed the Suggested Agent Mode workflow chip to the user"
-            }
-            Self::SearchCodebaseRequested { .. } => "Ran the Search Codebase tool",
-            Self::SearchCodebaseRepoUnavailable { .. } => {
-                "Tried to use the Search Codebase tool on a repo that is unavailable"
-            }
             Self::InputUXModeChanged { .. } => "Changed the input UX mode",
             Self::ContextChipInteracted { .. } => "Interacted with a context chip",
-            Self::AtMenuInteracted { .. } => "Interacted with the @ menu",
             Self::UserMenuUpgradeClicked => "Clicked the 'Upgrade' menu item in the user menu",
             Self::TabCloseButtonPositionUpdated { .. } => "Updated the tab close button position",
-            Self::ExpandedCodeSuggestions { .. } => "Expanded the passive code diff suggestion",
-            Self::AIExecutionProfileCreated => "A new AI execution profile was created",
-            Self::AIExecutionProfileDeleted => "An AI execution profile was deleted",
-            Self::AIExecutionProfileSettingUpdated { .. } => {
-                "An AI execution profile setting was updated"
-            }
-            Self::AIExecutionProfileAddedToAllowlist { .. } => {
-                "An item was added to an AI execution profile allowlist"
-            }
-            Self::AIExecutionProfileAddedToDenylist { .. } => {
-                "An item was added to an AI execution profile denylist"
-            }
-            Self::AIExecutionProfileRemovedFromAllowlist { .. } => {
-                "An item was removed from an AI execution profile allowlist"
-            }
-            Self::AIExecutionProfileRemovedFromDenylist { .. } => {
-                "An item was removed from an AI execution profile denylist"
-            }
-            Self::AIExecutionProfileModelSelected { .. } => {
-                "An AI model was selected for an AI execution profile"
-            }
-            Self::AIInputNotSent { .. } => "The AI input was not sent",
-            Self::OpenSlashMenu { .. } => "Opened the slash commands menu",
             Self::SlashCommandAccepted { .. } => "User accepted a slash command",
-            Self::AgentModeSetupBannerAccepted { .. } => "Agent Mode setup banner accepted",
-            Self::AgentModeSetupBannerDismissed => "Agent Mode setup banner dismissed",
-            Self::AgentModeSetupProjectScopedRulesAction { .. } => {
-                "User clicked a button in the Agent Mode setup project scoped rules step"
-            }
-            Self::AgentModeSetupCodebaseContextAction { .. } => {
-                "User clicked a button in the Agent Mode setup codebase context step"
-            }
-            Self::AgentModeSetupCreateEnvironmentAction { .. } => {
-                "User clicked a button in the Agent Mode setup create environment step"
-            }
-            Self::InputBufferSubmitted => "Input buffer submitted",
             Self::RecentMenuItemSelected { .. } => {
                 "User selected an item from the recents list on the new tab zero state"
             }
             Self::OpenRepoFolderSubmitted { .. } => {
                 "User selected a folder to open as a repo from the \"Open repository\" button"
             }
-            Self::OutOfCreditsBannerClosed => {
-                "User closed the 'Out of credits' banner (dismissed or purchased credits)"
-            }
-            Self::AutoReloadModalClosed => {
-                "User closed the auto-reload modal (either dismissed or enabled auto-reload)"
-            }
-            Self::CLISubagentControlStateChanged { .. } => {
-                "Control state changed in CLI subagent (agent in control, agent blocked, user in control, or agent tagged in)"
-            }
-            Self::CLISubagentResponsesToggled { .. } => {
-                "User toggled the visibility of agent responses in CLI subagent"
-            }
-            Self::CLISubagentInputDismissed { .. } => {
-                "User dismissed the input in the CLI subagent"
-            }
-            Self::CLISubagentActionExecuted { .. } => {
-                "User approved a blocked action from the CLI subagent"
-            }
-            Self::CLISubagentActionRejected { .. } => {
-                "User rejected a blocked action from the CLI subagent"
-            }
             Self::DetectedIsolationPlatform { .. } => {
                 "Detected that Warp is running in an isolated sandbox"
             }
-            Self::AgentTipShown => "Selected an Agent Tip to show in the Agent Mode status bar",
-            Self::AgentTipClicked => "User clicked a link or action in an Agent Tip",
-            Self::AgentExitedShellProcess => {
-                "An agent-requested command caused the shell process to exit"
-            }
-            Self::CLIAgentToolbarVoiceInputUsed { .. } => {
-                "User used voice input from the CLI agent footer"
-            }
-            Self::CLIAgentToolbarImageAttached { .. } => {
-                "User attached an image from the CLI agent footer"
-            }
-            Self::CLIAgentToolbarShown { .. } => "CLI agent footer was shown to the user",
-            Self::CLIAgentPluginChipClicked { .. } => {
-                "User clicked the plugin install or update chip"
-            }
-            Self::CLIAgentPluginChipDismissed { .. } => {
-                "User dismissed the plugin install or update chip"
-            }
-            Self::CLIAgentPluginOperationSucceeded { .. } => {
-                "Auto plugin install or update completed successfully"
-            }
-            Self::CLIAgentPluginOperationFailed { .. } => {
-                "Auto plugin install or update failed"
-            }
-            Self::CLIAgentPluginDetected { .. } => {
-                "A CLI agent plugin was detected via a SessionStart event"
-            }
-            Self::AgentNotificationShown { .. } => {
-                "An agent notification was shown to the user (toast or mailbox)"
-            }
-            Self::CLIAgentRichInputOpened { .. } => "User opened CLI agent Rich Input",
-            Self::CLIAgentRichInputClosed { .. } => "CLI agent Rich Input was closed",
-            Self::CLIAgentRichInputSubmitted { .. } => {
-                "User submitted a prompt via CLI agent Rich Input"
-            }
-            Self::ComputerUseApproved => {
-                "A RequestComputerUse action was approved (manually or auto-executed)"
-            }
-            Self::ComputerUseCancelled => "A RequestComputerUse action was cancelled/rejected",
             Self::RemoteServerBinaryCheck => {
                 "Remote server binary check completed (found, not found, or error)"
             }
@@ -6389,23 +3616,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             }
             Self::RemoteServerReconnectExhausted => {
                 "All reconnection attempts were exhausted after a spontaneous disconnect"
-            }
-            Self::RemoteCodebaseIndexStatusChanged => "The remote codebase index status changed",
-            Self::RemoteCodebaseAutoIndexRequested => {
-                "Remote codebase auto-indexing requested one or more repositories"
-            }
-            Self::QueuedPromptEdited => {
-                "User committed a non-empty edit to a queued prompt row"
-            }
-            Self::QueuedPromptDeleted => "User deleted a queued prompt row",
-            Self::QueuedPromptReordered => {
-                "User reordered a queued prompt row via drag-and-drop"
-            }
-            Self::QueuedPromptPanelCollapseToggled => {
-                "User toggled the queued prompts panel collapse state"
-            }
-            Self::QueuedPromptSentNow => {
-                "User sent a queued prompt row immediately (send-now button or Enter on empty input)"
             }
         }
     }

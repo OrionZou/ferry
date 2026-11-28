@@ -61,3 +61,45 @@ fn from_json_accepts_integer_array_bytes() {
     assert_eq!(block.stylized_command, b"echo hello");
     assert_eq!(block.stylized_output, b"hello world");
 }
+
+/// Blocks serialized by builds that still had AI features carry `ai_metadata` and
+/// `agent_view_visibility`; both are ignored.
+#[test]
+fn from_json_ignores_legacy_ai_fields() {
+    let json = r#"{
+        "id": "test-block-1",
+        "stylized_command": "ZWNobyBoZWxsbw==",
+        "stylized_output": "aGVsbG8gd29ybGQ=",
+        "pwd": null,
+        "git_head": null,
+        "virtual_env": null,
+        "conda_env": null,
+        "node_version": null,
+        "exit_code": 0,
+        "did_execute": true,
+        "completed_ts": null,
+        "start_ts": null,
+        "ps1": null,
+        "rprompt": null,
+        "honor_ps1": false,
+        "is_background": false,
+        "session_id": null,
+        "shell_host": null,
+        "prompt_snapshot": null,
+        "ai_metadata": "{\"requested_command_action_id\":\"toolu_123\",\"conversation_id\":\"4f6f2c6e-8f2b-4c0e-9d57-0e3b1d3c2a11\"}",
+        "is_local": true,
+        "agent_view_visibility": {
+            "Agent": {
+                "origin_conversation_id": "4f6f2c6e-8f2b-4c0e-9d57-0e3b1d3c2a11",
+                "pending_other_conversation_ids": [],
+                "other_conversation_ids": []
+            }
+        }
+    }"#;
+
+    let block = SerializedBlock::from_json(json.as_bytes()).unwrap();
+    assert_eq!(block.id.as_str(), "test-block-1");
+    assert_eq!(block.stylized_command, b"echo hello");
+    assert_eq!(block.stylized_output, b"hello world");
+    assert_eq!(block.is_local, Some(true));
+}

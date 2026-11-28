@@ -6,35 +6,17 @@ use parking_lot::FairMutex;
 use session_sharing_protocol::common::{
     OrderedTerminalEvent, OrderedTerminalEventType, Scrollback, WindowSize,
 };
-use warpui::{Entity, ModelContext, SingletonEntity, WeakViewHandle};
+use warpui::{Entity, ModelContext, WeakViewHandle};
 
-use crate::ai::agent::AIAgentActionId;
-use crate::ai::blocklist::block::cli_controller::LongRunningCommandControlState;
-use crate::ai::blocklist::history_model::BlocklistAIHistoryModel;
-use crate::features::FeatureFlag;
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::model::ansi::{self};
-use crate::terminal::model::block::AgentInteractionMetadata;
-use crate::terminal::shared_session::ai_agent::decode_agent_response_event;
-use crate::terminal::shared_session::shared_handlers::RemoteUpdateGuard;
 use crate::terminal::shared_session::{decode_scrollback, SharedSessionStatus};
-use crate::terminal::view::ambient_agent::is_cloud_agent_pre_first_exchange;
 use crate::terminal::{TerminalModel, TerminalView};
 
 /// If we end up buffering more than this many events,
 /// this is an indication that we're too far ahead and
 /// could indicate an issue.
 const TOO_MANY_BUFFERED_EVENTS: usize = 50;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SharedSessionInitialLoadMode {
-    /// Replace the viewer's placeholder block list with the scrollback snapshot from the session
-    /// being joined.
-    ReplaceFromSessionScrollback,
-    /// Add only the new blocks from a follow-up session while preserving the existing shared
-    /// ambient-agent transcript.
-    AppendFollowupScrollback,
-}
 
 /// The event loop is used to process a stream of events
 /// originating from the sender.
@@ -59,7 +41,6 @@ pub struct EventLoop {
     sink: Sink,
 
     channel_event_listener: ChannelEventListener,
-    remote_update_guard: RemoteUpdateGuard,
 
     /// The next event number we need from the server.
     next_event_no: usize,
@@ -69,12 +50,9 @@ pub struct EventLoop {
 
     /// A buffer to maintain events we receive from the server that are unordered.
     buffer: HashMap<usize, OrderedTerminalEventType>,
-
-    should_suppress_existing_agent_conversation_replay: bool,
 }
 
 impl EventLoop {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         terminal_model: Arc<FairMutex<TerminalModel>>,
         terminal_view: WeakViewHandle<TerminalView>,
@@ -82,23 +60,13 @@ impl EventLoop {
         window_size: WindowSize,
         scrollback: Scrollback,
         catching_up_to_event_no: Option<usize>,
-        load_mode: SharedSessionInitialLoadMode,
-        remote_update_guard: RemoteUpdateGuard,
         ctx: &mut ModelContext<Self>,
     ) -> Self {
         let scrollback_blocks = decode_scrollback(&scrollback);
         let is_alt_screen_active = scrollback.is_alt_screen_active;
         {
             let mut terminal_model = terminal_model.lock();
-            match load_mode {
-                SharedSessionInitialLoadMode::ReplaceFromSessionScrollback => {
-                    terminal_model.load_shared_session_scrollback(scrollback_blocks.as_slice());
-                }
-                SharedSessionInitialLoadMode::AppendFollowupScrollback => {
-                    terminal_model
-                        .append_followup_shared_session_scrollback(scrollback_blocks.as_slice());
-                }
-            }
+            terminal_model.load_shared_session_scrollback(scrollback_blocks.as_slice());
             if is_alt_screen_active {
                 terminal_model.enter_alt_screen(true);
             }
@@ -129,15 +97,10 @@ impl EventLoop {
             parser: ansi::Processor::new(),
             sink: sink(),
             channel_event_listener,
-            remote_update_guard,
             // Eventually once we have pagination, the server might need to tell us this.
             next_event_no: 0,
             buffer: HashMap::new(),
             catching_up_to_event_no,
-            should_suppress_existing_agent_conversation_replay: matches!(
-                load_mode,
-                SharedSessionInitialLoadMode::AppendFollowupScrollback
-            ),
         };
 
         // Respect the sharer's window size.
@@ -179,7 +142,6 @@ impl EventLoop {
 
         // Flush out as many contiguous events as we can.
         while let Some(next_event) = self.buffer.remove(&self.next_event_no) {
-            let _active_remote_update = self.remote_update_guard.start_remote_update();
             match next_event {
                 OrderedTerminalEventType::PtyBytesRead { bytes } => {
                     let mut model = self.terminal_model.lock();
@@ -188,108 +150,21 @@ impl EventLoop {
                     self.parser
                         .parse_bytes(&mut *model, &decompressed, &mut self.sink);
                 }
-                OrderedTerminalEventType::CommandExecutionStarted {
-                    participant_id,
-                    ai_metadata,
-                } => {
-                    // When a non-agent command starts, clear the loading state and input buffer.
-                    // We don't clear for agent commands because the viewer may be typing a follow-up.
-                    if ai_metadata.is_none() {
-                        if let Some(view) = self.terminal_view.upgrade(ctx) {
-                            view.update(ctx, |view, ctx| {
-                                // Skip during cloud setup: clearing on every setup command would
-                                // wipe a follow-up the viewer is composing. Mirrors the
-                                // `InputUpdated` guard.
-                                let skip_clear_during_setup =
-                                    FeatureFlag::CloudModeSetupV2.is_enabled() && {
-                                        let model = view.model.lock();
-                                        is_cloud_agent_pre_first_exchange(
-                                            view.ambient_agent_view_model(),
-                                            view.agent_view_controller(),
-                                            &model,
-                                            ctx,
-                                        )
-                                    };
-                                if skip_clear_during_setup || view.has_queued_command_in_flight(ctx)
-                                {
-                                    return;
-                                }
-                                view.input().update(ctx, |input, ctx| {
-                                    input.unfreeze_and_clear_agent_input(ctx);
-                                });
+                OrderedTerminalEventType::CommandExecutionStarted { participant_id, .. } => {
+                    // When a command starts, clear the loading state and input buffer.
+                    if let Some(view) = self.terminal_view.upgrade(ctx) {
+                        view.update(ctx, |view, ctx| {
+                            view.input().update(ctx, |input, ctx| {
+                                input.unfreeze_and_clear_input(ctx);
                             });
-                        }
+                        });
                     }
 
-                    // If we have AI metadata, map the tool_call_id back to the owning conversation
-                    let reconstructed_ai_metadata = ai_metadata.and_then(|ai_metadata| {
-                        let action_id: AIAgentActionId = ai_metadata.tool_call_id.into();
-
-                        // Try to map the action back to its owning conversation.
-                        let Some(conversation_id) =
-                            self.terminal_view.upgrade(ctx).and_then(|view| {
-                                view.read(ctx, |view, app| {
-                                    let terminal_view_id = view.id();
-                                    let history = BlocklistAIHistoryModel::as_ref(app);
-
-                                    // Try to map the action back to its owning conversation.
-                                    history
-                                        .conversation_id_for_action(&action_id, terminal_view_id)
-                                        // Fallback to active conversation if no exact match is found.
-                                        .or_else(|| {
-                                            history.active_conversation_id(terminal_view_id)
-                                        })
-                                })
-                            })
-                        else {
-                            // If we can't find the conversation ID, we can't reconstruct the AI metadata.
-                            return None;
-                        };
-
-                        Some(AgentInteractionMetadata::new(
-                            Some(action_id),
-                            conversation_id,
-                            None,
-                            // If the sharer started this as an agent-monitored long-running command,
-                            // reflect that in the viewer's metadata so the command can be rendered as an agent long-running command.
-                            // Further state will be inferred from the sharer's agent events.
-                            ai_metadata.is_agent_monitored.then_some(
-                                LongRunningCommandControlState::Agent {
-                                    is_blocked: false,
-                                    should_hide_responses: false,
-                                },
-                            ),
-                            false,
-                            true,
-                        ))
-                    });
-
+                    // Agent metadata from the sharer is ignored: every shared command is
+                    // rendered as a plain command.
                     self.terminal_model
                         .lock()
-                        .start_command_execution_for_shared_session(
-                            participant_id,
-                            reconstructed_ai_metadata.clone(),
-                        );
-
-                    // Notify the action model that the action is now executing on the sharer's side
-                    // This allows the viewer's UI to show the command as running rather than queued
-                    // (which is essential for long running commands to be expandable in the UI).
-                    if let Some(ai_metadata) = reconstructed_ai_metadata {
-                        if let Some(view) = self.terminal_view.upgrade(ctx) {
-                            if let Some(action_id) = ai_metadata.requested_command_action_id() {
-                                view.update(ctx, |view, ctx| {
-                                    view.ai_controller().update(ctx, |controller, ctx| {
-                                        controller
-                                            .mark_action_as_remotely_executing_in_shared_session(
-                                                action_id,
-                                                *ai_metadata.conversation_id(),
-                                                ctx,
-                                            );
-                                    });
-                                });
-                            }
-                        }
-                    }
+                        .start_command_execution_for_shared_session(participant_id);
                 }
                 OrderedTerminalEventType::Resize { window_size } => {
                     self.process_resize_event(window_size, ctx)
@@ -298,93 +173,11 @@ impl EventLoop {
                     // Queue advancement waits for block completion so input cleanup can observe
                     // the in-flight queued command and preserve any local draft.
                 }
-                OrderedTerminalEventType::AgentResponseEvent {
-                    response_initiator,
-                    response_event,
-                    forked_from_conversation_token,
-                } => {
-                    if FeatureFlag::AgentSharedSessions.is_enabled() {
-                        match decode_agent_response_event(&response_event) {
-                            Ok(resp) => {
-                                if let Some(view) = self.terminal_view.upgrade(ctx) {
-                                    let event_clone = resp.clone();
-                                    let forked_from_token = forked_from_conversation_token.clone();
-                                    view.update(ctx, move |view, ctx| {
-                                        view.ai_controller().update(ctx, |c, ctx| {
-                                            // Set the participant who initiated this response
-                                            if let Some(response_initiator) = response_initiator {
-                                                c.set_current_response_initiator(
-                                                    response_initiator,
-                                                );
-                                            }
-
-                                            // For forked conversations, update the viewer's conversation
-                                            // to use the new server token (only sent once per fork).
-                                            if let Some(forked_from) = forked_from_token {
-                                                c.link_forked_conversation_token(
-                                                    &forked_from,
-                                                    &event_clone,
-                                                    ctx,
-                                                );
-                                            }
-
-                                            c.handle_shared_session_response_event(
-                                                event_clone.clone(),
-                                                ctx,
-                                            );
-                                        });
-                                    });
-                                }
-                            }
-                            Err(err) => {
-                                log::warn!("Failed to decode agent response event: {err}");
-                            }
-                        }
-                    }
-                }
-                OrderedTerminalEventType::AgentConversationReplayStarted => {
-                    self.terminal_model
-                        .lock()
-                        .set_is_receiving_agent_conversation_replay(true);
-                    if let Some(view) = self.terminal_view.upgrade(ctx) {
-                        let should_suppress_existing_replay =
-                            self.should_suppress_existing_agent_conversation_replay;
-                        view.update(ctx, |view, ctx| {
-                            view.ai_controller().update(ctx, |controller, _| {
-                                controller.set_should_suppress_existing_agent_conversation_replay(
-                                    should_suppress_existing_replay,
-                                );
-                            });
-                        });
-                    }
-                }
-                OrderedTerminalEventType::AgentConversationReplayEnded => {
-                    self.terminal_model
-                        .lock()
-                        .set_is_receiving_agent_conversation_replay(false);
-                    if let Some(view) = self.terminal_view.upgrade(ctx) {
-                        view.update(ctx, |view, ctx| {
-                            view.ai_controller().update(ctx, |controller, _| {
-                                controller
-                                    .set_should_suppress_existing_agent_conversation_replay(false);
-                            });
-                        });
-                    }
-                }
-                OrderedTerminalEventType::CloudModeSetupPhaseEnded => {
-                    // Canonical setup-complete signal from the sharer. Legacy
-                    // AppendedExchange-driven teardowns remain idempotently as
-                    // a fallback for pre-feature sharers.
-                    if let Some(view) = self.terminal_view.upgrade(ctx) {
-                        view.update(ctx, |view, ctx| {
-                            view.tear_down_cloud_mode_setup_phase(ctx);
-                            // A promptless handoff run never fires a first turn,
-                            // so this is the only point a prompt queued during
-                            // setup can be auto-sent.
-                            view.maybe_drain_queue_after_promptless_setup(ctx);
-                        });
-                    }
-                }
+                // Agent conversations are not part of shared sessions in this build.
+                OrderedTerminalEventType::AgentResponseEvent { .. }
+                | OrderedTerminalEventType::AgentConversationReplayStarted
+                | OrderedTerminalEventType::AgentConversationReplayEnded
+                | OrderedTerminalEventType::CloudModeSetupPhaseEnded => {}
             }
 
             if Some(self.next_event_no) == self.catching_up_to_event_no {

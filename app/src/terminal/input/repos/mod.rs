@@ -25,7 +25,7 @@ pub struct AcceptRepo {
 impl InlineMenuAction for AcceptRepo {
     const MENU_TYPE: InlineMenuType = InlineMenuType::IndexedReposMenu;
 
-    fn produce_inline_menu_message<T>(args: InlineMenuMessageArgs<'_, Self, T>) -> Option<Message> {
+    fn produce_inline_menu_message(args: InlineMenuMessageArgs<'_, Self>) -> Option<Message> {
         let mut items = Vec::new();
 
         let path = args
@@ -59,7 +59,6 @@ impl InlineMenuAction for AcceptRepo {
                     if let Some(path) = path.clone() {
                         ctx.dispatch_typed_action(InlineMenuRowAction::Accept {
                             item: AcceptRepo { path },
-                            cmd_or_ctrl_enter: false,
                         });
                     }
                 },

@@ -6,7 +6,6 @@ use parking_lot::FairMutex;
 use pathfinder_geometry::rect::RectF;
 use pathfinder_geometry::vector::{vec2f, Vector2F};
 use serde::Serialize;
-use warp_core::features::FeatureFlag;
 use warp_core::ui::theme::Fill;
 use warpui::browser::escape_html_attribute;
 use warpui::clipboard::ClipboardContent;
@@ -19,7 +18,6 @@ use warpui::elements::{
 use warpui::event::{DispatchedEvent, ModifiersState};
 use warpui::fonts::{FamilyId, Properties, Style, Weight};
 use warpui::keymap::FixedBinding;
-use warpui::r#async::SpawnedFutureHandle;
 use warpui::ui_components::button::{ButtonVariant, TextAndIcon, TextAndIconAlignment};
 use warpui::ui_components::components::{Coords, UiComponent, UiComponentStyles};
 use warpui::ui_components::radio_buttons::{
@@ -34,17 +32,14 @@ use warpui::{
 
 use super::grid_renderer::CellGlyphCache;
 use super::model::grid::RespectDisplayedOutput;
-use crate::ai::generate_block_title::api::GenerateBlockTitleRequest;
 use crate::appearance::Appearance;
-use crate::editor::{
-    EditOrigin, EditorView, Event as EditorEvent, SingleLineEditorOptions, TextOptions,
-};
+use crate::editor::{EditorView, SingleLineEditorOptions, TextOptions};
 use crate::send_telemetry_from_ctx;
 use crate::server::block::{Block as ServerBlock, DisplaySetting};
 use crate::server::server_api::block::BlockClient;
 use crate::server::telemetry::TelemetryEvent;
 use crate::settings::{
-    AISettings, EnforceMinimumContrast, FontSettings, FontSettingsChangedEvent, PrivacySettings,
+    EnforceMinimumContrast, FontSettings, FontSettingsChangedEvent, PrivacySettings,
 };
 use crate::settings_view::SettingsSection;
 use crate::terminal::grid_renderer::{self};
@@ -58,7 +53,6 @@ use crate::ui_components::icons::Icon;
 use crate::util::bindings::CustomAction;
 use crate::view_components::ToastFlavor;
 use crate::workspace::WorkspaceAction;
-use crate::workspaces::user_workspaces::UserWorkspaces;
 
 const PADDING: f32 = 30.;
 const INNER_MARGIN: f32 = 20.;
@@ -138,9 +132,6 @@ pub struct ShareBlockModal {
     embed_display_options: Vec<(String, DisplaySetting)>,
     show_prompt: bool,
     obfuscate_secrets: ObfuscateSecrets,
-    /// We abort the block title generation requests early if the user updated the title text field
-    /// before the request completes, rendering the current pending banner request irrelevant.
-    title_generation_future_handle: Option<SpawnedFutureHandle>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -199,15 +190,7 @@ impl ShareBlockModal {
             editor.set_placeholder_text(BLOCK_TITLE_PLACEHOLDER, ctx);
             editor
         });
-        ctx.subscribe_to_view(&block_title_editor, move |me, _, event, ctx| {
-            if matches!(
-                event,
-                EditorEvent::Paste | EditorEvent::Edited(EditOrigin::UserTyped)
-            ) {
-                if let Some(handle) = me.title_generation_future_handle.take() {
-                    handle.abort();
-                }
-            }
+        ctx.subscribe_to_view(&block_title_editor, move |_, _, _, ctx| {
             ctx.notify();
         });
 
@@ -249,7 +232,6 @@ impl ShareBlockModal {
             embed_display_options,
             show_prompt: false,
             obfuscate_secrets: get_secret_obfuscation_mode(ctx),
-            title_generation_future_handle: None,
         }
     }
 
@@ -429,45 +411,6 @@ impl ShareBlockModal {
         if self.obfuscate_secrets.is_visually_obfuscated() {
             self.scan_selected_block_for_secrets(ctx);
         }
-
-        if !should_send_title_gen_request(ctx) {
-            return;
-        }
-
-        // Scope to release the mutex.
-        let request = {
-            let model = self.model.as_ref().expect("Model should be set").lock();
-            let block = match self
-                .selected_block
-                .and_then(|block_index| model.block_list().block_at(block_index))
-            {
-                None => {
-                    log::error!("Opened block share modal without block");
-                    return;
-                }
-                Some(block) => block,
-            };
-
-            let terminal_width: usize = model.block_list().size().columns;
-            let (command, output) = block.get_block_content_summary(terminal_width, 100, 200);
-
-            GenerateBlockTitleRequest { command, output }
-        };
-
-        let block_client = self.block_client.clone();
-        self.title_generation_future_handle = Some(ctx.spawn(
-            async move { block_client.generate_shared_block_title(request).await },
-            |me, response, ctx| {
-                me.title_generation_future_handle = None;
-                if let Ok(resp) = response {
-                    me.block_title_editor.update(ctx, |editor, ctx| {
-                        if !editor.is_dirty(ctx) {
-                            editor.set_buffer_text(&resp.title, ctx);
-                        }
-                    })
-                }
-            },
-        ));
     }
 
     fn link(&self) -> Option<String> {
@@ -1156,12 +1099,6 @@ impl View for ShareBlockModal {
     }
 }
 
-fn should_send_title_gen_request(ctx: &ViewContext<ShareBlockModal>) -> bool {
-    FeatureFlag::SharedBlockTitleGeneration.is_enabled()
-        && AISettings::as_ref(ctx).is_shared_block_title_generation_enabled(ctx)
-        && UserWorkspaces::as_ref(ctx).ai_allowed_for_current_team()
-}
-
 struct SingleBlock {
     terminal_model: Arc<FairMutex<TerminalModel>>,
     theme: WarpTheme,
@@ -1386,7 +1323,6 @@ impl SingleBlock {
                 RespectDisplayedOutput::No,
                 &model.image_id_to_metadata,
                 None,
-                false, // hide_cursor_cell
                 ctx,
                 app,
             );
@@ -1443,7 +1379,6 @@ impl SingleBlock {
                 RespectDisplayedOutput::No,
                 &model.image_id_to_metadata,
                 None,
-                false, // hide_cursor_cell
                 ctx,
                 app,
             );

@@ -431,6 +431,36 @@ fn test_notifications_from_file_value_rejects_serde_format_enum() {
     );
 }
 
+/// Settings written by builds that still had AI features carry
+/// `is_agent_task_completed_enabled`. The key is ignored, both in the settings file format and in
+/// the serde format used for synced values.
+#[test]
+fn test_notifications_ignore_legacy_agent_task_key() {
+    let file_value = serde_json::json!({
+        "mode": "enabled",
+        "is_long_running_enabled": false,
+        "long_running_threshold": 60,
+        "is_password_prompt_enabled": true,
+        "is_agent_task_completed_enabled": false,
+        "is_needs_attention_enabled": true,
+        "play_notification_sound": true,
+    });
+    let from_file = NotificationsSettings::from_file_value(&file_value)
+        .expect("legacy key should not prevent loading notification settings");
+    assert_eq!(from_file.mode, NotificationsMode::Enabled);
+    assert!(!from_file.is_long_running_enabled);
+
+    let serde_value = serde_json::json!({
+        "mode": "Enabled",
+        "is_long_running_enabled": false,
+        "is_agent_task_completed_enabled": false,
+    });
+    let from_serde: NotificationsSettings = serde_json::from_value(serde_value)
+        .expect("legacy key should not prevent deserializing notification settings");
+    assert_eq!(from_serde.mode, NotificationsMode::Enabled);
+    assert!(!from_serde.is_long_running_enabled);
+}
+
 #[test]
 fn test_notifications_from_file_value_rejects_serde_format_duration() {
     // serde serializes Duration as {"secs": N, "nanos": N}, but

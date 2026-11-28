@@ -128,9 +128,6 @@ pub enum FeatureFlag {
     /// Enables receiving shared Warp Drive objects.
     SharedWithMe,
 
-    /// Enables workflows for use with Agent Mode.
-    AgentModeWorkflows,
-
     /// Enables AI rules for use with Agent Mode.
     AIRules,
 
@@ -173,19 +170,10 @@ pub enum FeatureFlag {
     /// Enables the overflow menu on AI blocks.
     AIBlockOverflowMenu,
 
-    /// Enables cycling through the next command suggestions with down arrow.
-    CycleNextCommandSuggestion,
-
-    /// Enables multi-workspace selection.
-    MultiWorkspace,
-
     /// Maximizes data in flat storage to reduce memory usage.
     MaximizeFlatStorage,
 
     ImeMarkedText,
-
-    /// Enables partial next command suggestions with a prefix.
-    PartialNextCommandSuggestions,
 
     AIGeneratedOnboardingSuggestions,
 
@@ -236,32 +224,17 @@ pub enum FeatureFlag {
     /// Enables suggested rules.
     SuggestedRules,
 
-    /// Enables suggested workflows for Agent Mode.
-    SuggestedAgentModeWorkflows,
-
     /// Forces users to login.
     ForceLogin,
 
-    /// Enables prediction of Agent Mode queries.
-    PredictAMQueries,
-
     /// Enables full source code embedding of repos when using codebase context.
     FullSourceCodeEmbedding,
-
-    /// Enables codebase indexing inside remote server daemon processes.
-    RemoteCodebaseIndexing,
 
     /// If enabled, command palette searches will use Tantivy search instead of the default fuzzy search.
     UseTantivySearch,
 
     /// Allows AI to call the grep tool.
     GrepTool,
-
-    /// MCP server v0 functionality.
-    McpServer,
-
-    /// Enables image as context for AM.
-    ImageAsContext,
 
     /// UNIX shells running "natively" on Windows via MSYS2.
     MSYS2Shells,
@@ -272,14 +245,8 @@ pub enum FeatureFlag {
     /// Reload files in an AI conversation to prevent stale files.
     ReloadStaleConversationFiles,
 
-    /// Auto generate the title when creating a shared block.
-    SharedBlockTitleGeneration,
-
     /// Retry truncated file edit responses from the coding agent.
     RetryTruncatedCodeResponses,
-
-    /// Enables reading images with the `read_files` tool.
-    ReadImageFiles,
 
     UsageBasedPricing,
 
@@ -289,49 +256,14 @@ pub enum FeatureFlag {
     /// Persist codebase indices to disk.
     CodebaseIndexPersistence,
 
-    /// Enables the AI context menu, or at-menu.
-    AIContextMenuEnabled,
-
-    /// Enables the AI context menu outside of AI input mode.
-    AtMenuOutsideOfAIMode,
-
-    /// Enables the resume button for cancelled AI conversations.
-    AIResumeButton,
-
-    /// Enables the agent to decide whether to execute a command.
-    AgentDecidesCommandExecution,
-
     /// Show speed bump when enabling codebase indexing.
     CodebaseIndexSpeedbump,
-
-    /// Enables the fast-forward autoexecute button
-    FastForwardAutoexecuteButton,
-
-    /// Remembers the per-conversation fast-forward state across local session restoration.
-    RememberFastForwardState,
 
     /// Enables the find/replace in code editor
     CodeFindReplace,
 
     /// Enables file search functionality in command palette
     CommandPaletteFileSearch,
-
-    /// Enables the AI context menu nesting and commands
-    AIContextMenuCommands,
-
-    /// Enables sending stderr warnings in FileGlobV2 results.
-    FileGlobV2Warnings,
-
-    /// Enables code symbols in AI context menu
-    AIContextMenuCode,
-
-    /// Enables Warp Drive objects (like workflows) as context in AI context menu
-    DriveObjectsAsContext,
-
-    /// Expands code diff edits to replace the current pane instead of opening in a new tab.
-    ExpandEditToPane,
-    /// Enables fallback model load output messaging in the warping indicator.
-    FallbackModelLoadOutputMessaging,
 
     /// Enables close button on left side of tabs
     TabCloseButtonOnLeft,
@@ -343,47 +275,20 @@ pub enum FeatureFlag {
     /// as model selectors are always shown when this flag is enabled.
     ProfilesDesignRevamp,
 
-    /// Enables new Search Codebase UI
-    SearchCodebaseUI,
-
-    /// Enables us to render linked code blocks
-    LinkedCodeBlocks,
-
     /// Enables the tabbed file viewer
     TabbedEditorView,
 
     /// Enables sending telemetry data to a file in addition to the server
     SendTelemetryToFile,
 
-    /// Enables multiple agent profiles in settings for managing different AI agent configurations.
-    MultiProfile,
-
-    /// Enables the /pr-comments slash command.
-    PRCommentsSlashCommand,
-
-    /// Enables displaying imported PR review comments in the blocklist.
-    PRCommentsV2,
-
-    /// Gates the bundled skill-based implementation of PR comment fetching.
-    PRCommentsSkill,
-
     /// A new first-time user experience which prioritizes choosing a coding repository.
     GetStartedTab,
-
-    /// Enables Projects and Project management
-    Projects,
-
-    /// Enables selection-as-context functionality in the code editor.
-    SelectionAsContext,
 
     /// A context chip that shows when the PWD is inside of a git repository.
     CodeModeChip,
 
     /// Enables the prompt chip that displays the GitHub PR for the current branch.
     GithubPrPromptChip,
-
-    /// A button on the homepage for easily creating new projects.
-    CreateProjectFlow,
 
     /// Enables vim keybindings in the code editor.
     VimCodeEditor,
@@ -412,32 +317,17 @@ pub enum FeatureFlag {
     /// Enables API key management UI in settings
     APIKeyManagement,
 
-    /// Enables OAuth support for MCP.
-    McpOauth,
-
-    /// Enables attaching diff sets (multiple hunks from multiple files) as context in Agent Mode.
-    DiffSetAsContext,
-
     /// Enables discarding per-file and discarding all changes
     DiscardPerFileAndAllChanges,
 
     /// Enables UI zoom support (scaling the entire UI by a given percentage).
     UIZoom,
 
-    /// Shows a confirmation dialog when cancelling an active summarization via Ctrl-C or stop.
-    SummarizationCancellationConfirmation,
-
     /// Enables find/search in code review pane
     CodeReviewFind,
 
     /// Enables asynchronous find in terminal, running search on a background thread.
     AsyncFind,
-
-    /// Enables using Agent Mode in shared sessions.
-    AgentSharedSessions,
-
-    /// Enables auto-opening code review pane on first agent change and its setting UI.
-    AutoOpenCodeReviewPane,
 
     /// Enables the ambient agents command-line interface.
     AmbientAgentsCommandLine,
@@ -452,14 +342,8 @@ pub enum FeatureFlag {
     /// Enables cloud environments management via CLI.
     CloudEnvironments,
 
-    /// Enables the /create-environment slash command for setting up Warp Environments
-    CreateEnvironmentSlashCommand,
-
     /// Enables the local docker sandbox entrypoints in the client.
     LocalDockerSandbox,
-
-    /// Enables the /compact slash command.
-    SummarizationConversationCommand,
 
     /// Enables the provider command for linking third-party services.
     ProviderCommand,
@@ -473,15 +357,6 @@ pub enum FeatureFlag {
     /// Groups MCP tools and resources by their originating server when sending context to the AI backend.
     MCPGroupedServerContext,
 
-    /// Enables the web search UI (when the model executes a web search).
-    WebSearchUI,
-
-    /// Enables the web fetch UI (when the model fetches content from URLs).
-    WebFetchUI,
-
-    /// Displays debugging IDs for MCP servers, installations, and gallery items.
-    McpDebuggingIds,
-
     /// Enables rendering of images in markdown files and AI responses.
     MarkdownImages,
     /// Enables rendering Mermaid diagrams in markdown notebooks.
@@ -492,37 +367,13 @@ pub enum FeatureFlag {
     /// Enables rendering markdown tables in notebooks.
     MarkdownTables,
 
-    /// Enables rendering markdown tables inline in AI block list responses.
-    BlocklistMarkdownTableRendering,
-    /// Enables rendering markdown images inline in AI block list responses.
-    BlocklistMarkdownImages,
-
-    /// Enables the /fork-from slash command.
-    ForkFromCommand,
-
     /// Enables v2 of the context window usage UI.
     ContextWindowUsageV2,
-
-    /// Dev-only: enables the expandable per-segment context window usage
-    /// breakdown in the conversation usage card.
-    ContextWindowUsageBreakdown,
-
-    /// Enables the revert to checkpoints feature.
-    RevertToCheckpoints,
-
-    /// Enables the /rewind slash command.
-    RewindSlashCommand,
-
-    /// Agent Management View.
-    AgentManagementView,
 
     /// Enables scheduled ambient agents.
     ScheduledAmbientAgents,
 
     AgentView,
-
-    /// Enables block context functionality in Agent View.
-    AgentViewBlockContext,
 
     /// Enables the inline history menu for quickly accessing previous commands and conversations.
     InlineHistoryMenu,
@@ -530,122 +381,38 @@ pub enum FeatureFlag {
     /// Enables the inline repo switcher menu for switching between indexed repos.
     InlineRepoMenu,
 
-    /// Enables cloud mode functionality for ambient agents.
-    CloudMode,
-
-    /// Enables starting cloud mode from a local session.
-    CloudModeFromLocalSession,
-
     /// Enables host selection in cloud mode.
     CloudModeHostSelector,
 
     /// Enables Warp Managed Secrets functionality.
     WarpManagedSecrets,
 
-    /// Enables support for AM file diffs backed by the V4A patch format.
-    V4AFileDiffs,
-
-    /// Enables loading conversations in the Agent Management View.
-    InteractiveConversationManagementView,
-
-    /// Enables agent tips displayed below the warping indicator in Agent Mode.
-    AgentTips,
-
-    /// Allows agent mode to use computer use tools.
-    AgentModeComputerUse,
-
     /// Enables computer use functionality in local clients.
     LocalComputerUse,
-
-    /// Enables team API key creation in the API key management UI.
-    TeamApiKeys,
 
     /// Enables cloud conversation loading via the CLI --conversation flag.
     CloudConversations,
 
-    /// Enables the "New agent" prompt chip in terminal mode when AgentView is enabled.
-    ///
-    /// When disabled (the default), the terminal message bar is shown instead.
-    AgentViewPromptChip,
-
-    /// Enables editing the agent input footer layout from the prompt context menu.
-    AgentToolbarEditor,
-
     /// Enables configuring header toolbar item order, side placement, and visibility.
     ConfigurableToolbar,
-
-    /// Enables real-time communication updates for ambient agent tasks.
-    AmbientAgentsRTC,
-
-    /// When enabled, the server will use message replacement + retroactive subtasks for
-    /// summarization.
-    SummarizationViaMessageReplacement,
 
     /// Enables pluggable notifications via OSC 9 and OSC 777 escape sequences.
     /// External programs can trigger system and in-app notifications.
     PluggableNotifications,
 
-    /// Dev-only: simulate a GitHub-unauthed user in the Environments page flow.
-    ///
-    /// This is intended for developer testing and should have no effect in release builds.
-    SimulateGithubUnauthed,
-
-    /// When enabled, profile selection is displayed in an inline view above the Agent input (e.g. via /profile).
-    InlineProfileSelector,
-
-    /// Enables sending the server a list of Skills that the client has access to.
-    ///
-    /// If disabled, the server will send None as the SkillsContext.
-    ListSkills,
-
     /// When enabled, we expose LSP as a tool to the agent
     LSPAsATool,
 
-    /// Enables conversation artifacts.
-    ConversationArtifacts,
-
     /// Enables auto-syncing ambient plans to Warp Drive.
     SyncAmbientPlans,
-
-    /// Enables platform skills support (--skill flag) for agent runs.
-    ///
-    /// Skills are loaded from `.agents/skills/`, `.warp/skills/`, `.claude/skills/`, and `.codex/skills/`
-    /// directories to provide base prompts for agent runs.
-    OzPlatformSkills,
     /// Enables Oz identity federation commands.
     OzIdentityFederation,
 
     /// Gates populating/reading oz updates from channel versions in the changelog model.
     OzChangelogUpdates,
 
-    /// Enables image upload for ambient agents.
-    AmbientAgentsImageUpload,
-
-    /// Enables image attachment support for cloud mode conversations.
-    CloudModeImageContext,
-
-    /// Enables loading and returning bundled skills in the SkillManager.
-    BundledSkills,
-
     /// Updated tab styling (background colors, border, close button positioning, margins).
     NewTabStyling,
-
-    /// Enables file-based MCP server support via .mcp.json files in repo roots.
-    FileBasedMcp,
-
-    /// Enables passing user query arguments to skill invocations ($ARGUMENTS, $N).
-    SkillArguments,
-
-    /// When enabled, a conversation is only considered "active" once a new query has been
-    /// sent since opening (rather than the moment its agent view is expanded).
-    ActiveConversationRequiresInteraction,
-
-    /// Enables attaching conversations as context in Agent Mode via the @ menu.
-    ConversationsAsContext,
-
-    /// Enables the rich input editor for CLI agents (e.g., Claude Code).
-    /// Ctrl-G intercepts the keystroke and opens Warp's input editor instead of $EDITOR.
-    CLIAgentRichInput,
 
     /// Enables incremental (diff-based) buffer updates for auto-reload instead of full replace.
     IncrementalAutoReload,
@@ -667,42 +434,11 @@ pub enum FeatureFlag {
     /// `OrchestrationV2`; has no effect when v2 is off.
     RunAgentsTool,
 
-    /// Replaces `OrchestrationViewerModel`'s REST polling loop with an SSE-driven
-    /// `ancestor_run_id` stream consumed via `OrchestrationEventStreamer`'s new
-    /// viewer-mode entry. Off by default; flipping it on activates the
-    /// per-orchestrator viewer-mode consumer and the broadcast `ChildSpawned`
-    /// / `ChildStatusChanged` events. See `specs/orch-viewer-polling/TECH.md`.
-    OrchestrationViewerStreamer,
-
-    /// Uses a parent-family ancestor stream for owner-side orchestrator event delivery.
-    OwnerOrchestrationAncestorStreamer,
-
-    /// Shows a pending user query indicator during summarization when a follow-up
-    /// prompt is queued via `/fork-and-compact` or `/compact-and`.
-    PendingUserQueryIndicator,
-
-    /// Gates the `/queue` slash command, which lets users queue a follow-up prompt
-    /// while the agent is mid-response.
-    QueueSlashCommand,
-    /// Extends queued prompts to Cloud Mode setup and follow-up draining.
-    QueuedPromptsV2,
-
-    /// Enables an agent tool for the CLI subagent to explicitly transfer command control to the
-    /// user.
-    TransferControlTool,
-
     /// Enables Kitty keyboard protocol support (CSI u encoding, progressive enhancement).
     KittyKeyboardProtocol,
 
-    /// Detects the word "figma" in the terminal input in real-time and shows a
-    /// contextual button above the input.
-    FigmaDetection,
-
     /// Enables header rows on all inline menus (label, tabs, resize handle).
     InlineMenuHeaders,
-    /// Clears the current prompt when opening the inline model selector from the
-    /// model chip, then restores that prompt when the selector closes.
-    RestorePromptOnInlineModelSelectorSearch,
 
     /// Enables associating a tab color with a directory so tabs automatically
     /// adopt the configured color when their working directory matches.
@@ -715,42 +451,9 @@ pub enum FeatureFlag {
     /// Enables vertical tab layout as an alternative to the horizontal tab bar.
     VerticalTabs,
 
-    /// Enables attaching code review comments, diff hunk, and attach as context
-    /// from code review + code editor for House Of Agents work
-    HoaCodeReview,
-
     /// Enables the `--harness` flag for `oz agent run`, allowing external agent
     /// CLIs (e.g. `claude`) to execute prompts instead of Warp's agent harness.
     AgentHarness,
-
-    /// Enables workspace- and block-snapshot handoff between cloud agent runs
-    /// and the local Warp client.
-    /// When enabled:
-    /// - The `AgentDriver` uploads a workspace snapshot (repo diffs + files) at the end of every
-    ///   cloud agent run, regardless of harness.
-    /// - Subsequent executions download the prior execution's handoff snapshot attachments.
-    /// - Third-party harness conversations hydrate their terminal output inline by fetching a
-    ///   block snapshot from the server.
-    OzHandoff,
-
-    /// Enables the upgraded CLI agent session tracking and notifications infrastructure.
-    HOANotifications,
-
-    /// Enables the install/update chip for the OpenCode Warp plugin.
-    /// Requires HOANotifications to also be enabled.
-    OpenCodeNotifications,
-
-    /// Enables the install/update chip for the Codex Warp notification plugin.
-    /// Requires HOANotifications to also be enabled.
-    CodexNotifications,
-
-    /// Enables the Codex Warp plugin marketplace integration.
-    /// When disabled, Codex uses native OSC9 notifications.
-    CodexPlugin,
-
-    /// Enables the install/update chip for the Gemini CLI Warp extension.
-    /// Requires HOANotifications to also be enabled.
-    GeminiNotifications,
 
     /// When enabled, the "Skip for now" login flow does not create a Firebase
     /// anonymous user. The user remains fully logged out (no credentials) and
@@ -762,17 +465,6 @@ pub enum FeatureFlag {
 
     /// Enables Warp local control through the standalone warpctrl CLI.
     WarpControlCli,
-
-    /// Enables the ask_user_question tool allowing the agent to ask clarifying questions.
-    AskUserQuestion,
-
-    /// When enabled, solo users (not on a team) can use BYO API keys.
-    SoloUserByok,
-
-    /// Enables the Custom Inference settings UI for adding user-provided third-party / OpenAI-compatible inference endpoints.
-    CustomInferenceEndpoints,
-    /// Enables Custom Inference endpoints for enterprise users.
-    CustomInferenceEndpointsEnterprise,
 
     /// Replaces the in-block warpification banner with a warpify footer.
     WarpifyFooter,
@@ -786,50 +478,17 @@ pub enum FeatureFlag {
     /// Gates the remote control chip and `/remote-control` slash command in the CLI agent footer.
     HOARemoteControl,
 
-    /// Trims trailing blank rows from CLI agent block output so unused vertical
-    /// space is not rendered while the agent is running.
-    TrimTrailingBlankLines,
-
     /// Gates the new SSH remote server flow that installs and connects to a
     /// persistent binary on the remote machine instead of using ControlMaster
     /// for command execution.
     SshRemoteServer,
 
-    /// Redux of the setup/initial user query UI for cloud mode.
-    CloudModeSetupV2,
-
     /// Enables summary mode in vertical tabs, showing condensed tab summaries
     /// instead of individual pane rows.
     VerticalTabsSummaryMode,
 
-    CloudModeInputV2,
-
-    /// Enables continuing cloud mode conversations in the cloud after an execution ends.
-    HandoffCloudCloud,
-
-    /// Enables the local-to-cloud Oz handoff entry points (footer chip and
-    /// `/move-to-cloud` slash command) that fork the active local Oz
-    /// conversation into a fresh cloud agent run with the current workspace
-    /// snapshot attached. Requires `OzHandoff` to also be enabled.
-    HandoffLocalCloud,
-
-    /// Enables creating API keys scoped to named agents in the API key
-    /// management UI. When enabled the "Team" option in the key-type
-    /// selector is replaced with "Agent" and users can pick which agent
-    /// identity the key authenticates as.
-    NamedAgents,
-    /// Gates the driver behavior that writes GitHub credentials to disk
-    /// (`~/.git-credentials`, `~/.config/gh/hosts.yaml`) and runs the
-    /// background refresh loop that keeps them fresh during a task run.
-    GitCredentialRefresh,
-
     /// Gates the v2 billing and usage page redesign.
     BillingAndUsagePageV2,
-    /// Enables configurable expanded context windows for eligible GPT models.
-    GPTConfigurableContextWindow,
-
-    /// Replaces the raw harness CLI command with a styled header showing CLI name + status icon.
-    HarnessSessionHeader,
 
     /// Enables the code review view for remote sessions.
     RemoteCodeReview,
@@ -841,22 +500,6 @@ pub enum FeatureFlag {
     /// and whole tab groups so they stay at the front of the tab list and
     /// are protected from reordering.
     PinnedTabs,
-
-    /// Gates the SuperGrok feature, which lets users
-    /// connect a Grok subscription instead of pasting an API key.
-    SuperGrok,
-
-    /// Gates Gemini Enterprise (GEAP) BYOLLM, which lets users
-    /// route eliglible models to GEAP instead of Warp-managed inference.
-    GeminiEnterprise,
-
-    /// Gates the custom model router feature, which allows users to define
-    /// their own model routers.
-    CustomModelRouters,
-
-    /// Shows a warning in the agent view when the active conversation's
-    /// provider-side prompt cache has expired.
-    PromptCacheExpiryWarning,
 }
 
 static FLAG_STATES: [AtomicBool; cardinality::<FeatureFlag>()] =
@@ -886,20 +529,15 @@ pub const DOGFOOD_FLAGS: &[FeatureFlag] = &[
     FeatureFlag::CreatingSharedSessions,
     FeatureFlag::RemoveAutosuggestionDuringTabCompletions,
     FeatureFlag::ResizeFix,
-    FeatureFlag::AgentModeWorkflows,
     FeatureFlag::AgentModeAnalytics,
     FeatureFlag::LazySceneBuilding,
     FeatureFlag::SshDragAndDrop,
-    FeatureFlag::MultiWorkspace,
     FeatureFlag::ImeMarkedText,
     FeatureFlag::MSYS2Shells,
     FeatureFlag::RetryTruncatedCodeResponses,
     FeatureFlag::RunGeneratorsWithCmdExe,
-    FeatureFlag::Projects,
     FeatureFlag::ProviderCommand,
     FeatureFlag::MarkdownImages,
-    FeatureFlag::FileGlobV2Warnings,
-    FeatureFlag::SummarizationViaMessageReplacement,
     FeatureFlag::LocalComputerUse,
     // These are enabled via 100% experiment on prod warp-server,
     // but we need to enable here for dogfood builds.
@@ -910,19 +548,11 @@ pub const DOGFOOD_FLAGS: &[FeatureFlag] = &[
     // End manually enabled Code features.
     FeatureFlag::EditableMarkdownMermaid,
     FeatureFlag::CodeReviewScrollPreservation,
-    FeatureFlag::RememberFastForwardState,
-    FeatureFlag::GeminiNotifications,
     FeatureFlag::LocalDockerSandbox,
     #[cfg(not(windows))]
     FeatureFlag::SshRemoteServer,
-    FeatureFlag::RemoteCodebaseIndexing,
-    FeatureFlag::GPTConfigurableContextWindow,
-    FeatureFlag::RestorePromptOnInlineModelSelectorSearch,
     FeatureFlag::WarpControlCli,
-    FeatureFlag::CustomModelRouters,
-    FeatureFlag::PromptCacheExpiryWarning,
     FeatureFlag::PinnedTabs,
-    FeatureFlag::ContextWindowUsageBreakdown,
 ];
 
 /// Features enabled for feature preview build users (e.g.: Friends of Warp).
@@ -1013,21 +643,9 @@ impl FeatureFlag {
         // very least, the feature flag should be removed from the Preview changelog by removing it from PREVIEW_FLAGS.
         // ** ONLY Preview-exclusive features should be added to this list! **
         match self {
-            AgentSharedSessions => {
-                Some("Enables viewing agent conversations within shared sessions.")
-            }
             CodeReviewFind => Some("Enables the find bar in the code review pane."),
-            BlocklistMarkdownImages => {
-                Some("Enables rendering markdown images inline in AI block list responses.")
-            }
             CloudEnvironments => {
                 Some("Enables creating and managing Warp Environments via the CLI.")
-            }
-            CreateEnvironmentSlashCommand => Some(
-                "Enables the /create environment slash command for setting up Warp Environments with custom configurations.",
-            ),
-            BlocklistMarkdownTableRendering => {
-                Some("Enables rendering markdown tables inline in AI block list responses.")
             }
             MarkdownTables => {
                 Some("Enables rendering and interaction support for markdown tables in notebooks.")

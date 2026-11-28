@@ -47,56 +47,8 @@ fn create_default_serialized_block() -> SerializedBlock {
         shell_host: None,
         is_background: false,
         prompt_snapshot: None,
-        ai_metadata: None,
         is_local: None,
-        agent_view_visibility: None,
     }
-}
-
-#[test]
-fn cloud_mode_deferred_terminal_model_starts_view_pending() {
-    let mut model = TerminalModel::new_for_cloud_mode_shared_session_viewer(
-        block_size(),
-        color::List::from(&color::Colors::default()),
-        ChannelEventListener::new_for_test(),
-        Arc::new(Background::default()),
-        false,
-        false,
-        false,
-        ObfuscateSecrets::No,
-    );
-
-    assert!(matches!(
-        model.shared_session_status(),
-        SharedSessionStatus::ViewPending
-    ));
-    assert!(model.shared_session_status().is_viewer());
-    assert!(model.is_dummy_cloud_mode_session());
-    assert!(!model
-        .block_list()
-        .is_executing_oz_environment_startup_commands());
-
-    let restored_block = SerializedBlock {
-        id: BlockId::new(),
-        stylized_command: str_to_byte_vec("setup-looking-command"),
-        stylized_output: str_to_byte_vec("output"),
-        did_execute: true,
-        start_ts: Some(Local::now()),
-        completed_ts: Some(Local::now()),
-        ..Default::default()
-    };
-    model
-        .block_list_mut()
-        .insert_restored_block(&restored_block);
-
-    let restored_command_block = model
-        .block_list()
-        .blocks()
-        .iter()
-        .find(|block| block.command_to_string() == "setup-looking-command")
-        .expect("restored command block should exist");
-    assert!(!restored_command_block.is_hidden());
-    assert!(!restored_command_block.is_oz_environment_startup_command());
 }
 
 #[test]
@@ -339,9 +291,7 @@ fn test_restored_blocks_on_different_host() {
             }),
             is_background: false,
             prompt_snapshot: None,
-            ai_metadata: None,
             is_local: Some(true),
-            agent_view_visibility: None,
         }
         .into(),
         SerializedBlock {
@@ -377,9 +327,7 @@ fn test_restored_blocks_on_different_host() {
             }),
             is_background: false,
             prompt_snapshot: None,
-            ai_metadata: None,
             is_local: Some(true),
-            agent_view_visibility: None,
         }
         .into(),
         SerializedBlock {
@@ -415,9 +363,7 @@ fn test_restored_blocks_on_different_host() {
             }),
             is_background: false,
             prompt_snapshot: None,
-            ai_metadata: None,
             is_local: Some(false),
-            agent_view_visibility: None,
         }
         .into(),
         SerializedBlock {
@@ -449,9 +395,7 @@ fn test_restored_blocks_on_different_host() {
             shell_host: None,
             is_background: false,
             prompt_snapshot: None,
-            ai_metadata: None,
             is_local: Some(true),
-            agent_view_visibility: None,
         }
         .into(),
     ];
@@ -1160,37 +1104,4 @@ fn test_synchronized_output_sharing_session_split_batch() {
         panic!("Expected PtyBytesRead, got {:?}", events[3]);
     };
     assert_eq!(bytes.as_slice(), b"after");
-}
-
-#[test]
-fn cloud_mode_setup_phase_ended_emits_when_sharing() {
-    let mut terminal: TerminalModel = TerminalModel::mock(None, None);
-    terminal.set_shared_session_status(SharedSessionStatus::ActiveSharer);
-    let (tx, rx) = async_channel::unbounded();
-    terminal.set_ordered_terminal_events_for_shared_session_tx(tx);
-
-    terminal.send_cloud_mode_setup_phase_ended_for_shared_session();
-
-    rx.close();
-    let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
-    assert_eq!(events.len(), 1);
-    assert!(matches!(
-        events[0],
-        OrderedTerminalEventType::CloudModeSetupPhaseEnded
-    ));
-}
-
-#[test]
-fn cloud_mode_setup_phase_ended_does_not_emit_when_not_sharing() {
-    let mut terminal: TerminalModel = TerminalModel::mock(None, None);
-    // No `set_shared_session_status(ActiveSharer)` here — the helper must
-    // bail before reaching the channel.
-    let (tx, rx) = async_channel::unbounded();
-    terminal.set_ordered_terminal_events_for_shared_session_tx(tx);
-
-    terminal.send_cloud_mode_setup_phase_ended_for_shared_session();
-
-    rx.close();
-    let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
-    assert!(events.is_empty());
 }

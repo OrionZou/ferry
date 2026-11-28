@@ -20,28 +20,22 @@ use parking_lot::FairMutex;
 #[cfg(not(any(test, feature = "integration_tests")))]
 use session_relay::transport::{share, Transport};
 use session_sharing_protocol::common::{
-    ActivePrompt, ActivePromptUpdate, AgentPromptFailureReason, AgentPromptRequest,
-    AgentPromptRequestId, CommandExecutionFailureReason, CommandExecutionRequestId, ControlAction,
-    ControlActionFailureReason, ControlActionRequestId, InputOperationId, InputOperationSeqNo,
-    InputUpdate, OrderedTerminalEvent, OrderedTerminalEventType, ParticipantId, ParticipantList,
-    ParticipantPresenceUpdate, Role, RoleRequestId, RoleRequestResponse, Scrollback, Selection,
-    SelectionUpdate, SessionId, UniversalDeveloperInputContext,
-    UniversalDeveloperInputContextUpdate, WindowSize, WriteToPtyFailureReason, WriteToPtyRequestId,
+    ActivePrompt, ActivePromptUpdate, CommandExecutionFailureReason, CommandExecutionRequestId,
+    InputOperationId, InputOperationSeqNo, InputUpdate, OrderedTerminalEvent,
+    OrderedTerminalEventType, ParticipantId, ParticipantList, ParticipantPresenceUpdate, Role,
+    RoleRequestId, RoleRequestResponse, Scrollback, Selection, SelectionUpdate, SessionId,
+    WindowSize, WriteToPtyFailureReason, WriteToPtyRequestId,
 };
 #[cfg(not(any(test, feature = "integration_tests")))]
-use session_sharing_protocol::common::{
-    FeatureSupport, SelectedAgentModel, TelemetryContext, UserID,
-};
-#[cfg(not(any(test, feature = "integration_tests")))]
-use session_sharing_protocol::sharer::InitPayload;
+use session_sharing_protocol::common::{FeatureSupport, TelemetryContext, UserID};
 use session_sharing_protocol::sharer::{
     AddGuestsResponse, DownstreamMessage, FailedToAddGuestsReason, FailedToInitializeSessionReason,
     Lifetime, LinkAccessLevelUpdateResponse, ReconnectToken, RemoveGuestResponse, RoleUpdateReason,
-    SessionEndedReason, SessionRetentionReason, SessionSourceType, SessionTerminatedReason,
-    TeamAccessLevelUpdateResponse, UpdatePendingUserRoleResponse, UpstreamMessage,
+    SessionEndedReason, SessionTerminatedReason, TeamAccessLevelUpdateResponse,
+    UpdatePendingUserRoleResponse, UpstreamMessage,
 };
 #[cfg(not(any(test, feature = "integration_tests")))]
-use warp_core::features::FeatureFlag;
+use session_sharing_protocol::sharer::{InitPayload, SessionSourceType};
 use warpui::r#async::Timer;
 #[cfg(not(any(test, feature = "integration_tests")))]
 use warpui::SingletonEntity;
@@ -56,8 +50,7 @@ use crate::terminal::model::block::BlockId;
 #[cfg(not(any(test, feature = "integration_tests")))]
 use crate::terminal::shared_session::relay::relay_access;
 use crate::terminal::shared_session::{
-    max_session_size, EventNumber, SharedSessionScrollbackType, SharedSessionSource,
-    SELECTION_THROTTLE_PERIOD,
+    max_session_size, EventNumber, SharedSessionScrollbackType, SELECTION_THROTTLE_PERIOD,
 };
 use crate::terminal::TerminalModel;
 use crate::throttle::throttle;
@@ -68,41 +61,36 @@ use crate::{report_error, server::telemetry::telemetry_context};
 const PTY_READS_BATCH_THRESHOLD: Duration = Duration::from_millis(50);
 #[cfg_attr(any(test, feature = "integration_tests"), allow(dead_code))]
 const CREATE_SESSION_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
-#[cfg_attr(any(test, feature = "integration_tests"), allow(dead_code))]
-const AMBIENT_CREATE_SESSION_MAX_ATTEMPTS: usize = 3;
 
 macro_rules! sharer_info {
     ($network:expr, $($arg:tt)+) => {{
-        let (session_id, source_task_id) = $network.log_context();
+        let session_id = $network.log_context();
         log::info!(
-            "{message}; session_id={session_id:?} source_task_id={source_task_id:?}",
+            "{message}; session_id={session_id:?}",
             message = format_args!($($arg)+),
             session_id = session_id,
-            source_task_id = source_task_id,
         );
     }};
 }
 
 macro_rules! sharer_warn {
     ($network:expr, $($arg:tt)+) => {{
-        let (session_id, source_task_id) = $network.log_context();
+        let session_id = $network.log_context();
         log::warn!(
-            "{message}; session_id={session_id:?} source_task_id={source_task_id:?}",
+            "{message}; session_id={session_id:?}",
             message = format_args!($($arg)+),
             session_id = session_id,
-            source_task_id = source_task_id,
         );
     }};
 }
 
 macro_rules! sharer_error {
     ($network:expr, $($arg:tt)+) => {{
-        let (session_id, source_task_id) = $network.log_context();
+        let session_id = $network.log_context();
         log::error!(
-            "{message}; session_id={session_id:?} source_task_id={source_task_id:?}",
+            "{message}; session_id={session_id:?}",
             message = format_args!($($arg)+),
             session_id = session_id,
-            source_task_id = source_task_id,
         );
     }};
 }
@@ -139,7 +127,6 @@ enum PtyBytesBatchStatus {
 struct CachedLatestState {
     prompt: ActivePrompt,
     selection: Selection,
-    universal_developer_input_context: Option<UniversalDeveloperInputContext>,
 }
 
 #[derive(Clone)]
@@ -149,9 +136,7 @@ struct StartupConfig {
     window_size: WindowSize,
     init_block_id: BlockId,
     input_replica_id: ReplicaId,
-    universal_developer_input_context: UniversalDeveloperInputContext,
     lifetime: Lifetime,
-    selected_model_id: String,
 }
 
 #[derive(Debug)]
@@ -238,15 +223,6 @@ impl StartupFailure {
     }
 }
 
-#[cfg_attr(any(test, feature = "integration_tests"), allow(dead_code))]
-fn startup_max_attempts(source: &SharedSessionSource) -> usize {
-    if matches!(source.source_type, SessionSourceType::AmbientAgent { .. }) {
-        AMBIENT_CREATE_SESSION_MAX_ATTEMPTS
-    } else {
-        1
-    }
-}
-
 pub struct Network {
     model: Arc<FairMutex<TerminalModel>>,
     stage: Stage,
@@ -278,7 +254,6 @@ pub struct Network {
     reconnect_token: Option<ReconnectToken>,
     sharer_id: Option<ParticipantId>,
     startup_config: Option<StartupConfig>,
-    source: SharedSessionSource,
 
     /// HashMap from event_no to the event. We keep these in memory to support reconnections
     /// until the server acks that they have been processed and are safe to remove.
@@ -320,7 +295,6 @@ impl Network {
             cached_latest_state: CachedLatestState {
                 prompt: active_prompt,
                 selection,
-                universal_developer_input_context: None,
             },
             stage: Stage::BeforeStarted {
                 startup_retry: StartupRetryState::new(1),
@@ -329,7 +303,6 @@ impl Network {
             reconnect_token: None,
             sharer_id: None,
             startup_config: None,
-            source: SharedSessionSource::default(),
             unacked_terminal_events: HashMap::new(),
             next_buffer_seq_no: (init_block_id, InputOperationSeqNo::zero()),
         };
@@ -365,10 +338,7 @@ impl Network {
         active_prompt: ActivePrompt,
         selection: Selection,
         input_replica_id: ReplicaId,
-        terminal_view_id: warpui::EntityId,
-        universal_developer_input_context: UniversalDeveloperInputContext,
         lifetime: Lifetime,
-        source: SharedSessionSource,
         ctx: &mut ModelContext<Self>,
     ) -> Self {
         let (ws_proxy_tx, ws_proxy_rx) = async_channel::unbounded();
@@ -385,20 +355,13 @@ impl Network {
                 num_cols: size_info.columns(),
             }
         };
-        let selected_model_id: String = crate::ai::llms::LLMPreferences::as_ref(ctx)
-            .get_active_base_model(ctx, Some(terminal_view_id))
-            .id
-            .clone()
-            .into();
-        let startup_retry = StartupRetryState::new(startup_max_attempts(&source));
+        let startup_retry = StartupRetryState::new(1);
         let startup_config = StartupConfig {
             scrollback: scrollback.clone(),
             window_size,
             init_block_id: init_block_id.clone(),
             input_replica_id,
-            universal_developer_input_context: universal_developer_input_context.clone(),
             lifetime,
-            selected_model_id,
         };
 
         let mut network = Network {
@@ -416,14 +379,12 @@ impl Network {
             cached_latest_state: CachedLatestState {
                 prompt: active_prompt.clone(),
                 selection: selection.clone(),
-                universal_developer_input_context: Some(universal_developer_input_context.clone()),
             },
             stage: Stage::BeforeStarted { startup_retry },
             session_id: None,
             reconnect_token: None,
             sharer_id: None,
             startup_config: Some(startup_config),
-            source,
             unacked_terminal_events: HashMap::new(),
             next_buffer_seq_no: (init_block_id.clone(), InputOperationSeqNo::zero()),
         };
@@ -473,8 +434,8 @@ impl Network {
         self.max_session_size
     }
 
-    fn log_context(&self) -> (Option<SessionId>, Option<&str>) {
-        (self.session_id, self.source.orchestrator_task_id())
+    fn log_context(&self) -> Option<SessionId> {
+        self.session_id
     }
 
     fn stage_label(&self) -> &'static str {
@@ -652,34 +613,6 @@ impl Network {
         self.send_message_to_server(message);
     }
 
-    pub fn send_agent_prompt_rejection(
-        &mut self,
-        id: AgentPromptRequestId,
-        participant_id: ParticipantId,
-        reason: AgentPromptFailureReason,
-    ) {
-        let message = UpstreamMessage::RejectAgentPromptRequest {
-            id,
-            participant_id,
-            reason,
-        };
-        self.send_message_to_server(message);
-    }
-
-    pub fn send_control_action_rejection(
-        &mut self,
-        participant_id: ParticipantId,
-        request_id: ControlActionRequestId,
-        reason: ControlActionFailureReason,
-    ) {
-        let message = UpstreamMessage::RejectControlActionRequest {
-            participant_id,
-            request_id,
-            reason,
-        };
-        self.send_message_to_server(message);
-    }
-
     pub fn send_link_permission_update(&mut self, role: Option<Role>) {
         let message = UpstreamMessage::UpdateLinkAccessLevel { role };
         self.send_message_to_server(message);
@@ -688,39 +621,6 @@ impl Network {
     pub fn send_team_permission_update(&mut self, role: Option<Role>, team_uid: String) {
         let message = UpstreamMessage::UpdateTeamAccessLevel { team_uid, role };
         self.send_message_to_server(message);
-    }
-
-    pub fn send_universal_developer_input_context_update(
-        &mut self,
-        update: UniversalDeveloperInputContextUpdate,
-    ) {
-        // Skip update if nothing would change
-        if let Some(ref cached) = self.cached_latest_state.universal_developer_input_context {
-            if !update.changes_cached_context(cached) {
-                return;
-            }
-        }
-
-        sharer_info!(
-            self,
-            "sending universal developer input context update: {update:?}"
-        );
-        self.apply_context_update_to_cache(update.clone());
-        self.send_message_to_server(UpstreamMessage::UpdateUniversalDeveloperInputContext(
-            update,
-        ));
-    }
-
-    /// Merges an update into the cached context.
-    fn apply_context_update_to_cache(&mut self, update: UniversalDeveloperInputContextUpdate) {
-        let current = self
-            .cached_latest_state
-            .universal_developer_input_context
-            .take()
-            .unwrap_or_default();
-
-        self.cached_latest_state.universal_developer_input_context =
-            Some(update.merge_into(current));
     }
 
     #[cfg(not(any(test, feature = "integration_tests")))]
@@ -795,12 +695,6 @@ impl Network {
                     ctx.spawn(driver, |_, _, _| {});
                     // We don't use the `send_message_to_server` API here
                     // because we don't want to buffer this message.
-                    let universal_developer_input_context = network
-                        .cached_latest_state
-                        .universal_developer_input_context
-                        .clone()
-                        .unwrap_or_else(|| config.universal_developer_input_context.clone());
-
                     let message = UpstreamMessage::Initialize(InitPayload {
                         scrollback: config.scrollback,
                         active_prompt: network.cached_latest_state.prompt.clone(),
@@ -810,15 +704,12 @@ impl Network {
                         init_block_id: config.init_block_id.into(),
                         input_replica_id: config.input_replica_id.into(),
                         telemetry_context: Some(TelemetryContext(telemetry_context().as_value())),
-                        universal_developer_input_context: Some(UniversalDeveloperInputContext {
-                            selected_model: Some(SelectedAgentModel::new(config.selected_model_id)),
-                            ..universal_developer_input_context
-                        }),
+                        universal_developer_input_context: None,
                         lifetime: config.lifetime,
-                        source_type: network.source.source_type.clone(),
-                        source_task_id: network.source.source_task_id.clone(),
+                        source_type: SessionSourceType::User,
+                        source_task_id: None,
                         feature_support: FeatureSupport {
-                            supports_agent_view: FeatureFlag::AgentView.is_enabled(),
+                            supports_agent_view: false,
                             supports_full_role: true,
                             supports_full_role_for_real: true,
                         },
@@ -1301,17 +1192,9 @@ impl Network {
             DownstreamMessage::WriteToPtyRequested { id, bytes } => {
                 ctx.emit(NetworkEvent::WriteToPtyRequested { id, bytes })
             }
-            DownstreamMessage::AgentPromptRequested {
-                id,
-                participant_id,
-                request,
-            } => {
-                ctx.emit(NetworkEvent::AgentPromptRequested {
-                    id,
-                    participant_id,
-                    request,
-                });
-            }
+            // This build does not share agent conversations, so agent prompt requests from
+            // viewers are ignored.
+            DownstreamMessage::AgentPromptRequested { .. } => {}
             DownstreamMessage::LinkAccessLevelUpdateResponse(response) => {
                 ctx.emit(NetworkEvent::LinkAccessLevelUpdateResponse { response })
             }
@@ -1327,27 +1210,13 @@ impl Network {
             DownstreamMessage::TeamAccessLevelUpdateResponse(response) => {
                 ctx.emit(NetworkEvent::TeamAccessLevelUpdateResponse { response })
             }
-            DownstreamMessage::UniversalDeveloperInputContextUpdated(context_update) => {
-                // Update our cache to stay in sync with what the server knows.
-                self.apply_context_update_to_cache(context_update.clone());
-                ctx.emit(NetworkEvent::UniversalDeveloperInputContextUpdated(
-                    context_update,
-                ));
-            }
+            // Agent input context (model, input mode, selected conversation) is not synced.
+            DownstreamMessage::UniversalDeveloperInputContextUpdated(_) => {}
             DownstreamMessage::ViewerTerminalSizeReported { window_size, .. } => {
                 ctx.emit(NetworkEvent::ViewerTerminalSizeReported { window_size });
             }
-            DownstreamMessage::ControlActionRequested {
-                participant_id,
-                request_id,
-                action,
-            } => {
-                ctx.emit(NetworkEvent::ControlActionRequested {
-                    participant_id,
-                    request_id,
-                    action,
-                });
-            }
+            // Control actions only target agent conversations, which are not shared.
+            DownstreamMessage::ControlActionRequested { .. } => {}
             DownstreamMessage::Pong { .. } => {}
         }
     }
@@ -1494,13 +1363,6 @@ impl Network {
         }
     }
 
-    pub fn extend_session_retention(&mut self, reason: SessionRetentionReason) {
-        sharer_info!(
-            self,
-            "Requesting extended shared session retention: {reason:?}"
-        );
-        self.send_message_to_server(UpstreamMessage::ExtendSessionRetention { reason });
-    }
     /// Send all stored terminal events from [start_event_no, ...) to the server
     /// The events are not removed from memory.
     fn flush_terminal_events_to_server(&self, start_event_no: usize) {
@@ -1531,18 +1393,6 @@ impl Network {
             || !matches!(self.cached_latest_state.selection, Selection::None)
         {
             self.send_presence_selection(self.cached_latest_state.selection.clone())
-        }
-
-        // Flush the cached UDI context so any model/input-mode changes
-        // that were dropped while the websocket was connecting are sent.
-        if let Some(cached_context) = self
-            .cached_latest_state
-            .universal_developer_input_context
-            .clone()
-        {
-            self.send_message_to_server(UpstreamMessage::UpdateUniversalDeveloperInputContext(
-                cached_context.into(),
-            ));
         }
     }
 
@@ -1663,11 +1513,6 @@ pub enum NetworkEvent {
         id: WriteToPtyRequestId,
         bytes: Vec<u8>,
     },
-    AgentPromptRequested {
-        id: AgentPromptRequestId,
-        participant_id: ParticipantId,
-        request: AgentPromptRequest,
-    },
     LinkAccessLevelUpdateResponse {
         response: LinkAccessLevelUpdateResponse,
     },
@@ -1683,12 +1528,7 @@ pub enum NetworkEvent {
     TeamAccessLevelUpdateResponse {
         response: TeamAccessLevelUpdateResponse,
     },
-    UniversalDeveloperInputContextUpdated(UniversalDeveloperInputContextUpdate),
-    ControlActionRequested {
-        participant_id: ParticipantId,
-        request_id: ControlActionRequestId,
-        action: ControlAction,
-    },
+
     ViewerTerminalSizeReported {
         window_size: WindowSize,
     },

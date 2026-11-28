@@ -17,23 +17,18 @@ use warpui::elements::{
     ScrollStateHandle, Scrollable, ScrollableElement, ScrollbarWidth, SizeConstraintCondition,
     SizeConstraintSwitch, Stack, UniformList, UniformListState,
 };
-use warpui::fonts::Weight;
 use warpui::platform::Cursor;
 use warpui::prelude::{
     Align, ChildView, ConstrainedBox, Container, CrossAxisAlignment, Empty, Flex, SavePosition,
     Text,
 };
 use warpui::scene::{Border, CornerRadius, Radius};
-use warpui::ui_components::button::ButtonVariant;
-use warpui::ui_components::components::{Coords, UiComponent, UiComponentStyles};
+use warpui::ui_components::components::UiComponent;
 use warpui::{
     Action, AppContext, Element, Entity, ModelHandle, SingletonEntity, TypedActionView, View,
     ViewContext, ViewHandle, WeakViewHandle,
 };
 
-use crate::ai::blocklist::agent_view::{
-    agent_view_bg_color, AgentViewController, AgentViewControllerEvent,
-};
 use crate::search::item::IconLocation;
 use crate::search::mixer::{SearchMixer, SearchMixerEvent};
 use crate::search::result_renderer::{
@@ -42,7 +37,7 @@ use crate::search::result_renderer::{
 use crate::terminal::input::inline_menu::message_bar::{
     InlineMenuMessageBar, InlineMenuMessageBarArgs,
 };
-use crate::terminal::input::inline_menu::model::{InlineMenuModel, InlineMenuTabConfig};
+use crate::terminal::input::inline_menu::model::InlineMenuModel;
 use crate::terminal::input::inline_menu::positioning::Updated as PositionerUpdated;
 use crate::terminal::input::inline_menu::{
     default_navigation_message_items, styles as inline_styles, InlineMenuMessageArgs,
@@ -58,23 +53,16 @@ use crate::terminal::{self, input};
 #[derive(Debug, Clone)]
 pub enum InlineMenuEvent<T: Action + Clone> {
     /// User accepted an item via keyboard, or via click when click behavior is accept-on-click.
-    // `cmd_or_ctrl_shift_enter` is true if accepted via Cmd/Ctrl+Enter (vs Enter/click).
-    AcceptedItem {
-        item: T,
-        cmd_or_ctrl_shift_enter: bool,
-    },
+    AcceptedItem { item: T },
     /// Selection changed during cycling (up/down navigation).
     SelectedItem { item: T },
     /// No results found for current query.
     NoResults,
     /// User dismissed the menu (via escape or click).
     Dismissed,
-    /// Active tab changed.
-    TabChanged,
 }
 
 type TrailingElementFn = Box<dyn Fn(&AppContext) -> Box<dyn Element>>;
-type BannerFn = Box<dyn Fn(&AppContext) -> Option<Box<dyn Element>>>;
 
 /// Configuration for the conditional header bar above the inline menu.
 pub struct InlineMenuHeaderConfig {
@@ -279,7 +267,7 @@ pub trait InlineMenuAction: Action + Clone {
     const MENU_TYPE: InlineMenuType;
 
     /// Default implementation that just returns navigation/dismiss hints.
-    fn produce_inline_menu_message<T>(args: InlineMenuMessageArgs<'_, Self, T>) -> Option<Message> {
+    fn produce_inline_menu_message(args: InlineMenuMessageArgs<'_, Self>) -> Option<Message> {
         Some(Message::new(default_navigation_message_items(&args)))
     }
 
@@ -308,9 +296,9 @@ pub trait InlineMenuAction: Action + Clone {
 /// Domain-specific views (e.g., `InlineSlashCommandView`) should wrap this and:
 /// - Create and configure the mixer with appropriate data sources
 /// - Subscribe to `InlineMenuEvent` and map to domain-specific events
-pub struct InlineMenuView<A: InlineMenuAction, T: 'static + Send + Sync = ()> {
+pub struct InlineMenuView<A: InlineMenuAction> {
     mixer: ModelHandle<SearchMixer<A>>,
-    model: ModelHandle<InlineMenuModel<A, T>>,
+    model: ModelHandle<InlineMenuModel<A>>,
     state_handles: StateHandles,
     selected_idx: Option<usize>,
     hovered_idx: Option<usize>,
@@ -320,14 +308,10 @@ pub struct InlineMenuView<A: InlineMenuAction, T: 'static + Send + Sync = ()> {
     result_renderers: Vec<QueryResultRenderer<A>>,
     weak_handle: WeakViewHandle<Self>,
     positioner: ModelHandle<InlineMenuPositioner>,
-    message_bar: ViewHandle<InlineMenuMessageBar<A, T>>,
-    agent_view_controller: ModelHandle<AgentViewController>,
+    message_bar: ViewHandle<InlineMenuMessageBar<A>>,
     header_config: InlineMenuHeaderConfig,
-    banner_fn: Option<BannerFn>,
     resize_handle: DragResizeHandle,
     drag_indicator_mouse_state: MouseStateHandle,
-    compact_layout: bool,
-    dismiss_on_row_click: bool,
 }
 
 impl<A: InlineMenuAction> InlineMenuView<A> {
@@ -340,7 +324,6 @@ impl<A: InlineMenuAction> InlineMenuView<A> {
         mixer: ModelHandle<SearchMixer<A>>,
         positioner: ModelHandle<InlineMenuPositioner>,
         input_suggestions_model: &ModelHandle<InputSuggestionsModeModel>,
-        agent_view_controller: ModelHandle<AgentViewController>,
         ctx: &mut ViewContext<Self>,
     ) -> Self {
         let inline_menu_model = ctx.add_model(|_| InlineMenuModel::new());
@@ -348,57 +331,25 @@ impl<A: InlineMenuAction> InlineMenuView<A> {
             mixer,
             positioner,
             input_suggestions_model,
-            agent_view_controller,
             inline_menu_model,
             ctx,
         )
     }
 }
 
-impl<A: InlineMenuAction, T: 'static + Send + Sync + Clone + PartialEq> InlineMenuView<A, T> {
-    pub fn new_with_tabs(
-        mixer: ModelHandle<SearchMixer<A>>,
-        positioner: ModelHandle<InlineMenuPositioner>,
-        input_suggestions_model: &ModelHandle<InputSuggestionsModeModel>,
-        agent_view_controller: ModelHandle<AgentViewController>,
-        tab_configs: Vec<InlineMenuTabConfig<T>>,
-        initial_tab: Option<T>,
-        ctx: &mut ViewContext<Self>,
-    ) -> Self {
-        let inline_menu_model =
-            ctx.add_model(|_| InlineMenuModel::new_with_tabs(tab_configs, initial_tab));
-        Self::new_inner(
-            mixer,
-            positioner,
-            input_suggestions_model,
-            agent_view_controller,
-            inline_menu_model,
-            ctx,
-        )
-    }
-}
-
-impl<A: InlineMenuAction, T: 'static + Send + Sync> InlineMenuView<A, T> {
+impl<A: InlineMenuAction> InlineMenuView<A> {
     fn new_inner(
         mixer: ModelHandle<SearchMixer<A>>,
         positioner: ModelHandle<InlineMenuPositioner>,
         input_suggestions_model: &ModelHandle<InputSuggestionsModeModel>,
-        agent_view_controller: ModelHandle<AgentViewController>,
-        inline_menu_model: ModelHandle<InlineMenuModel<A, T>>,
+        inline_menu_model: ModelHandle<InlineMenuModel<A>>,
         ctx: &mut ViewContext<Self>,
     ) -> Self {
         let menu_bar_args = InlineMenuMessageBarArgs {
             inline_menu_model: inline_menu_model.clone(),
-            agent_view_controller: agent_view_controller.clone(),
             positioner: positioner.clone(),
         };
         let message_bar = ctx.add_view(|ctx| InlineMenuMessageBar::new(menu_bar_args, ctx));
-
-        ctx.subscribe_to_model(&agent_view_controller, |_, _, event, ctx| match event {
-            AgentViewControllerEvent::EnteredAgentView { .. }
-            | AgentViewControllerEvent::ExitedAgentView { .. } => ctx.notify(),
-            _ => (),
-        });
 
         ctx.subscribe_to_model(
             input_suggestions_model,
@@ -441,7 +392,6 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> InlineMenuView<A, T> {
 
                 let results = me.mixer.as_ref(ctx).results();
 
-                let dismiss_on_row_click = me.dismiss_on_row_click;
                 me.result_renderers = results
                     .clone()
                     .into_iter()
@@ -453,19 +403,13 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> InlineMenuView<A, T> {
                             move |result_index, item, ctx| {
                                 let action = match item.click_behavior() {
                                     InlineMenuClickBehavior::AcceptOnClick => {
-                                        InlineMenuRowAction::Accept {
-                                            item,
-                                            cmd_or_ctrl_enter: false,
-                                        }
+                                        InlineMenuRowAction::Accept { item }
                                     }
                                     InlineMenuClickBehavior::SelectOnClick => {
                                         InlineMenuRowAction::Select { result_index, item }
                                     }
                                 };
                                 ctx.dispatch_typed_action(action);
-                                if dismiss_on_row_click {
-                                    ctx.dispatch_typed_action(InlineMenuRowAction::<A>::Dismiss);
-                                }
                             },
                             *QUERY_RESULT_RENDERER_STYLES,
                         )
@@ -507,7 +451,6 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> InlineMenuView<A, T> {
             model: inline_menu_model,
             positioner,
             message_bar,
-            agent_view_controller,
             selected_idx: None,
             hovered_idx: None,
             details_pane_target: DetailsPaneTarget::default(),
@@ -518,11 +461,8 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> InlineMenuView<A, T> {
                 label: A::MENU_TYPE.display_label().to_string(),
                 trailing_element: None,
             },
-            banner_fn: None,
             resize_handle: drag_resize_handle(),
             drag_indicator_mouse_state: MouseStateHandle::default(),
-            compact_layout: false,
-            dismiss_on_row_click: false,
         }
     }
 
@@ -531,29 +471,11 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> InlineMenuView<A, T> {
         self
     }
 
-    pub fn with_compact_layout(mut self) -> Self {
-        self.compact_layout = true;
-        self
-    }
-
-    pub fn with_dismiss_on_row_click(mut self) -> Self {
-        self.dismiss_on_row_click = true;
-        self
-    }
-
-    pub fn with_banner_fn(
-        mut self,
-        banner_fn: impl Fn(&AppContext) -> Option<Box<dyn Element>> + 'static,
-    ) -> Self {
-        self.banner_fn = Some(Box::new(banner_fn));
-        self
-    }
-
-    pub fn model(&self) -> &ModelHandle<InlineMenuModel<A, T>> {
+    pub fn model(&self) -> &ModelHandle<InlineMenuModel<A>> {
         &self.model
     }
 
-    pub fn accept_selected_item(&mut self, cmd_or_ctrl_enter: bool, ctx: &mut ViewContext<Self>) {
+    pub fn accept_selected_item(&mut self, ctx: &mut ViewContext<Self>) {
         let Some(selected_idx) = self.selected_idx else {
             return;
         };
@@ -569,7 +491,6 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> InlineMenuView<A, T> {
         }
         ctx.emit(InlineMenuEvent::AcceptedItem {
             item: selected_result.accept_result(),
-            cmd_or_ctrl_shift_enter: cmd_or_ctrl_enter,
         });
     }
 
@@ -622,36 +543,6 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> InlineMenuView<A, T> {
             ctx.emit(InlineMenuEvent::SelectedItem { item });
         }
         ctx.notify();
-    }
-
-    pub fn select_first_where(
-        &mut self,
-        predicate: impl Fn(&A) -> bool,
-        ctx: &mut ViewContext<Self>,
-    ) -> bool {
-        for (idx, renderer) in self.result_renderers.iter().enumerate() {
-            let action = renderer.search_result.accept_result();
-            if predicate(&action) {
-                self.select_idx(idx, ctx);
-                return true;
-            }
-        }
-        false
-    }
-
-    pub fn select_last_where(
-        &mut self,
-        predicate: impl Fn(&A) -> bool,
-        ctx: &mut ViewContext<Self>,
-    ) -> bool {
-        for idx in (0..self.result_renderers.len()).rev() {
-            let action = self.result_renderers[idx].search_result.accept_result();
-            if predicate(&action) {
-                self.select_idx(idx, ctx);
-                return true;
-            }
-        }
-        false
     }
 
     fn scroll_to_selected_idx(&self, app: &AppContext) {
@@ -720,32 +611,10 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> InlineMenuView<A, T> {
         None
     }
 
-    pub fn set_active_tab(&mut self, index: usize, ctx: &mut ViewContext<Self>) {
-        self.model
-            .update(ctx, |m, ctx| m.set_active_tab_index(index, ctx));
-        ctx.emit(InlineMenuEvent::TabChanged);
-        ctx.notify();
-    }
-
-    pub fn select_next_tab(&mut self, ctx: &mut ViewContext<Self>) -> bool {
-        let num_tabs = self.model.as_ref(ctx).tab_configs().len();
-        if num_tabs <= 1 {
-            return false;
-        }
-
-        let current = self.model.as_ref(ctx).active_tab_index();
-        let next = (current + 1) % num_tabs;
-        self.set_active_tab(next, ctx);
-        true
-    }
-
     fn render_header(&self, app: &AppContext) -> Option<Box<dyn Element>> {
         if !FeatureFlag::InlineMenuHeaders.is_enabled() {
             return None;
         }
-
-        let model = self.model.as_ref(app);
-        let tab_configs = model.tab_configs();
 
         let appearance = Appearance::as_ref(app);
         let theme = appearance.theme();
@@ -753,10 +622,7 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> InlineMenuView<A, T> {
             .blend(&theme.surface_overlay_1())
             .into();
 
-        let has_tabs = tab_configs.len() > 1;
-        let label_margin_right = if has_tabs { 16. } else { 0. };
-
-        let mut left_section = Flex::row()
+        let left_section = Flex::row()
             .with_cross_axis_alignment(CrossAxisAlignment::Center)
             .with_child(
                 Container::new(
@@ -770,72 +636,9 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> InlineMenuView<A, T> {
                     )
                     .finish(),
                 )
-                .with_margin_right(label_margin_right)
                 .finish(),
-            );
-
-        if has_tabs {
-            let tab_button_styles = UiComponentStyles {
-                font_size: Some(12.),
-                font_weight: Some(Weight::Semibold),
-                padding: Some(Coords {
-                    top: 4.,
-                    bottom: 4.,
-                    left: 8.,
-                    right: 8.,
-                }),
-                ..Default::default()
-            };
-
-            let active_tab_index = model.active_tab_index();
-            let mut tab_row = Flex::row();
-            for (idx, tab_config) in tab_configs.iter().enumerate() {
-                let is_active = idx == active_tab_index;
-                let Some(mouse_state) = model.tab_mouse_states().get(idx).cloned() else {
-                    continue;
-                };
-
-                let mut button = appearance
-                    .ui_builder()
-                    .button(ButtonVariant::Text, mouse_state)
-                    .with_text_label(tab_config.label.clone())
-                    .with_style(tab_button_styles);
-
-                if is_active {
-                    button = button.active().with_active_styles(UiComponentStyles {
-                        font_color: Some(theme.main_text_color(theme.background()).into_solid()),
-                        ..Default::default()
-                    });
-                }
-
-                let button_element = button
-                    .build()
-                    .on_click(move |ctx, _, _| {
-                        ctx.dispatch_typed_action(InlineMenuRowAction::<A>::SelectTab {
-                            index: idx,
-                        });
-                    })
-                    .finish();
-
-                let is_first_tab = idx == 0;
-                let mut tab_container = Container::new(button_element).with_border(
-                    Border::new(1.)
-                        .with_sides(false, is_first_tab, false, true)
-                        .with_border_fill(theme.outline()),
-                );
-                if is_active {
-                    tab_container = tab_container
-                        .with_background(theme.background())
-                        .with_overdraw_bottom(2.);
-                }
-
-                tab_row.add_child(tab_container.finish());
-            }
-
-            left_section.add_child(tab_row.finish());
-        }
-
-        let left_section = left_section.finish();
+            )
+            .finish();
 
         let right_section: Box<dyn Element> = match &self.header_config.trailing_element {
             Some(render_fn) => render_fn(app),
@@ -885,7 +688,7 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> InlineMenuView<A, T> {
         Some(Clipped::new(header).finish())
     }
 
-    pub fn render_results_only(
+    fn render_results_only(
         &self,
         should_render_results_in_reverse: bool,
         horizontal_padding: f32,
@@ -965,21 +768,9 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> InlineMenuView<A, T> {
             .positioner
             .as_ref(app)
             .should_render_results_in_reverse(app);
-        let horizontal_padding = if self.compact_layout {
-            0.
-        } else {
-            *terminal::view::PADDING_LEFT - QUERY_RESULT_RENDERER_STYLES.result_horizontal_padding
-        };
-        let results = self.render_results_only(should_reverse, horizontal_padding, app);
-
-        if let Some(banner) = self.banner_fn.as_ref().and_then(|f| f(app)) {
-            Flex::column()
-                .with_child(banner)
-                .with_child(Expanded::new(1., results).finish())
-                .finish()
-        } else {
-            results
-        }
+        let horizontal_padding =
+            *terminal::view::PADDING_LEFT - QUERY_RESULT_RENDERER_STYLES.result_horizontal_padding;
+        self.render_results_only(should_reverse, horizontal_padding, app)
     }
 
     fn details_display_idx(&self) -> Option<usize> {
@@ -1001,15 +792,7 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> InlineMenuView<A, T> {
                 appearance.ui_font_family(),
                 inline_styles::font_size(appearance),
             )
-            .with_color(
-                theme
-                    .disabled_text_color(if self.agent_view_controller.as_ref(app).is_active() {
-                        agent_view_bg_color(app).into()
-                    } else {
-                        theme.background()
-                    })
-                    .into_solid(),
-            )
+            .with_color(theme.disabled_text_color(theme.background()).into_solid())
             .finish(),
         )
         .finish()
@@ -1020,7 +803,7 @@ fn reverse_index(idx: usize, count: usize) -> usize {
     count.saturating_sub(1).saturating_sub(idx)
 }
 
-impl<A: InlineMenuAction, T: 'static + Send + Sync> View for InlineMenuView<A, T> {
+impl<A: InlineMenuAction> View for InlineMenuView<A> {
     fn ui_name() -> &'static str {
         "InlineMenuView"
     }
@@ -1139,10 +922,6 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> View for InlineMenuView<A, T
             }
         }
 
-        if self.compact_layout {
-            return Clipped::new(content).finish();
-        }
-
         let aligned_content = if is_rendering_below_input {
             content
         } else {
@@ -1163,11 +942,7 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> View for InlineMenuView<A, T
                             !is_rendering_below_input || !has_header,
                             false,
                         )
-                        .with_border_fill(if self.agent_view_controller.as_ref(app).is_active() {
-                            input::agent::styles::default_border_color(theme)
-                        } else {
-                            input::terminal::styles::default_border_color(theme)
-                        }),
+                        .with_border_fill(input::terminal::styles::default_border_color(theme)),
                 )
                 .finish(),
         )
@@ -1211,28 +986,21 @@ enum ScanDirection {
 /// Internal action for handling item selection via click.
 #[derive(Debug, Clone)]
 pub enum InlineMenuRowAction<A: Action + Clone> {
-    Accept { item: A, cmd_or_ctrl_enter: bool },
+    Accept { item: A },
     Select { result_index: usize, item: A },
     HoverItem { result_index: usize },
     Dismiss,
-    SelectTab { index: usize },
     ResizeUpdate { delta: f32 },
     ResizeEnd,
 }
 
-impl<A: InlineMenuAction, T: 'static + Send + Sync> TypedActionView for InlineMenuView<A, T> {
+impl<A: InlineMenuAction> TypedActionView for InlineMenuView<A> {
     type Action = InlineMenuRowAction<A>;
 
     fn handle_action(&mut self, action: &Self::Action, ctx: &mut ViewContext<Self>) {
         match action {
-            InlineMenuRowAction::Accept {
-                item,
-                cmd_or_ctrl_enter,
-            } => {
-                ctx.emit(InlineMenuEvent::AcceptedItem {
-                    item: item.clone(),
-                    cmd_or_ctrl_shift_enter: *cmd_or_ctrl_enter,
-                });
+            InlineMenuRowAction::Accept { item } => {
+                ctx.emit(InlineMenuEvent::AcceptedItem { item: item.clone() });
             }
             InlineMenuRowAction::Select { result_index, item } => {
                 if *result_index >= self.result_renderers.len() {
@@ -1256,16 +1024,6 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> TypedActionView for InlineMe
             }
             InlineMenuRowAction::Dismiss => {
                 ctx.emit(InlineMenuEvent::Dismissed);
-            }
-            InlineMenuRowAction::SelectTab { index } => {
-                let index = *index;
-                let previous_index = self.model.as_ref(ctx).active_tab_index();
-                if index != previous_index {
-                    self.model
-                        .update(ctx, |m, ctx| m.set_active_tab_index(index, ctx));
-                    ctx.emit(InlineMenuEvent::TabChanged);
-                    ctx.notify();
-                }
             }
             InlineMenuRowAction::ResizeUpdate { delta } => {
                 let height_change = self.positioner.update(ctx, |p, ctx| {
@@ -1300,7 +1058,7 @@ impl<A: InlineMenuAction, T: 'static + Send + Sync> TypedActionView for InlineMe
     }
 }
 
-impl<A: InlineMenuAction, T: 'static + Send + Sync> Entity for InlineMenuView<A, T> {
+impl<A: InlineMenuAction> Entity for InlineMenuView<A> {
     type Event = InlineMenuEvent<A>;
 }
 

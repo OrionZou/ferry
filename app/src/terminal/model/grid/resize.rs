@@ -6,7 +6,7 @@ use warp_terminal::model::grid::cell::{self, LineLength as _};
 use warp_terminal::model::grid::Dimensions as _;
 use warp_terminal::model::{Point, VisiblePoint, VisibleRow};
 
-use super::{FullGridClearBehavior, GridHandler};
+use super::GridHandler;
 use crate::terminal::model::grid::Cursor;
 use crate::terminal::SizeInfo;
 
@@ -58,12 +58,8 @@ impl GridHandler {
         use std::cmp::min;
 
         // If this is the alt screen, we can skip reflowing the grid and simply
-        // adjust the size of rows. We also do this for CLI agent TUIs so pane
-        // resizes don't append old frames into block scrollback before the app
-        // redraws (GH #9838).
-        if self.ansi_handler_state.is_alt_screen
-            || (self.full_grid_clear_behavior == FullGridClearBehavior::Clear && !self.finished)
-        {
+        // adjust the size of rows.
+        if self.ansi_handler_state.is_alt_screen {
             // We should never finish the alt screen grid.
             debug_assert!(!self.ansi_handler_state.is_alt_screen || !self.finished);
             // We can delegate to the old grid resizing logic, as there's no

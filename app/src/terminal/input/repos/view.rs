@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use warpui::elements::ChildView;
 use warpui::{Element, Entity, ModelHandle, View, ViewContext, ViewHandle};
 
-use crate::ai::blocklist::agent_view::AgentViewController;
 use crate::search::data_source::{Query, QueryFilter};
 use crate::search::mixer::{AddAsyncSourceOptions, SearchMixer};
 use crate::terminal::input::buffer_model::{InputBufferModel, InputBufferUpdateEvent};
@@ -36,7 +35,6 @@ pub struct InlineReposMenuView {
 impl InlineReposMenuView {
     pub fn new(
         input_suggestions_model: ModelHandle<InputSuggestionsModeModel>,
-        agent_view_controller: ModelHandle<AgentViewController>,
         input_buffer_model: &ModelHandle<InputBufferModel>,
         positioner: &ModelHandle<InlineMenuPositioner>,
         ctx: &mut ViewContext<Self>,
@@ -63,23 +61,17 @@ impl InlineReposMenuView {
                 mixer.clone(),
                 positioner.clone(),
                 &input_suggestions_model,
-                agent_view_controller,
                 ctx,
             )
         });
 
         ctx.subscribe_to_view(&menu_view, |_, _, event, ctx| match event {
-            InlineMenuEvent::AcceptedItem {
-                item,
-                cmd_or_ctrl_shift_enter: _,
-            } => {
+            InlineMenuEvent::AcceptedItem { item } => {
                 ctx.emit(InlineReposMenuEvent::NavigateToRepo {
                     path: item.path.clone(),
                 });
             }
-            InlineMenuEvent::SelectedItem { .. }
-            | InlineMenuEvent::NoResults
-            | InlineMenuEvent::TabChanged => (),
+            InlineMenuEvent::SelectedItem { .. } | InlineMenuEvent::NoResults => (),
             InlineMenuEvent::Dismissed => {
                 ctx.emit(InlineReposMenuEvent::Dismissed);
             }
@@ -125,9 +117,9 @@ impl InlineReposMenuView {
         self.menu_view.update(ctx, |v, ctx| v.select_down(ctx));
     }
 
-    pub fn accept_selected_item(&self, cmd_or_ctrl_enter: bool, ctx: &mut ViewContext<Self>) {
+    pub fn accept_selected_item(&self, ctx: &mut ViewContext<Self>) {
         self.menu_view
-            .update(ctx, |v, ctx| v.accept_selected_item(cmd_or_ctrl_enter, ctx));
+            .update(ctx, |v, ctx| v.accept_selected_item(ctx));
     }
 }
 

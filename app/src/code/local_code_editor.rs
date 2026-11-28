@@ -60,13 +60,11 @@ use crate::code::persisted_workspace::{PersistedWorkspace, PersistedWorkspaceEve
 use crate::code::{SaveOutcome, ShowFindReferencesCardProvider};
 use crate::menu::{Event, Menu, MenuItem, MenuItemFields};
 use crate::settings::CodeSettings;
-use crate::workspace::WorkspaceAction;
 
 const HOVER_DEBOUNCE_PERIOD: Duration = Duration::from_millis(500);
 
 use warp_core::send_telemetry_from_ctx;
 
-use super::diff_viewer::DiffViewer;
 use super::editor::scroll::{ScrollPosition, ScrollTrigger};
 use super::editor::view::{CodeEditorEvent, CodeEditorView};
 use super::find_references_view::{FindReferencesView, FindReferencesViewEvent};
@@ -86,8 +84,6 @@ pub enum LocalCodeEditorEvent {
     FailedToSave {
         error: Rc<FileSaveError>,
     },
-    DiffAccepted,
-    DiffRejected,
     /// Emitted when a user presses Escape in Vim Normal mode inside the embedded editor.
     VimMinimizeRequested,
     /// Emitted when a user edits the file.
@@ -123,8 +119,6 @@ struct LoadedFileMetadata {
     id: FileId,
     location: BufferFileLocation,
 }
-
-pub use super::diff_viewer::DisplayMode;
 
 #[derive(Debug, Clone)]
 pub enum LocalCodeEditorAction {
@@ -255,7 +249,6 @@ impl LocalCodeEditorView {
         editor: ViewHandle<CodeEditorView>,
         diff_type: Option<DiffType>,
         enable_diff_nav_by_default: bool,
-        display_mode: Option<DisplayMode>,
         ctx: &mut ViewContext<Self>,
     ) -> Self {
         let context_menu = ctx.add_typed_action_view(|_| {
@@ -268,9 +261,6 @@ impl LocalCodeEditorView {
         });
 
         ctx.subscribe_to_view(&editor, |me, _, event, ctx| match event {
-            CodeEditorEvent::UnifiedDiffComputed(_) => {
-                ctx.emit(LocalCodeEditorEvent::DiffAccepted);
-            }
             CodeEditorEvent::ContentChanged { origin, .. } => {
                 // Clear cached diagnostics/decorations on any content change. This is to avoid showing stale diagnostics while we are waiting for new diagnostics.
                 if !me.processed_diagnostics.is_empty() || !me.diagnostic_decorations.is_empty() {
@@ -405,7 +395,7 @@ impl LocalCodeEditorView {
             |_, _| {},
         );
 
-        let model = Self {
+        Self {
             editor,
             diff_type,
             is_new_file,
@@ -427,12 +417,7 @@ impl LocalCodeEditorView {
             processed_diagnostics: Vec::new(),
             diagnostic_decorations: Vec::new(),
             find_references_view: None,
-        };
-
-        if let Some(display_mode) = display_mode {
-            model.set_display_mode(display_mode, ctx);
         }
-        model
     }
 
     /// Calls LSP goto_definition and spawns a callback with the result.
@@ -1116,7 +1101,6 @@ impl LocalCodeEditorView {
         location: BufferFileLocation,
         editor_constructor: T,
         enable_diff_nav_by_default: bool,
-        display_mode: Option<DisplayMode>,
         ctx: &mut ViewContext<Self>,
     ) -> Self
     where
@@ -1146,8 +1130,7 @@ impl LocalCodeEditorView {
             }
         }
 
-        let mut local_editor =
-            Self::new(editor, None, enable_diff_nav_by_default, display_mode, ctx);
+        let mut local_editor = Self::new(editor, None, enable_diff_nav_by_default, ctx);
 
         local_editor.metadata = Some(LoadedFileMetadata {
             id: file_id,
@@ -1677,24 +1660,6 @@ impl LocalCodeEditorView {
         &self.editor
     }
 
-    /// Accept the diff that is currently in the editor. For local files, this can only be called after the file contents
-    /// have been loaded into the editor.
-    /// If it is a local file, the diff content will be retrieved and the pending diff will be marked as completed.
-    /// If it is not a local file, the pending diff will be marked as completed with an empty diff.
-    pub fn accept_diff(&mut self, ctx: &mut ViewContext<Self>) {
-        match self.file_path() {
-            Some(file) => {
-                // Begin calculating the diff that will be saved.  When the result comes back, the diff will be marked completed.
-                self.editor.update(ctx, |view, ctx| {
-                    view.retrieve_unified_diff(file.display().to_string(), ctx)
-                });
-            }
-            None => {
-                ctx.emit(LocalCodeEditorEvent::DiffAccepted);
-            }
-        };
-    }
-
     pub fn close_find_bar(&mut self, should_focus_editor: bool, ctx: &mut ViewContext<Self>) {
         self.editor.update(ctx, |editor, ctx| {
             editor.close_find_bar(should_focus_editor, ctx);
@@ -1817,83 +1782,6 @@ impl LocalCodeEditorView {
         } else {
             false
         }
-    }
-}
-
-impl DiffViewer for LocalCodeEditorView {
-    fn editor(&self) -> &ViewHandle<CodeEditorView> {
-        &self.editor
-    }
-
-    fn diff(&self) -> Option<&DiffType> {
-        self.diff_type.as_ref()
-    }
-
-    fn was_edited(&self) -> bool {
-        self.was_edited
-    }
-
-    /// Automatically accept and save this diff. Unlike [`Self::accept_diff`] and [`Self::save_local`], this
-    /// waits for the initial file contents to be loaded.
-    fn accept_and_save_diff(&self, ctx: &mut ViewContext<Self>) {
-        ctx.spawn(self.file_loaded.wait(), move |me, _, ctx| {
-            me.accept_diff(ctx);
-            if let Err(err) = me.save_local(ctx) {
-                log::error!("{err:?}");
-                if let ImmediateSaveError::FailedToSave(err) = err {
-                    ctx.emit(LocalCodeEditorEvent::FailedToSave {
-                        error: Rc::new(err),
-                    });
-                }
-            }
-        });
-    }
-
-    fn reject_diff(&mut self, ctx: &mut ViewContext<Self>) {
-        ctx.emit(LocalCodeEditorEvent::DiffRejected);
-    }
-
-    fn restore_diff_base(&mut self, ctx: &mut ViewContext<Self>) -> Result<(), String> {
-        if self.is_new_file {
-            if let Some(file_id) = self.file_id() {
-                GlobalBufferModel::handle(ctx).update(ctx, |model, ctx| {
-                    model.remove(file_id, ctx);
-                });
-            }
-            if let Some(path) = self.file_path().map(|p| p.to_path_buf()) {
-                if let Err(e) = std::fs::remove_file(&path) {
-                    log::error!("Failed to delete file after save: {e}");
-                } else {
-                    // This will close tabs with the file open
-                    ctx.dispatch_typed_action(&WorkspaceAction::FileDeleted { path });
-                }
-            }
-
-            return Ok(());
-        }
-
-        let base_content = self
-            .editor
-            .as_ref(ctx)
-            .model
-            .as_ref(ctx)
-            .diff()
-            .as_ref(ctx)
-            .base()
-            .ok_or_else(|| "Missing base content".to_string())?
-            .to_string();
-
-        let file_id = self
-            .file_id()
-            .ok_or_else(|| "Missing file_id".to_string())?;
-
-        let buffer_version = self.editor.as_ref(ctx).version(ctx);
-
-        GlobalBufferModel::handle(ctx)
-            .update(ctx, |model, ctx| {
-                model.save(file_id, base_content, buffer_version, ctx)
-            })
-            .map_err(|e| format!("Failed to save file: {e:?}"))
     }
 }
 

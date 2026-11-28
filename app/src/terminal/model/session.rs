@@ -1019,12 +1019,6 @@ impl Session {
         )
     }
 
-    pub fn is_subshell_or_ssh(&self) -> bool {
-        matches!(self.session_type(), SessionType::WarpifiedRemote { .. })
-            || self.is_ssh_wrapper_session()
-            || self.subshell_info().is_some()
-    }
-
     pub fn is_wsl(&self) -> bool {
         self.info.wsl_name().is_some()
     }

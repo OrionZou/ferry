@@ -18,7 +18,6 @@ use crate::pane_group::CodeSource;
 use crate::pane_group::{self, Direction, PaneGroup};
 use crate::persistence::{BlockCompleted, ModelEvent};
 use crate::session_management::SessionNavigationData;
-use crate::terminal::cli_agent_sessions::CLIAgentSessionsModel;
 use crate::terminal::general_settings::GeneralSettings;
 use crate::terminal::shared_session::manager::{Manager, ManagerEvent};
 use crate::terminal::shared_session::role_change_modal::RoleChangeOpenSource;
@@ -128,7 +127,7 @@ impl TerminalPane {
         SessionNavigationData::new(
             view.full_prompt(app),
             view.prompt_elements(app),
-            view.session_command_context(app),
+            view.session_command_context(),
             PaneViewLocator {
                 pane_group_id,
                 pane_id: self.id(),
@@ -228,16 +227,6 @@ impl PaneContent for TerminalPane {
                 terminal_manager.on_view_detached(detach_type, ctx);
             });
             ctx.unsubscribe_to_view(&view);
-        }
-
-        let terminal_view_id = self.terminal_view(ctx).id();
-
-        // Clean up any active CLI agent session so its notification is removed.
-        // Skip this for moves — the session is still running and will re-register in the new tab.
-        if !matches!(detach_type, DetachType::Moved) {
-            CLIAgentSessionsModel::handle(ctx).update(ctx, |sessions, ctx| {
-                sessions.remove_session(terminal_view_id, ctx);
-            });
         }
 
         ctx.unsubscribe_to_model(&pane_stack);
@@ -471,10 +460,6 @@ fn handle_terminal_view_event(
             Event::OpenSettings(section) => {
                 ctx.emit(pane_group::Event::OpenSettings(*section));
             }
-            #[cfg(not(target_family = "wasm"))]
-            Event::OpenPluginInstructionsPane(agent, kind) => {
-                ctx.emit(pane_group::Event::OpenPluginInstructionsPane(*agent, *kind));
-            }
             Event::SyncInput(sync_event) => {
                 if SyncedInputState::as_ref(ctx)
                     .should_sync_this_pane_group(ctx.view_id(), ctx.window_id())
@@ -488,7 +473,6 @@ fn handle_terminal_view_event(
             Event::TerminalViewStateChanged => {
                 ctx.emit(pane_group::Event::TerminalViewStateChanged);
             }
-            Event::OnboardingTutorialCompleted => {}
             Event::OpenWorkflowModalWithCommand(command) => {
                 ctx.emit(pane_group::Event::OpenWorkflowModalWithCommand(
                     command.clone(),
@@ -497,11 +481,6 @@ fn handle_terminal_view_event(
             Event::OpenWorkflowModalWithCloudWorkflow(workflow_id) => {
                 ctx.emit(pane_group::Event::OpenCloudWorkflowForEdit(*workflow_id));
             }
-            Event::OpenWorkflowModalWithTemporary(workflow) => {
-                ctx.emit(pane_group::Event::OpenWorkflowModalWithTemporary(
-                    workflow.clone(),
-                ));
-            }
             Event::OpenPromptEditor => {
                 ctx.emit(pane_group::Event::OpenPromptEditor);
             }
@@ -509,12 +488,6 @@ fn handle_terminal_view_event(
                 ctx.emit(pane_group::Event::OpenFileInWarp {
                     path: LocalOrRemotePath::Local(path.clone()),
                     session: session.clone(),
-                });
-            }
-            #[cfg(feature = "local_fs")]
-            Event::PreviewCodeInWarp { source } => {
-                ctx.emit(pane_group::Event::PreviewCodeInWarp {
-                    source: source.clone(),
                 });
             }
             #[cfg(feature = "local_fs")]
@@ -576,10 +549,6 @@ fn handle_terminal_view_event(
             Event::RoleRequestCancelled(role_request_id) => {
                 group.remove_shared_session_role_request(role_request_id.clone(), ctx);
             }
-            Event::OpenWarpDriveObjectInPane(uid) => {
-                ctx.emit(pane_group::Event::OpenWarpDriveObjectInPane(uid.clone()));
-            }
-            Event::AnonymousUserSignup => ctx.emit(pane_group::Event::AnonymousUserSignup),
             #[cfg(feature = "local_fs")]
             Event::OpenFileWithTarget {
                 path,
@@ -653,37 +622,12 @@ fn handle_terminal_view_event(
                     upload_id: *upload_id,
                 })
             }
-            Event::SignupAnonymousUser { entrypoint } => {
-                ctx.emit(pane_group::Event::SignupAnonymousUser {
-                    entrypoint: *entrypoint,
-                });
-            }
-            Event::OpenThemeChooser => {
-                ctx.emit(pane_group::Event::OpenThemeChooser);
-            }
             Event::OpenFilesPalette { source } => {
                 ctx.emit(pane_group::Event::OpenFilesPalette { source: *source })
             }
-            #[cfg(feature = "local_fs")]
-            Event::FileRenamed { old_path, new_path } => {
-                ctx.emit(pane_group::Event::FileRenamed {
-                    old_path: old_path.clone(),
-                    new_path: new_path.clone(),
-                });
-            }
-            #[cfg(feature = "local_fs")]
-            Event::FileDeleted { path } => {
-                ctx.emit(pane_group::Event::FileDeleted { path: path.clone() });
-            }
             // The settings pages and panes these events used to open no longer exist.
-            Event::OpenAgentProfileEditor { .. }
-            | Event::OpenEnvironmentManagementPane
-            | Event::OpenConversationHistory => {}
             // Review comments were only exchanged with the agent; the code
             // review panel no longer has anywhere to show them.
-            Event::InsertCodeReviewComments { .. }
-            | Event::OpenCodeReviewPaneAndScrollToComment { .. }
-            | Event::ImportAllCodeReviewComments { .. } => {}
             _ => {}
         }
     } else {

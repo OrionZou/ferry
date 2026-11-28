@@ -1,23 +1,15 @@
 use std::cmp::Ordering;
-use std::path::PathBuf;
 
-use chrono::Utc;
-use regex::Regex;
 use serde::{Deserialize, Serialize};
-use warp_graphql::billing::{AddonCreditAutoReloadStatus, ServiceAgreement, ServiceAgreementType};
+use warp_graphql::billing::ServiceAgreement;
 pub use warp_graphql::billing::{
     AiCreditsUsageAndCostSubjectType, AiCreditsUsageAndCostType, AiCreditsUsageBucket,
     AiCreditsUsageSource,
 };
 
 use super::team::{MembershipRole, Team};
-use crate::ai::execution_profiles::{
-    ActionPermission, ComputerUsePermission, WriteToPtyPermission,
-};
-use crate::ai::llms::LLMModelHost;
 use crate::auth::UserUid;
 use crate::server::ids::ServerId;
-use crate::settings::AgentModeCommandExecutionPredicate;
 
 #[derive(Clone, Copy, Hash, Debug, PartialEq, Eq)]
 pub struct WorkspaceUid(ServerId);
@@ -84,113 +76,6 @@ impl Workspace {
             members: Default::default(),
             total_requests_used_since_last_refresh: 0,
         }
-    }
-
-    fn get_member_by_email(&self, email: &str) -> Option<&WorkspaceMember> {
-        self.members.iter().find(|member| member.email == email)
-    }
-
-    pub fn is_workspace_admin(&self, user_email: &str) -> bool {
-        self.get_member_by_email(user_email)
-            .is_some_and(|member| member.role.is_admin_or_owner())
-    }
-
-    pub fn resolve_usage_visibility(&self, is_admin: bool) -> UsageVisibility {
-        let Some(policy) = self.billing_metadata.tier.usage_visibility_policy else {
-            return UsageVisibility::default();
-        };
-        UsageVisibility {
-            granularity: if is_admin {
-                policy.admin_granularity
-            } else {
-                UsageVisibilityGranularity::OwnOnly
-            },
-            max_prior_cycles: policy.max_prior_cycles,
-        }
-    }
-
-    pub fn can_be_deleted(&self, current_user_email: &str) -> bool {
-        // Current user needs to be an admin and be the only user remaining
-        self.is_workspace_admin(current_user_email)
-            && self.members.len() == 1
-            && self
-                .members
-                .first()
-                .is_some_and(|m| m.email == current_user_email)
-    }
-
-    pub fn is_custom_llm_enabled(&self) -> bool {
-        self.settings.llm_settings.enabled
-    }
-
-    pub fn are_overages_toggleable(&self) -> bool {
-        self.billing_metadata
-            .tier
-            .usage_based_pricing_policy
-            .is_some_and(|policy| policy.toggleable)
-    }
-
-    pub fn are_overages_enabled(&self) -> bool {
-        self.settings.usage_based_pricing_settings.enabled
-    }
-
-    pub fn are_overages_remaining(&self) -> bool {
-        if self.settings.usage_based_pricing_settings.enabled {
-            if let Some(max_spend_cents) = self
-                .settings
-                .usage_based_pricing_settings
-                .max_monthly_spend_cents
-            {
-                if let Some(ai_overages) = &self.billing_metadata.ai_overages {
-                    return ai_overages.current_monthly_request_cost_cents < max_spend_cents as i32;
-                } else {
-                    // If they have the setting enabled but no overages usage so far,
-                    // that means they have no database entry, so they have overages remaining.
-                    return true;
-                }
-            }
-        }
-
-        false
-    }
-
-    pub fn is_byo_api_key_enabled(&self) -> bool {
-        self.billing_metadata.is_byo_api_key_enabled()
-    }
-
-    /// Returns true if the workspace has reached or exceeded its monthly addon credits spend limit.
-    pub fn is_at_addon_credits_monthly_limit(&self) -> bool {
-        if let Some(limit) = self.settings.addon_credits_settings.max_monthly_spend_cents {
-            self.bonus_grants_purchased_this_month.cents_spent >= limit
-        } else {
-            false
-        }
-    }
-
-    /// Returns true if purchasing addon credits at the given price would reach or exceed the monthly limit.
-    pub fn would_addon_purchase_reach_limit(&self, price_cents: i32) -> bool {
-        if let Some(limit) = self.settings.addon_credits_settings.max_monthly_spend_cents {
-            self.bonus_grants_purchased_this_month.cents_spent + price_cents > limit
-        } else {
-            false
-        }
-    }
-
-    /// Returns the price in cents for the selected auto-reload credit denomination.
-    /// Returns None if auto-reload is not configured or if the denomination can't be found in pricing options.
-    pub fn get_auto_reload_price_cents(
-        &self,
-        addon_credits_options: &[warp_graphql::billing::AddonCreditsOption],
-    ) -> Option<i32> {
-        let selected_credits = self
-            .settings
-            .addon_credits_settings
-            .selected_auto_reload_credit_denomination?;
-
-        addon_credits_options
-            .iter()
-            .find(|option| option.credits == selected_credits)
-            .map(|option| option.price_usd_cents)
     }
 }
 
@@ -309,16 +194,6 @@ pub enum DelinquencyStatus {
     Unknown,
 }
 
-/// Rust representation of feature policies from the GraphQL Schema.
-#[derive(Clone, Debug, Copy, Serialize, Deserialize)]
-pub struct WarpAiPolicy {
-    pub limit: i64,
-    pub is_code_suggestions_toggleable: bool,
-    pub is_prompt_suggestions_toggleable: bool,
-    pub is_next_command_enabled: bool,
-    pub is_git_operations_ai_enabled: bool,
-    pub is_voice_enabled: bool,
-}
 #[derive(Clone, Debug, Copy, Serialize, Deserialize)]
 pub struct WorkspaceSizePolicy {
     pub is_unlimited: bool,
@@ -342,12 +217,6 @@ pub struct SessionSharingPolicy {
 }
 
 #[derive(Clone, Debug, Copy, Serialize, Deserialize)]
-pub struct AIAutonomyPolicy {
-    pub is_enabled: bool,
-    pub toggleable: bool,
-}
-
-#[derive(Clone, Debug, Copy, Serialize, Deserialize)]
 pub struct TelemetryDataCollectionPolicy {
     pub default: bool,
     pub toggleable: bool,
@@ -362,18 +231,6 @@ pub struct UgcDataCollectionPolicy {
 #[derive(Clone, Debug, Copy, Serialize, Deserialize)]
 pub struct UsageBasedPricingPolicy {
     pub toggleable: bool,
-}
-
-#[derive(Clone, Debug, Copy, Serialize, Deserialize)]
-pub struct CodebaseContextPolicy {
-    pub toggleable: bool,
-    pub index_limit: Option<u32>,
-    pub max_files_per_repo: u32,
-}
-
-#[derive(Clone, Debug, Copy, Serialize, Deserialize)]
-pub struct ByoApiKeyPolicy {
-    pub enabled: bool,
 }
 
 #[derive(Clone, Debug, Copy, Serialize, Deserialize)]
@@ -394,18 +251,6 @@ pub struct EnterpriseCreditsAutoReloadPolicy {
 #[derive(Clone, Debug, Copy, Serialize, Deserialize)]
 pub struct MultiAdminPolicy {
     pub enabled: bool,
-}
-
-#[derive(Clone, Debug, Copy, Serialize, Deserialize)]
-pub struct AmbientAgentsPolicy {
-    pub max_concurrent_agents: i32,
-    pub instance_shape: Option<InstanceShape>,
-}
-
-#[derive(Clone, Debug, Copy, Serialize, Deserialize)]
-pub struct InstanceShape {
-    pub vcpus: i32,
-    pub memory_gb: i32,
 }
 
 /// Granularity at which a viewer can see AI usage across their team.
@@ -439,46 +284,23 @@ pub struct UsageVisibilityPolicy {
     pub max_prior_cycles: MaxPriorCycles,
 }
 
-/// Effective per-viewer visibility, after combining the tier's
-/// `UsageVisibilityPolicy` with the viewer's admin status. Non-admins always
-/// collapse to `granularity == OwnOnly`; `max_prior_cycles` is plan-wide and
-/// applies to admins and non-admins alike. Built by
-/// [`Workspace::resolve_usage_visibility`].
-#[derive(Clone, Copy, Debug, Default)]
-pub struct UsageVisibility {
-    pub granularity: UsageVisibilityGranularity,
-    pub max_prior_cycles: MaxPriorCycles,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub enum HostEnablementSetting {
-    Enforce,
-    #[default]
-    RespectUserSetting,
-}
-
 /// This struct is the rust representation of `Tier` from the GraphQL Schema.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Tier {
     pub name: String,
     pub description: String,
-    pub warp_ai_policy: Option<WarpAiPolicy>,
     pub workspace_size_policy: Option<WorkspaceSizePolicy>,
     pub shared_notebooks_policy: Option<SharedNotebooksPolicy>,
     pub shared_workflows_policy: Option<SharedWorkflowsPolicy>,
     pub session_sharing_policy: Option<SessionSharingPolicy>,
-    pub ai_autonomy_policy: Option<AIAutonomyPolicy>,
     pub telemetry_data_collection_policy: Option<TelemetryDataCollectionPolicy>,
     pub ugc_data_collection_policy: Option<UgcDataCollectionPolicy>,
     pub usage_based_pricing_policy: Option<UsageBasedPricingPolicy>,
-    pub codebase_context_policy: Option<CodebaseContextPolicy>,
-    pub byo_api_key_policy: Option<ByoApiKeyPolicy>,
     pub purchase_add_on_credits_policy: Option<PurchaseAddOnCreditsPolicy>,
     pub enterprise_pay_as_you_go_policy: Option<EnterprisePayAsYouGoPolicy>,
     pub enterprise_credits_auto_reload_policy: Option<EnterpriseCreditsAutoReloadPolicy>,
     pub multi_admin_policy: Option<MultiAdminPolicy>,
-    pub ambient_agents_policy: Option<AmbientAgentsPolicy>,
     pub usage_visibility_policy: Option<UsageVisibilityPolicy>,
 }
 
@@ -556,14 +378,6 @@ pub struct BillingCycleUsageData {
 }
 
 impl BillingMetadata {
-    /// Returns whether the current tier has a usage-based pricing policy that can be toggled.
-    pub fn is_usage_based_pricing_toggleable(&self) -> bool {
-        self.tier
-            .usage_based_pricing_policy
-            .as_ref()
-            .is_some_and(|policy| policy.toggleable)
-    }
-
     /**
      * Returns whether customer can upgrade to the Build plan based on their current tier.
      */
@@ -581,14 +395,6 @@ impl BillingMetadata {
             | CustomerType::SelfServe
             | CustomerType::Lightspeed => true,
         }
-    }
-
-    /**
-     * Returns whether customer can upgrade to the Build Max plan based on their current tier.
-     * Users on Build can upgrade to Build Max.
-     */
-    pub fn can_upgrade_to_build_max_plan(&self) -> bool {
-        self.can_upgrade_to_build_plan() || self.customer_type == CustomerType::Build
     }
 
     /**
@@ -633,138 +439,14 @@ impl BillingMetadata {
         BillingMetadata::is_stripe_paid_plan(self.customer_type)
     }
 
-    pub fn is_on_build_plan(&self) -> bool {
-        self.customer_type == CustomerType::Build
-    }
-
-    pub fn is_on_build_max_plan(&self) -> bool {
-        self.customer_type == CustomerType::BuildMax
-    }
-
-    pub fn is_on_build_business_plan(&self) -> bool {
-        self.customer_type == CustomerType::Business
-            && matches!(
-                self.service_agreements.first().map(|sa| &sa.type_),
-                Some(ServiceAgreementType::SelfServe)
-            )
-    }
-
-    pub fn is_on_legacy_business_plan(&self) -> bool {
-        self.customer_type == CustomerType::Business && !self.is_on_build_business_plan()
-    }
-
     pub fn is_enterprise_plan(&self) -> bool {
         self.customer_type == CustomerType::Enterprise
-    }
-
-    pub fn is_free_plan(&self) -> bool {
-        self.customer_type == CustomerType::Free
-    }
-
-    pub fn is_on_legacy_paid_plan(&self) -> bool {
-        match self.customer_type {
-            CustomerType::Prosumer
-            | CustomerType::Turbo
-            | CustomerType::Lightspeed
-            | CustomerType::SelfServe => true,
-            CustomerType::Business => self.is_on_legacy_business_plan(),
-            CustomerType::Free
-            | CustomerType::Legacy
-            | CustomerType::Enterprise
-            | CustomerType::Build
-            | CustomerType::BuildMax
-            | CustomerType::Unknown => false,
-        }
     }
 
     pub fn is_delinquent_due_to_payment_issue(&self) -> bool {
         self.delinquency_status == DelinquencyStatus::PastDue
             || self.delinquency_status == DelinquencyStatus::Unpaid
     }
-
-    // Whether the enterprise customer is our Stable Warp Enterprise team (internal team of Warpers).
-    pub fn is_warp_plan(&self) -> bool {
-        self.tier.name == "Warp Plan"
-    }
-
-    pub fn has_active_subscription(&self) -> bool {
-        if let Some(newest_service_agreement) = self.service_agreements.first() {
-            let not_expired = Utc::now() < newest_service_agreement.current_period_end.utc();
-            let not_delinquent = !self.is_delinquent_due_to_payment_issue();
-            not_expired && not_delinquent
-        } else {
-            false
-        }
-    }
-
-    pub fn is_byo_api_key_enabled(&self) -> bool {
-        self.tier
-            .byo_api_key_policy
-            .is_some_and(|policy| policy.enabled)
-    }
-
-    pub fn has_overages_used(&self) -> bool {
-        self.ai_overages
-            .as_ref()
-            .is_some_and(|ai_overages| ai_overages.current_monthly_requests_used > 0)
-    }
-
-    pub fn has_failed_addon_credit_auto_reload_status(&self) -> bool {
-        self.service_agreements
-            .first()
-            .and_then(|sa| sa.addon_credit_auto_reload_status)
-            .is_some_and(|status| matches!(status, AddonCreditAutoReloadStatus::Failed))
-    }
-
-    pub fn is_enterprise_pay_as_you_go_enabled(&self) -> bool {
-        self.customer_type == CustomerType::Enterprise
-            && self
-                .tier
-                .enterprise_pay_as_you_go_policy
-                .is_some_and(|policy| policy.enabled)
-    }
-
-    pub fn is_enterprise_auto_reload_enabled(&self) -> bool {
-        self.customer_type == CustomerType::Enterprise
-            && self
-                .tier
-                .enterprise_credits_auto_reload_policy
-                .is_some_and(|policy| policy.enabled)
-    }
-
-    pub fn is_purchase_add_on_credits_policy_enabled(&self) -> bool {
-        self.tier
-            .purchase_add_on_credits_policy
-            .is_some_and(|policy| policy.enabled)
-    }
-}
-
-#[cfg(test)]
-#[path = "workspace_tests.rs"]
-mod tests;
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct LlmHostSettings {
-    pub enabled: bool,
-    pub enablement_setting: HostEnablementSetting,
-    /// Full resource name of the GCP workload identity provider that Gemini Enterprise
-    /// (GEAP) credential minting exchanges Warp OIDC JWTs against. Only populated on the
-    /// `GeminiEnterprise` host entry; `None` for other hosts and for workspace caches
-    /// written before this field existed.
-    #[serde(default)]
-    pub gcp_audience: Option<String>,
-    /// Email of the GCP service account that Gemini Enterprise credential minting
-    /// impersonates after the STS exchange. `None` (or empty) means the federated token
-    /// is used directly.
-    #[serde(default)]
-    pub gcp_sa_email: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct LlmSettings {
-    pub enabled: bool,
-    #[serde(default)]
-    pub host_configs: std::collections::HashMap<LLMModelHost, LlmHostSettings>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -785,82 +467,6 @@ pub struct UgcCollectionSettings {
     pub setting: UgcCollectionEnablementSetting,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub enum AdminEnablementSetting {
-    Disable,
-    Enable,
-    #[default]
-    RespectUserSetting,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct CloudConversationStorageSettings {
-    pub setting: AdminEnablementSetting,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct AiPermissionsSettings {
-    pub allow_ai_in_remote_sessions: bool,
-    #[serde(with = "serde_regex")]
-    pub remote_session_regex_list: Vec<Regex>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct AiAutonomySettings {
-    pub apply_code_diffs_setting: Option<ActionPermission>,
-    pub read_files_setting: Option<ActionPermission>,
-    pub read_files_allowlist: Option<Vec<PathBuf>>,
-    pub execute_commands_setting: Option<ActionPermission>,
-    pub execute_commands_allowlist: Option<Vec<AgentModeCommandExecutionPredicate>>,
-    pub execute_commands_denylist: Option<Vec<AgentModeCommandExecutionPredicate>>,
-    pub write_to_pty_setting: Option<WriteToPtyPermission>,
-    pub computer_use_setting: Option<ComputerUsePermission>,
-}
-
-impl AiAutonomySettings {
-    pub fn has_any_overrides(&self) -> bool {
-        self.apply_code_diffs_setting.is_some()
-            || self.read_files_setting.is_some()
-            || self.read_files_allowlist.is_some()
-            || self.execute_commands_setting.is_some()
-            || self.execute_commands_allowlist.is_some()
-            || self.execute_commands_denylist.is_some()
-            || self.write_to_pty_setting.is_some()
-            || self.computer_use_setting.is_some()
-    }
-
-    pub fn has_override_for_code_diffs(&self) -> bool {
-        self.apply_code_diffs_setting.is_some()
-    }
-
-    pub fn has_override_for_read_files(&self) -> bool {
-        self.read_files_setting.is_some()
-    }
-
-    pub fn has_override_for_read_files_allowlist(&self) -> bool {
-        self.read_files_allowlist.is_some()
-    }
-
-    pub fn has_override_for_execute_commands(&self) -> bool {
-        self.execute_commands_setting.is_some()
-    }
-
-    pub fn has_override_for_execute_commands_allowlist(&self) -> bool {
-        self.execute_commands_allowlist.is_some()
-    }
-
-    pub fn has_override_for_execute_commands_denylist(&self) -> bool {
-        self.execute_commands_denylist.is_some()
-    }
-
-    pub fn has_override_for_write_to_pty(&self) -> bool {
-        self.write_to_pty_setting.is_some()
-    }
-
-    pub fn has_override_for_computer_use(&self) -> bool {
-        self.computer_use_setting.is_some()
-    }
-}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct LinkSharingSettings {
     pub anyone_with_link_sharing_enabled: bool,
@@ -894,35 +500,13 @@ pub struct AddonCreditsSettings {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct CodebaseContextSettings {
-    pub setting: AdminEnablementSetting,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct SandboxedAgentSettings {
-    pub execute_commands_denylist: Option<Vec<AgentModeCommandExecutionPredicate>>,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct WorkspaceSettings {
-    pub llm_settings: LlmSettings,
     pub telemetry_settings: TelemetrySettings,
     pub ugc_collection_settings: UgcCollectionSettings,
-    pub cloud_conversation_storage_settings: CloudConversationStorageSettings,
     pub link_sharing_settings: LinkSharingSettings,
     pub secret_redaction_settings: SecretRedactionSettings,
-    pub ai_permissions_settings: AiPermissionsSettings,
-    pub ai_autonomy_settings: AiAutonomySettings,
     pub is_invite_link_enabled: bool,
     pub is_discoverable: bool,
     pub usage_based_pricing_settings: UsageBasedPricingSettings,
     pub addon_credits_settings: AddonCreditsSettings,
-    pub codebase_context_settings: CodebaseContextSettings,
-    pub sandboxed_agent_settings: Option<SandboxedAgentSettings>,
-    /// The team-level agent attribution setting. When `Enable` or `Disable`, the
-    /// user toggle is locked. When `RespectUserSetting` (or absent), the user can choose.
-    #[serde(default)]
-    pub enable_warp_attribution: AdminEnablementSetting,
-    #[serde(default)]
-    pub default_host_slug: Option<String>,
 }

@@ -1,6 +1,7 @@
 use std::cmp::max;
 
 pub use block_list_element::GridType;
+pub use history::{History, HistoryEntry, HistoryEvent, ShellHost};
 use model::alt_screen::AltScreen;
 use model::blocks::BlockList;
 use model::index::Side;
@@ -8,9 +9,6 @@ pub use model::terminal_model::TerminalModel;
 use ordered_float::Float;
 use pathfinder_geometry::vector::vec2f;
 use serde::{Deserialize, Serialize};
-mod package_installers;
-pub(crate) use history::UpArrowHistoryConfig;
-pub use history::{History, HistoryEntry, HistoryEvent, ShellHost};
 pub use view::{Event, TerminalView};
 pub use warp_terminal::shell::{self, ShellLaunchData};
 use warpui::geometry::vector::Vector2F;
@@ -31,11 +29,8 @@ pub mod block_list_viewport;
 pub mod blockgrid_element;
 mod blockgrid_renderer;
 mod bootstrap;
-mod buy_credits_banner;
 pub mod color;
-mod command_corrections_denylist;
 pub mod dynamic_enum_suggestions;
-pub mod enable_auto_reload_modal;
 pub mod event;
 pub mod event_listener;
 pub mod find;
@@ -45,7 +40,6 @@ pub mod grid_renderer;
 pub mod grid_size_util;
 pub mod history;
 pub mod input;
-pub mod keys;
 pub mod keys_settings;
 pub mod ligature_settings;
 mod line_editor_status;
@@ -59,7 +53,6 @@ pub mod mock_terminal_manager;
 pub mod model;
 pub mod model_events;
 pub mod platform;
-pub mod profile_model_selector;
 pub mod prompt;
 pub mod prompt_render_helper;
 pub mod recorder;
@@ -73,7 +66,6 @@ pub mod settings;
 mod share_block_modal;
 pub mod shared_session;
 mod shell_launch_state;
-pub mod universal_developer_input;
 
 pub mod ssh;
 pub mod terminal_manager;
@@ -85,10 +77,6 @@ mod writeable_pty;
 #[cfg(windows)]
 pub mod wsl;
 
-pub mod cli_agent;
-pub use cli_agent::CLIAgent;
-pub(crate) mod cli_agent_sessions;
-
 pub use block_list_settings::*;
 pub use mock_terminal_manager::MockTerminalManager;
 use model_events::{ModelEvent, ModelEventDispatcher};
@@ -96,10 +84,7 @@ pub use secret_regex_updater::CustomSecretRegexUpdater;
 pub use share_block_modal::{ShareBlockModal, ShareBlockModalEvent, ShareBlockType};
 pub use shell_launch_state::ShellLaunchState;
 pub use terminal_manager::TerminalManager;
-pub use view::{
-    CANCEL_COMMAND_KEYBINDING, TOGGLE_AUTOEXECUTE_MODE_KEYBINDING,
-    TOGGLE_HIDE_CLI_RESPONSES_KEYBINDING, TOGGLE_QUEUE_NEXT_PROMPT_KEYBINDING,
-};
+pub use view::CANCEL_COMMAND_KEYBINDING;
 
 /// Minimum number of visible lines.
 const MIN_ROWS: usize = 1;

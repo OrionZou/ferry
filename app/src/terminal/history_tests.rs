@@ -11,14 +11,8 @@ use warp_core::command::ExitCode;
 use warpui::{App, ModelHandle};
 
 use super::{HistoryEntry, HistoryEvent, PersistedCommand, ShellHost};
-use crate::ai::agent::conversation::AIConversationId;
-use crate::terminal::model::block::{
-    AgentInteractionMetadata, SerializedAIMetadata, SerializedBlock,
-};
-use crate::terminal::model::bootstrap::BootstrapStage;
 use crate::terminal::model::session::command_executor::testing::TestCommandExecutor;
 use crate::terminal::model::session::{BootstrapSessionType, Session, SessionId, SessionInfo};
-use crate::terminal::model::test_utils::TestBlockBuilder;
 use crate::terminal::shell::ShellType;
 use crate::terminal::History;
 use crate::test_util::{Stub, VirtualFS};
@@ -73,7 +67,6 @@ impl HistoryEntry {
             completed_ts: None,
             git_head: None,
             shell_host: None,
-            is_agent_executed: false,
             is_for_restored_block: false,
         }
     }
@@ -94,80 +87,9 @@ impl HistoryEntry {
             completed_ts: None,
             git_head: None,
             shell_host: None,
-            is_agent_executed: false,
             is_for_restored_block: false,
         }
     }
-}
-
-#[test]
-fn history_entry_for_restored_block_preserves_agent_execution() {
-    let mut block = TestBlockBuilder::new()
-        .with_bootstrap_stage(BootstrapStage::RestoreBlocks)
-        .build();
-    block.set_agent_interaction_mode_for_requested_command(
-        String::from("action-id").into(),
-        None,
-        AIConversationId::new(),
-    );
-
-    let entry = HistoryEntry::for_restored_block("ls".to_string(), &block);
-
-    assert!(entry.is_agent_executed);
-}
-
-#[test]
-fn history_entry_for_restored_block_does_not_treat_all_agent_interactions_as_agent_execution() {
-    let mut block = TestBlockBuilder::new()
-        .with_bootstrap_stage(BootstrapStage::RestoreBlocks)
-        .build();
-    block.set_agent_interaction_mode(AgentInteractionMetadata::new(
-        None,
-        AIConversationId::new(),
-        None,
-        None,
-        false,
-        false,
-    ));
-
-    let entry = HistoryEntry::for_restored_block("ls".to_string(), &block);
-
-    assert!(!entry.is_agent_executed);
-}
-
-#[test]
-fn history_entry_for_completed_block_preserves_agent_execution() {
-    let ai_metadata = serde_json::to_string(&SerializedAIMetadata::from(
-        AgentInteractionMetadata::new_hidden(
-            String::from("action-id").into(),
-            AIConversationId::new(),
-        ),
-    ))
-    .unwrap();
-    let block = SerializedBlock {
-        ai_metadata: Some(ai_metadata),
-        ..SerializedBlock::new_for_test("ls".as_bytes().to_vec(), vec![])
-    };
-
-    let entry = HistoryEntry::for_completed_block("ls".to_string(), &block);
-
-    assert!(entry.is_agent_executed);
-}
-
-#[test]
-fn history_entry_for_completed_block_does_not_treat_all_agent_interactions_as_agent_execution() {
-    let ai_metadata = serde_json::to_string(&SerializedAIMetadata::from(
-        AgentInteractionMetadata::new(None, AIConversationId::new(), None, None, false, false),
-    ))
-    .unwrap();
-    let block = SerializedBlock {
-        ai_metadata: Some(ai_metadata),
-        ..SerializedBlock::new_for_test("ls".as_bytes().to_vec(), vec![])
-    };
-
-    let entry = HistoryEntry::for_completed_block("ls".to_string(), &block);
-
-    assert!(!entry.is_agent_executed);
 }
 
 /// Initializes history for testing
@@ -821,7 +743,6 @@ fn append_command_with_rich_history_data() {
                         exit_code: Some(ExitCode::from(0)),
                         git_head: None,
                         shell_host: None,
-                        is_agent_executed: false,
                         is_for_restored_block: false,
                     },
                     HistoryEntry {
@@ -835,7 +756,6 @@ fn append_command_with_rich_history_data() {
                         exit_code: Some(ExitCode::from(0)),
                         git_head: None,
                         shell_host: None,
-                        is_agent_executed: false,
                         is_for_restored_block: false,
                     },
                 ],
@@ -858,7 +778,6 @@ fn append_command_with_rich_history_data() {
                         exit_code: Some(ExitCode::from(0)),
                         git_head: Some(String::from("foobar")),
                         shell_host: Some(shell_host.clone()),
-                        is_agent_executed: false,
                         is_for_restored_block: false,
                     },
                     &HistoryEntry {
@@ -872,7 +791,6 @@ fn append_command_with_rich_history_data() {
                         exit_code: Some(ExitCode::from(0)),
                         git_head: None,
                         shell_host: None,
-                        is_agent_executed: false,
                         is_for_restored_block: false,
                     },
                     &HistoryEntry {
@@ -886,7 +804,6 @@ fn append_command_with_rich_history_data() {
                         exit_code: Some(ExitCode::from(0)),
                         git_head: None,
                         shell_host: None,
-                        is_agent_executed: false,
                         is_for_restored_block: false,
                     },
                 ]
@@ -948,7 +865,6 @@ fn append_restored_command_doesnt_overwrite_rich_history() {
                     exit_code: Some(ExitCode::from(0)),
                     git_head: None,
                     shell_host: None,
-                    is_agent_executed: false,
                     is_for_restored_block: true,
                 }],
             );
@@ -970,7 +886,6 @@ fn append_restored_command_doesnt_overwrite_rich_history() {
                         exit_code: Some(ExitCode::from(0)),
                         git_head: None,
                         shell_host: None,
-                        is_agent_executed: false,
                         is_for_restored_block: true,
                     },
                 ]
@@ -1018,4 +933,41 @@ fn is_appendable_vs_is_queryable() {
             assert!(history.is_queryable(&session_id));
         });
     });
+}
+
+/// History rows written by builds that still had AI features may be flagged as run by an AI
+/// agent. Those were never offered as the user's own history and must not be loaded.
+#[test]
+fn persisted_agent_executed_commands_are_not_loaded() {
+    let shell_host = ShellHost {
+        shell_type: ShellType::Bash,
+        user: String::from("local:user"),
+        hostname: String::from("local:host"),
+    };
+    let persisted_command = |id, command: &str, is_agent_executed| PersistedCommand {
+        id,
+        command: command.to_owned(),
+        exit_code: Some(ExitCode::from(0)),
+        start_ts: None,
+        completed_ts: None,
+        pwd: None,
+        shell_host: Some(shell_host.clone()),
+        session_id: None,
+        git_branch: None,
+        workflow_id: None,
+        workflow_command: None,
+        is_agent_executed,
+    };
+
+    let history = History::new(vec![
+        persisted_command(0, "ls", false),
+        persisted_command(1, "rm -rf build", true),
+    ]);
+
+    let summaries = history
+        .persisted_commands_summary
+        .get(&shell_host)
+        .expect("commands for the shell host should be loaded");
+    assert!(summaries.contains_key("ls"));
+    assert!(!summaries.contains_key("rm -rf build"));
 }

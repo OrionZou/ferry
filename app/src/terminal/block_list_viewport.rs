@@ -25,9 +25,7 @@ use super::{
     height_in_range_approx, heights_approx_gt, heights_approx_gte, heights_approx_lt,
     heights_approx_lte, SizeInfo, HEIGHT_FUDGE_FACTOR_LINES,
 };
-use crate::ai::blocklist::agent_view::{AgentViewDisplayMode, AgentViewState};
 use crate::terminal::input::inline_menu::InlineMenuPositioner;
-use crate::terminal::model::blocks::RichContentItem;
 use crate::terminal::model::index::Point as IndexPoint;
 
 /// Wraps a scroll position for the purposes of centralizing update logic.
@@ -105,12 +103,7 @@ impl ScrollLines {
                 //
                 // Otherwise we want to use scroll bottom so that the block that is growing
                 // above you doesn't make you lose your position when you are scrolled down.
-                if is_long_running
-                    && scroll_top
-                        < active_block
-                            .height(block_list.agent_view_state())
-                            .into_lines()
-                {
+                if is_long_running && scroll_top < active_block.height().into_lines() {
                     ScrollLines::ScrollTop(scroll_top)
                 } else {
                     ScrollLines::ScrollBottom(
@@ -177,11 +170,6 @@ pub enum FindMatchScrollLocation {
         /// `BlockSection` describing the relative position of the match within the block.
         section: BlockSection,
     },
-    /// For matches occurring in rich content views.
-    RichContent {
-        /// The total index of the rich content item in the blocklist sumtree.
-        index: TotalIndex,
-    },
 }
 
 /// An enum of all possible scroll position updates, useful for centralizing
@@ -230,10 +218,6 @@ pub enum ScrollPositionUpdate {
     },
     ScrollToTopOfRichContent {
         index: TotalIndex,
-    },
-    AfterEnterAgentView,
-    AfterExitAgentView {
-        saved_position: ScrollPosition,
     },
 }
 
@@ -344,7 +328,6 @@ pub struct ViewportIter<'a> {
 
     /// The current input mode.
     input_mode: InputMode,
-    agent_view_state: &'a AgentViewState,
 
     /// The y-offset of the current block in lines from the viewport origin.
     top_of_current_block: Lines,
@@ -393,15 +376,6 @@ pub struct ViewportIterItem {
     pub top_of_current_block: Lines,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum AutoscrollBehavior {
-    /// Always autoscroll when an action completes.
-    Always,
-    /// When an action completes, only autoscroll if the scroll position is at the end of
-    /// the blocklist.
-    WhenScrolledToEnd,
-}
-
 /// This struct encapsulates all the data we need to do a viewport calculation.
 /// Callers should not hold onto this state for long periods (and it will be
 /// hard to in any case because of the lifetime params). Specifically the usage
@@ -429,8 +403,6 @@ pub struct ViewportState<'a> {
     input_size: Vector2F,
 
     /// Autoscroll behavior for rich content blocks.
-    rich_block_autoscroll_behavior: AutoscrollBehavior,
-
     inline_menu_positioner: ModelHandle<InlineMenuPositioner>,
 }
 
@@ -446,7 +418,6 @@ impl<'a> ViewportState<'a> {
         horizontal_clipped_scroll_state: ClippedScrollStateHandle,
         blocklist_element_size: Vector2F,
         input_size: Vector2F,
-        rich_block_autoscroll_behavior: AutoscrollBehavior,
         inline_menu_positioner: ModelHandle<InlineMenuPositioner>,
     ) -> Self {
         Self {
@@ -459,7 +430,6 @@ impl<'a> ViewportState<'a> {
             visible_items,
             blocklist_element_size,
             input_size,
-            rich_block_autoscroll_behavior,
             inline_menu_positioner,
         }
     }
@@ -510,7 +480,6 @@ impl<'a> ViewportState<'a> {
                 ViewportIter {
                     block_heights_iter: Box::new(cursor),
                     input_mode: self.input_mode,
-                    agent_view_state: self.block_list.agent_view_state(),
                     top_of_current_block: top_of_block,
                     bottom_offset,
                     start_block_index: block_index,
@@ -530,7 +499,6 @@ impl<'a> ViewportState<'a> {
                 ViewportIter {
                     block_heights_iter: Box::new(cursor.rev()),
                     input_mode: self.input_mode,
-                    agent_view_state: self.block_list.agent_view_state(),
                     top_of_current_block: top_of_block,
                     bottom_offset,
                     start_block_index: block_index,
@@ -693,11 +661,9 @@ impl<'a> ViewportState<'a> {
                 {
                     Some(height) => Some(height.into_lines()),
                     None => index.and_then(|last_index| {
-                        self.block_list.block_at(last_index).map(|block| {
-                            block
-                                .height(self.block_list.agent_view_state())
-                                .into_lines()
-                        })
+                        self.block_list
+                            .block_at(last_index)
+                            .map(|block| block.height().into_lines())
                     }),
                 };
 
@@ -763,18 +729,6 @@ impl<'a> ViewportState<'a> {
             // as we would when a command is executed (i.e. scroll to end).
             ScrollPositionUpdate::AfterRichBlockInserted
             | ScrollPositionUpdate::AfterRichBlockUpdated => {
-                // If the user has scrolled to some fixed position, check the autoscroll behavior
-                // before overriding it and scrolling to the end.
-                if self.rich_block_autoscroll_behavior != AutoscrollBehavior::Always
-                    && matches!(
-                        self.scroll_position,
-                        ScrollPosition::FixedAtPosition { .. }
-                            | ScrollPosition::FixedWithinLongRunningBlock { .. }
-                    )
-                {
-                    return self.scroll_position;
-                }
-
                 self.scroll_position_after_command_execution(app)
             }
             ScrollPositionUpdate::AfterKeydownOnTerminal
@@ -848,7 +802,7 @@ impl<'a> ViewportState<'a> {
             ScrollPositionUpdate::AfterHome => ScrollPosition::FixedAtPosition {
                 scroll_lines: self.scroll_lines_from_scroll_top(Lines::zero()),
             },
-            ScrollPositionUpdate::AfterEnd | ScrollPositionUpdate::AfterEnterAgentView => {
+            ScrollPositionUpdate::AfterEnd => {
                 if matches!(
                     self.input_mode,
                     InputMode::PinnedToBottom | InputMode::Waterfall
@@ -893,7 +847,6 @@ impl<'a> ViewportState<'a> {
                     scroll_lines: self.scroll_lines_from_scroll_top(scroll_top),
                 }
             }
-            ScrollPositionUpdate::AfterExitAgentView { saved_position } => saved_position,
         }
     }
 
@@ -1065,79 +1018,48 @@ impl<'a> ViewportState<'a> {
         let viewport_height = self.content_element_height_lines();
         let current_scroll_bottom = current_scroll_top + viewport_height;
 
-        let mut new_scroll_top = match find_match_location {
-            FindMatchScrollLocation::Block {
-                block_index,
-                section,
-            } => {
-                let block_section_offset = self
-                    .block_list
-                    .block_at(block_index)
-                    .map(|block| block.block_section_offset_from_top(section))
-                    .unwrap_or(Lines::zero());
-                let match_position =
-                    self.top_of_block_in_lines(block_index) + block_section_offset.into_lines();
-                let buffer = {
-                    // This is used as a row offset from the top/bottom of the view in order to ensure that
-                    // the match is fully visible, not hidden by the find bar or snackbar.
-                    const SCROLL_OFFSET: Lines = Lines::new(5.0);
+        let FindMatchScrollLocation::Block {
+            block_index,
+            section,
+        } = find_match_location;
+        let mut new_scroll_top = {
+            let block_section_offset = self
+                .block_list
+                .block_at(block_index)
+                .map(|block| block.block_section_offset_from_top(section))
+                .unwrap_or(Lines::zero());
+            let match_position =
+                self.top_of_block_in_lines(block_index) + block_section_offset.into_lines();
+            let buffer = {
+                // This is used as a row offset from the top/bottom of the view in order to ensure that
+                // the match is fully visible, not hidden by the find bar or snackbar.
+                const SCROLL_OFFSET: Lines = Lines::new(5.0);
 
-                    if SCROLL_OFFSET < viewport_height {
-                        SCROLL_OFFSET
-                    } else {
-                        Lines::zero()
-                    }
+                if SCROLL_OFFSET < viewport_height {
+                    SCROLL_OFFSET
+                } else {
+                    Lines::zero()
+                }
+            };
+
+            // If the match position is above the viewport, scroll up until the match
+            // is at the bottom of the viewport (with some buffer from the bottom).
+            if match_position < current_scroll_top + buffer {
+                match_position - viewport_height + buffer
+            } else if match_position > current_scroll_bottom - buffer {
+                // Otherwise, if the match position is below the viewport, scroll down until the
+                // match is at the top of the viewport (with some buffer from the top).
+                // We calculate the bottom of the viewport by adding the height of the viewport to
+                // the current top scroll position, subtracting a buffer to ensure the match is fully visible.
+                match_position - buffer
+            } else {
+                // The match is in view so just set the current scroll position to unmovable.
+                // A new finished block will set scroll_position to FixedToBottom, scrolling away from the focused match.
+                // An active, running block doesn't change scroll_position, so the focused match will always remain in view
+                // if it is in an active, running block.
+                return ScrollPosition::FixedAtPosition {
+                    scroll_lines: self.scroll_lines_from_scroll_top(current_scroll_top),
                 };
-
-                // If the match position is above the viewport, scroll up until the match
-                // is at the bottom of the viewport (with some buffer from the bottom).
-                if match_position < current_scroll_top + buffer {
-                    match_position - viewport_height + buffer
-                } else if match_position > current_scroll_bottom - buffer {
-                    // Otherwise, if the match position is below the viewport, scroll down until the
-                    // match is at the top of the viewport (with some buffer from the top).
-                    // We calculate the bottom of the viewport by adding the height of the viewport to
-                    // the current top scroll position, subtracting a buffer to ensure the match is fully visible.
-                    match_position - buffer
-                } else {
-                    // The match is in view so just set the current scroll position to unmovable.
-                    // A new finished block will set scroll_position to FixedToBottom, scrolling away from the focused match.
-                    // An active, running block doesn't change scroll_position, so the focused match will always remain in view
-                    // if it is in an active, running block.
-                    return ScrollPosition::FixedAtPosition {
-                        scroll_lines: self.scroll_lines_from_scroll_top(current_scroll_top),
-                    };
-                }
-            }
-            FindMatchScrollLocation::RichContent { index } => {
-                // Scrolls to the rich content block containing the match, but does not yet support
-                // scrolling to the exact match location since rich content UI is not laid out along
-                // sum tree `Line`s.
-                //
-                // As a result, we determine a scroll position relative to the top or bottom of the rich
-                // content block depending on which direction we need to scroll to make the match visible.
-                let (rich_content_top, rich_content_bottom) =
-                    self.rich_content_scroll_bounds(index);
-
-                if (rich_content_top >= current_scroll_top
-                    && rich_content_bottom <= current_scroll_bottom)
-                    || (rich_content_top <= current_scroll_top
-                        && rich_content_bottom >= current_scroll_bottom)
-                {
-                    // If the AI block is either completely in view or is larger than the viewport
-                    // and spans the entire viewport, fix the scroll position.
-                    return ScrollPosition::FixedAtPosition {
-                        scroll_lines: self.scroll_lines_from_scroll_top(current_scroll_top),
-                    };
-                } else if rich_content_top < current_scroll_top {
-                    // If the AI block is above the viewport, scroll such that the block is at the
-                    // bottom of the viewport.
-                    rich_content_bottom - viewport_height
-                } else {
-                    // Else, the block must be below the viewport, scroll such that the block is at
-                    // the top of the viewport.
-                    rich_content_top
-                }
             }
         };
 
@@ -1550,9 +1472,7 @@ impl<'a> ViewportState<'a> {
         let block_height = self
             .block_list
             .block_at(block_index)
-            .map_or(Lines::zero(), |b| {
-                b.height(self.block_list.agent_view_state())
-            });
+            .map_or(Lines::zero(), |b| b.height());
         top_of_block + block_height
     }
 
@@ -2014,41 +1934,11 @@ impl Iterator for ViewportIter<'_> {
                 }
             }
 
-            match item {
-                BlockHeightItem::RichContent(RichContentItem {
-                    agent_view_conversation_id: fullscreen_agent_view_conversation_id,
-                    ..
-                }) => match self.agent_view_state {
-                    AgentViewState::Active {
-                        conversation_id,
-                        display_mode: AgentViewDisplayMode::FullScreen,
-                        ..
-                    } => {
-                        // If currently in a fullscreen agent view, only return this item if its
-                        // conversation id matches that of the active agent view.
-                        if fullscreen_agent_view_conversation_id
-                            .is_some_and(|id| id == *conversation_id)
-                        {
-                            return next;
-                        }
-                    }
-                    AgentViewState::Active {
-                        display_mode: AgentViewDisplayMode::Inline,
-                        ..
-                    }
-                    | AgentViewState::Inactive => {
-                        // If not in a fullscreen agent view, return the item only if it 'belongs'
-                        // to the terminal mode (represented as no `ai_conversation_id`).
-                        if fullscreen_agent_view_conversation_id.is_none() {
-                            return next;
-                        }
-                    }
-                },
-                _ => {
-                    if !FeatureFlag::AgentView.is_enabled() || block_height.as_f64() > 0. {
-                        return next;
-                    }
-                }
+            if matches!(item, BlockHeightItem::RichContent(_))
+                || !FeatureFlag::AgentView.is_enabled()
+                || block_height.as_f64() > 0.
+            {
+                return next;
             }
         }
     }

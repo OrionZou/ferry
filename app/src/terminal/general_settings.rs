@@ -1,10 +1,92 @@
 use std::collections::HashSet;
+use std::path::Path;
 
-use warp_core::settings::macros::define_settings_group;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+use settings_value::SettingsValue;
+use strum_macros::EnumIter;
+use warp_core::features::FeatureFlag;
+use warp_core::settings::macros::{define_settings_group, implement_setting_for_enum};
 use warp_core::settings::{RespectUserSyncSetting, SupportedPlatforms, SyncToCloud};
+use warpui::{AppContext, SingletonEntity};
 
 use crate::banner::BannerState;
 use crate::resource_center::Tip;
+use crate::tab_configs::TabConfig;
+use crate::user_config::WarpConfig;
+
+/// The default mode for new terminal sessions.
+#[derive(Default, Debug, Serialize, PartialEq, Copy, Clone, EnumIter, schemars::JsonSchema)]
+#[schemars(
+    description = "Default mode for new sessions.",
+    rename_all = "snake_case"
+)]
+pub enum DefaultSessionMode {
+    /// New sessions start in the terminal mode (default).
+    #[default]
+    Terminal,
+    /// New sessions open a user-defined tab config.
+    /// The specific config is identified by the companion `default_tab_config_path` setting.
+    TabConfig,
+    /// New sessions open in a local Docker sandbox.
+    /// Requires the `LocalDockerSandbox` feature flag; falls back to `Terminal` when disabled.
+    DockerSandbox,
+}
+
+impl<'de> Deserialize<'de> for DefaultSessionMode {
+    /// Older builds could store modes that no longer exist (`Agent`, `CloudAgent`). Any value
+    /// that isn't a current mode loads as [`DefaultSessionMode::Terminal`] instead of failing.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        Ok(match name.as_str() {
+            "TabConfig" => DefaultSessionMode::TabConfig,
+            "DockerSandbox" => DefaultSessionMode::DockerSandbox,
+            _ => DefaultSessionMode::Terminal,
+        })
+    }
+}
+
+impl SettingsValue for DefaultSessionMode {
+    fn to_file_value(&self) -> Value {
+        let name = match self {
+            DefaultSessionMode::Terminal => "terminal",
+            DefaultSessionMode::TabConfig => "tab_config",
+            DefaultSessionMode::DockerSandbox => "docker_sandbox",
+        };
+        Value::String(name.to_owned())
+    }
+
+    /// Like the serde path, maps modes removed from this build (`agent`, `cloud_agent`) and any
+    /// other unrecognized name to [`DefaultSessionMode::Terminal`].
+    fn from_file_value(value: &Value) -> Option<Self> {
+        Some(match value.as_str()? {
+            "tab_config" => DefaultSessionMode::TabConfig,
+            "docker_sandbox" => DefaultSessionMode::DockerSandbox,
+            _ => DefaultSessionMode::Terminal,
+        })
+    }
+}
+
+implement_setting_for_enum!(
+    DefaultSessionMode,
+    GeneralSettings,
+    SupportedPlatforms::ALL,
+    SyncToCloud::Globally(RespectUserSyncSetting::Yes),
+    private: false,
+    toml_path: "general.default_session_mode",
+    description: "The default mode for new terminal sessions.",
+);
+
+impl DefaultSessionMode {
+    /// Display name for the settings dropdown.
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            DefaultSessionMode::Terminal => "Terminal",
+            DefaultSessionMode::TabConfig => "Tab Config",
+            DefaultSessionMode::DockerSandbox => "Local Docker Sandbox",
+        }
+    }
+}
 
 define_settings_group!(GeneralSettings, settings: [
     show_warning_before_quitting: ShowWarningBeforeQuitting {
@@ -84,20 +166,6 @@ define_settings_group!(GeneralSettings, settings: [
         sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
         private: true,
     },
-    agent_mode_onboarding_block_shown: AgentModeOnboardingBlockShown {
-        type: bool,
-        default: false,
-        supported_platforms: SupportedPlatforms::ALL,
-        sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
-        private: true,
-    },
-    telemetry_banner_dismissed: TelemetryBannerDismissed {
-        type: bool,
-        default: false,
-        supported_platforms: SupportedPlatforms::ALL,
-        sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
-        private: true,
-    },
     user_default_shell_unsupported_banner_state: UserDefaultShellUnsupportedBannerState {
         type: BannerState,
         default: BannerState::default(),
@@ -150,22 +218,6 @@ define_settings_group!(GeneralSettings, settings: [
         sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::No),
         private: true,
     },
-    anonymous_user_ai_sign_up_banner_shown: AnonymousUserAISignUpBannerShown {
-        type: bool,
-        default: false,
-        supported_platforms: SupportedPlatforms::ALL,
-        sync_to_cloud: SyncToCloud::Never,
-        private: true,
-    },
-    auto_open_code_review_pane_on_first_agent_change: AutoOpenCodeReviewPaneOnFirstAgentChange {
-        type: bool,
-        default: false,
-        supported_platforms: SupportedPlatforms::ALL,
-        sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
-        private: false,
-        toml_path: "code.editor.auto_open_code_review_pane_on_first_agent_change",
-        description: "Whether to automatically open the code review pane when the agent makes its first change.",
-    },
     bonus_grants_shown: BonusGrantsShown {
         type: HashSet<String>,
         default: HashSet::new(),
@@ -173,4 +225,60 @@ define_settings_group!(GeneralSettings, settings: [
         sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
         private: true,
     },
+    // The raw stored default mode for new sessions. Use `default_session_mode()` to retrieve the
+    // effective value.
+    default_session_mode_internal: DefaultSessionMode,
+    // The file path of the tab config used when default_session_mode_internal is TabConfig.
+    // Only read when mode is TabConfig; ignored for all other modes.
+    // Machine-local (tab config paths vary per machine), so never synced to cloud.
+    default_tab_config_path: DefaultTabConfigPath {
+        type: String,
+        default: String::new(),
+        supported_platforms: SupportedPlatforms::ALL,
+        sync_to_cloud: SyncToCloud::Never,
+        private: false,
+        toml_path: "general.default_tab_config_path",
+    },
 ]);
+
+impl GeneralSettings {
+    pub fn default_session_mode(&self) -> DefaultSessionMode {
+        let mode = self.default_session_mode_internal;
+        match mode {
+            DefaultSessionMode::Terminal | DefaultSessionMode::TabConfig => mode,
+            // DockerSandbox is gated on its feature flag; fall back to Terminal
+            // when disabled so a stale stored value doesn't wedge the user.
+            DefaultSessionMode::DockerSandbox => {
+                if FeatureFlag::LocalDockerSandbox.is_enabled() {
+                    mode
+                } else {
+                    DefaultSessionMode::Terminal
+                }
+            }
+        }
+    }
+
+    /// Returns the stored default tab config path (only meaningful when mode is `TabConfig`).
+    pub fn default_tab_config_path(&self) -> &str {
+        &self.default_tab_config_path
+    }
+
+    /// Looks up the `TabConfig` matching the stored `default_tab_config_path`.
+    /// Returns `None` if the path is empty or no loaded config matches.
+    pub fn resolved_default_tab_config(&self, app: &AppContext) -> Option<TabConfig> {
+        let path_str = self.default_tab_config_path.as_str();
+        if path_str.is_empty() {
+            return None;
+        }
+        let path = Path::new(path_str);
+        WarpConfig::as_ref(app)
+            .tab_configs()
+            .iter()
+            .find(|config| config.source_path.as_deref().is_some_and(|p| p == path))
+            .cloned()
+    }
+}
+
+#[cfg(test)]
+#[path = "general_settings_tests.rs"]
+mod tests;

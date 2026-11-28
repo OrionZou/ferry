@@ -9,7 +9,6 @@ use warp_core::telemetry::{EnablementState, TelemetryEvent, TelemetryEventDesc};
 
 use crate::code_review::diff_state::{BackendOrigin, DiffMode, DiffOperation};
 use crate::features::FeatureFlag;
-use crate::server::telemetry::CLIAgentType;
 use crate::view_components::find::FindDirection;
 
 /// Identifies which git button the user clicked in the code review header.
@@ -91,8 +90,6 @@ pub enum CodeReviewPaneEntrypoint {
     PaneHeader,
     // Opened via the code mode v2 right panel button
     RightPanel,
-    /// Opened via the CLI agent view footer (e.g., Claude Code).
-    CLIAgentView,
     /// Opened via other means (unknown entry point).
     #[default]
     Other,
@@ -110,7 +107,6 @@ impl Display for CodeReviewPaneEntrypoint {
             Self::CodeDiffHeader => write!(f, "agent_mode_diff_header"),
             Self::PaneHeader => write!(f, "pane_header"),
             Self::RightPanel => write!(f, "right_panel"),
-            Self::CLIAgentView => write!(f, "cli_agent_view"),
             Self::Other => write!(f, "other"),
         }
     }
@@ -137,8 +133,6 @@ pub enum CodeReviewTelemetryEvent {
         is_local: Option<bool>,
         entrypoint: CodeReviewPaneEntrypoint,
         is_code_mode_v2: bool,
-        /// The CLI agent type if opened from a CLI agent footer (e.g., Claude Code).
-        cli_agent: Option<CLIAgentType>,
     },
     /// Emitted when a user clicks the revert hunk button.
     RevertHunkClicked { is_local: Option<bool> },
@@ -207,21 +201,6 @@ pub enum CodeReviewTelemetryEvent {
         /// Direction of navigation.
         direction: FindDirection,
     },
-    /// Emitted when one or more comments are resolved.
-    CommentResolved {
-        /// Number of comments resolved by this operation.
-        resolved_count: usize,
-    },
-    /// Emitted when the agent's insert_code_review_comments tool call is received and processed.
-    CommentsReceived {
-        is_local: Option<bool>,
-        /// Number of raw InsertReviewComment items from the tool call.
-        raw_count: usize,
-        /// Number of successfully converted PendingImportedReviewComments.
-        converted_count: usize,
-        /// Number of AttachedReviewComments after thread flattening.
-        thread_count: usize,
-    },
     /// Emitted when a user clicks a git operation button in the code review
     /// header (primary button or dropdown item).
     GitButtonTriggered {
@@ -253,12 +232,10 @@ impl TelemetryEvent for CodeReviewTelemetryEvent {
                 is_local,
                 entrypoint,
                 is_code_mode_v2,
-                cli_agent,
             } => Some(json!({
                 "is_local": is_local,
                 "entrypoint": entrypoint,
                 "is_code_mode_v2": is_code_mode_v2,
-                "agent_name": cli_agent,
             })),
             CodeReviewTelemetryEvent::RevertHunkClicked { is_local } => {
                 Some(json!({ "is_local": is_local }))
@@ -328,20 +305,6 @@ impl TelemetryEvent for CodeReviewTelemetryEvent {
                 is_local,
                 direction,
             } => Some(json!({ "is_local": is_local, "direction": direction })),
-            CodeReviewTelemetryEvent::CommentResolved { resolved_count } => {
-                Some(json!({ "resolved_count": resolved_count }))
-            }
-            CodeReviewTelemetryEvent::CommentsReceived {
-                is_local,
-                raw_count,
-                converted_count,
-                thread_count,
-            } => Some(json!({
-                "is_local": is_local,
-                "raw_count": raw_count,
-                "converted_count": converted_count,
-                "thread_count": thread_count,
-            })),
             CodeReviewTelemetryEvent::GitButtonTriggered { is_local, button } => {
                 Some(json!({ "is_local": is_local, "button": button }))
             }
@@ -396,8 +359,6 @@ impl TelemetryEventDesc for CodeReviewTelemetryEventDiscriminants {
             Self::FindBarToggled => "CodeReview.FindBarToggled",
             Self::FindBarModeChanged => "CodeReview.FindBarModeChanged",
             Self::FindNavigated => "CodeReview.FindNavigated",
-            Self::CommentResolved => "CodeReview.CommentResolved",
-            Self::CommentsReceived => "CodeReview.CommentsReceived",
             Self::GitButtonTriggered => "CodeReview.GitButtonTriggered",
             Self::GitDialogCompleted => "CodeReview.GitDialogCompleted",
         }
@@ -416,10 +377,6 @@ impl TelemetryEventDesc for CodeReviewTelemetryEventDiscriminants {
             Self::FindBarToggled => "Code review find bar opened or closed",
             Self::FindBarModeChanged => "Search mode changed in code review find bar",
             Self::FindNavigated => "Navigated to next or previous match in code review find bar",
-            Self::CommentResolved => "Inline code review comment resolved",
-            Self::CommentsReceived => {
-                "Agent insert_code_review_comments tool call received and processed"
-            }
             Self::GitButtonTriggered => {
                 "User clicked a git operation button in the code review header"
             }
@@ -431,7 +388,6 @@ impl TelemetryEventDesc for CodeReviewTelemetryEventDiscriminants {
 
     fn enablement_state(&self) -> EnablementState {
         match self {
-            Self::CommentsReceived => EnablementState::Flag(FeatureFlag::PRCommentsV2),
             Self::GitButtonTriggered | Self::GitDialogCompleted => {
                 EnablementState::Flag(FeatureFlag::GitOperationsInCodeReview)
             }

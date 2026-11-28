@@ -378,7 +378,6 @@ impl CodeView {
                     })
                 },
                 false,
-                None,
                 ctx,
             );
             if is_local {
@@ -418,7 +417,7 @@ impl CodeView {
         });
 
         ctx.add_typed_action_view(|ctx| {
-            let local_editor = LocalCodeEditorView::new(editor, None, false, None, ctx);
+            let local_editor = LocalCodeEditorView::new(editor, None, false, ctx);
             local_editor.with_find_references_provider(
                 ShowFindReferencesCard {
                     editor_window_id: ctx.window_id(),
@@ -491,8 +490,6 @@ impl CodeView {
                 log::warn!("Failed to load file. {err:?}");
                 CodeView::display_save_failure(ctx.window_id(), ctx);
             }
-            LocalCodeEditorEvent::DiffAccepted => (),
-            LocalCodeEditorEvent::DiffRejected => (),
             LocalCodeEditorEvent::DiffStatusUpdated => (),
             LocalCodeEditorEvent::UserEdited => (),
             LocalCodeEditorEvent::VimMinimizeRequested => (),

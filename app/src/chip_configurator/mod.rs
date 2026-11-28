@@ -2,7 +2,7 @@
 //!
 //! This module extracts the reusable chip arrangement logic from the prompt
 //! `EditorModal` so that it can be shared between the terminal prompt editor
-//! and the agent input footer editor.
+//! and the header toolbar editor.
 pub(crate) mod modal_shell;
 
 pub(crate) use modal_shell::{
@@ -22,11 +22,10 @@ use warpui::platform::Cursor;
 use warpui::ui_components::components::UiComponent;
 use warpui::{Action, View, ViewContext};
 
-use crate::ai::blocklist::agent_view::toolbar_item::AgentToolbarItemKind;
 use crate::appearance::Appearance;
 use crate::context_chips::display_chip::{chip_container, udi_font_size};
 use crate::context_chips::renderer::{ChipDragState, Renderer as ContextChipRenderer};
-use crate::context_chips::{spacing, ChipAvailability, ContextChipKind};
+use crate::context_chips::{spacing, ContextChipKind};
 use crate::ui_components::icons;
 
 const USED_CHIPS_POSITION_ID: &str = "chip_cfg_used";
@@ -42,29 +41,6 @@ pub enum ConfigurableItem {
 }
 
 impl ConfigurableItem {
-    pub fn from_toolbar_item(kind: AgentToolbarItemKind, appearance: &Appearance) -> Option<Self> {
-        match kind {
-            AgentToolbarItemKind::ContextChip(chip_kind) => {
-                ContextChipRenderer::default_from_kind_with_agent_view(
-                    chip_kind,
-                    ChipAvailability::Enabled,
-                    true,
-                    appearance,
-                )
-                .map(Box::new)
-                .map(Self::ContextChip)
-            }
-            control => Some(Self::Control(ControlItemRenderer::new(control))),
-        }
-    }
-
-    pub fn item_kind(&self) -> Option<AgentToolbarItemKind> {
-        match self {
-            Self::ContextChip(r) => Some(AgentToolbarItemKind::ContextChip(r.chip_kind().clone())),
-            Self::Control(r) => r.kind.clone(),
-        }
-    }
-
     pub fn chip_kind(&self) -> Option<&ContextChipKind> {
         match self {
             Self::ContextChip(r) => Some(r.chip_kind()),
@@ -117,13 +93,10 @@ impl ConfigurableItem {
     }
 }
 
-/// Lightweight renderer for non-chip control items (model selector, NLD toggle,
-/// voice input, image attach, file explorer, view changes, compose, etc.)
-/// inside the configurator.
+/// Lightweight renderer for non-chip control items inside the configurator.
 pub struct ControlItemRenderer {
-    kind: Option<AgentToolbarItemKind>,
-    custom_label: Option<String>,
-    custom_icon: Option<crate::ui_components::icons::Icon>,
+    label: String,
+    icon: icons::Icon,
     /// An opaque string identifier for round-tripping items through the configurator.
     /// Used by the header toolbar editor to recover the `HeaderToolbarItemKind`.
     identifier: Option<String>,
@@ -134,24 +107,10 @@ pub struct ControlItemRenderer {
 }
 
 impl ControlItemRenderer {
-    pub fn new(kind: AgentToolbarItemKind) -> Self {
+    pub fn new_with_label_and_icon(label: String, icon: icons::Icon) -> Self {
         Self {
-            kind: Some(kind),
-            custom_label: None,
-            custom_icon: None,
-            identifier: None,
-            removable: true,
-            draggable_state: Default::default(),
-            tooltip_state_handle: Default::default(),
-            remove_button_state_handle: Default::default(),
-        }
-    }
-
-    pub fn new_with_label_and_icon(label: String, icon: crate::ui_components::icons::Icon) -> Self {
-        Self {
-            kind: None,
-            custom_label: Some(label),
-            custom_icon: Some(icon),
+            label,
+            icon,
             identifier: None,
             removable: true,
             draggable_state: Default::default(),
@@ -197,21 +156,7 @@ impl ControlItemRenderer {
     }
 
     pub(crate) fn display_label(&self) -> &str {
-        if let Some(label) = &self.custom_label {
-            label
-        } else if let Some(kind) = &self.kind {
-            kind.display_label()
-        } else {
-            "Unknown"
-        }
-    }
-
-    fn display_icon(&self) -> Option<crate::ui_components::icons::Icon> {
-        if let Some(icon) = self.custom_icon {
-            Some(icon)
-        } else {
-            self.kind.as_ref().and_then(|k| k.icon())
-        }
+        &self.label
     }
 
     fn render_internal(
@@ -222,7 +167,7 @@ impl ControlItemRenderer {
     ) -> Box<dyn Element> {
         let font_size = udi_font_size(appearance);
         let label = self.display_label().to_string();
-        let icon = self.display_icon();
+        let icon = self.icon;
         let is_dragging = matches!(drag_state, ChipDragState::Draggable { is_dragging: true });
         let mut hoverable = Hoverable::new(self.tooltip_state_handle.clone(), move |mouse_state| {
             let show_hover = mouse_state.is_hovered() && !is_dragging;
@@ -235,18 +180,16 @@ impl ControlItemRenderer {
 
             let mut content = Flex::row().with_cross_axis_alignment(CrossAxisAlignment::Center);
 
-            if let Some(icon) = icon {
-                content.add_child(
-                    Container::new(
-                        ConstrainedBox::new(icon.to_warpui_icon(Fill::Solid(color)).finish())
-                            .with_height(font_size)
-                            .with_width(font_size)
-                            .finish(),
-                    )
-                    .with_margin_right(spacing::UDI_CHIP_ICON_GAP)
-                    .finish(),
-                );
-            }
+            content.add_child(
+                Container::new(
+                    ConstrainedBox::new(icon.to_warpui_icon(Fill::Solid(color)).finish())
+                        .with_height(font_size)
+                        .with_width(font_size)
+                        .finish(),
+                )
+                .with_margin_right(spacing::UDI_CHIP_ICON_GAP)
+                .finish(),
+            );
             let text = Text::new_inline(label.clone(), appearance.ui_font_family(), font_size)
                 .with_color(color)
                 .with_line_height_ratio(appearance.line_height_ratio())
@@ -380,38 +323,6 @@ impl ChipConfigurator {
             .collect();
     }
 
-    /// Initialize for `LeftRightZones` layout with `AgentToolbarItemKind` lists.
-    pub fn open_left_right_zones_with_items(
-        &mut self,
-        left_items: Vec<AgentToolbarItemKind>,
-        right_items: Vec<AgentToolbarItemKind>,
-        available: Vec<AgentToolbarItemKind>,
-        appearance: &Appearance,
-    ) {
-        self.reset();
-        self.left_chips = left_items
-            .iter()
-            .filter_map(|kind| ConfigurableItem::from_toolbar_item(kind.clone(), appearance))
-            .collect();
-        self.right_chips = right_items
-            .iter()
-            .filter_map(|kind| ConfigurableItem::from_toolbar_item(kind.clone(), appearance))
-            .collect();
-        let used_set: Vec<_> = left_items
-            .iter()
-            .chain(right_items.iter())
-            .cloned()
-            .collect();
-        self.unused_chips = available
-            .into_iter()
-            .filter_map(|kind| {
-                (!used_set.contains(&kind))
-                    .then(|| ConfigurableItem::from_toolbar_item(kind, appearance))
-                    .flatten()
-            })
-            .collect();
-    }
-
     pub fn reset(&mut self) {
         self.used_chips.clear();
         self.left_chips.clear();
@@ -427,20 +338,6 @@ impl ChipConfigurator {
             || !self.left_chips.is_empty()
             || !self.right_chips.is_empty()
             || !self.unused_chips.is_empty()
-    }
-
-    pub fn left_item_kinds(&self) -> Vec<AgentToolbarItemKind> {
-        self.left_chips
-            .iter()
-            .filter_map(|r| r.item_kind())
-            .collect()
-    }
-
-    pub fn right_item_kinds(&self) -> Vec<AgentToolbarItemKind> {
-        self.right_chips
-            .iter()
-            .filter_map(|r| r.item_kind())
-            .collect()
     }
 
     pub fn handle_action<V: View>(

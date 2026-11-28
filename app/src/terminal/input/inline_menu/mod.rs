@@ -6,17 +6,22 @@ pub(crate) mod positioning;
 pub mod styles;
 mod view;
 
+use std::collections::HashMap;
+
 pub use message_bar::{InlineMenuMessageArgs, InlineMenuMessageBarArgs};
 pub use message_provider::{default_navigation_message_items, InlineMenuMessageProvider};
-pub use model::{InlineMenuModel, InlineMenuModelEvent, InlineMenuTabConfig};
+pub use model::{InlineMenuModel, InlineMenuModelEvent};
 pub use positioning::InlineMenuPositioner;
-use serde::{Deserialize, Serialize};
+use serde::de::value::StrDeserializer;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+use settings_value::SettingsValue;
 pub use view::{
     DetailsRenderConfig, InlineMenuAction, InlineMenuClickBehavior, InlineMenuEvent,
     InlineMenuHeaderConfig, InlineMenuRowAction, InlineMenuView, QueryResultRendererExt,
 };
 
-use super::{InputSuggestionsMode, UserQueryMenuAction};
+use super::InputSuggestionsMode;
 
 /// Identifies a specific inline menu type.
 #[derive(
@@ -37,62 +42,78 @@ use super::{InputSuggestionsMode, UserQueryMenuAction};
 )]
 pub enum InlineMenuType {
     SlashCommands,
-    ModelSelector,
-    ConversationMenu,
-    ProfileSelector,
-    PromptsMenu,
-    SkillMenu,
-    UserQueryMenu,
-    RewindMenu,
     InlineHistoryMenu,
     IndexedReposMenu,
-    PlanMenu,
+}
+
+/// Custom content heights of the inline menus, as set by drag-to-resize.
+///
+/// This is persisted. A map saved by an older build can contain menu types that no longer
+/// exist; those entries are skipped on load so the heights of the remaining menus are kept.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, schemars::JsonSchema)]
+#[serde(transparent)]
+pub struct InlineMenuCustomContentHeights(pub HashMap<InlineMenuType, f32>);
+
+impl<'de> Deserialize<'de> for InlineMenuCustomContentHeights {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let stored = HashMap::<String, f32>::deserialize(deserializer)?;
+        Ok(Self(
+            stored
+                .into_iter()
+                .filter_map(|(menu_type, height)| {
+                    let deserializer: StrDeserializer<'_, D::Error> =
+                        StrDeserializer::new(&menu_type);
+                    let menu_type = InlineMenuType::deserialize(deserializer).ok()?;
+                    Some((menu_type, height))
+                })
+                .collect(),
+        ))
+    }
+}
+
+impl SettingsValue for InlineMenuCustomContentHeights {
+    fn to_file_value(&self) -> Value {
+        self.0.to_file_value()
+    }
+
+    fn from_file_value(value: &Value) -> Option<Self> {
+        let stored = value.as_object()?;
+        let mut heights = HashMap::new();
+        for (menu_type, height) in stored {
+            let Some(menu_type) =
+                InlineMenuType::from_file_value(&Value::String(menu_type.clone()))
+            else {
+                continue;
+            };
+            heights.insert(menu_type, f32::from_file_value(height)?);
+        }
+        Some(Self(heights))
+    }
 }
 
 impl InlineMenuType {
     fn display_label(&self) -> &'static str {
         match self {
             InlineMenuType::SlashCommands => "/Commands",
-            InlineMenuType::ModelSelector => "/Model",
-            InlineMenuType::ConversationMenu => "/Conversations",
-            InlineMenuType::ProfileSelector => "/Profiles",
-            InlineMenuType::PromptsMenu => "/Prompts",
-            InlineMenuType::SkillMenu => "/Skills",
-            InlineMenuType::UserQueryMenu => "/Fork",
-            InlineMenuType::RewindMenu => "/Rewind",
             InlineMenuType::InlineHistoryMenu => "History",
             InlineMenuType::IndexedReposMenu => "/Repos",
-            InlineMenuType::PlanMenu => "/Plans",
         }
     }
 
     pub(crate) fn from_suggestions_mode(mode: &InputSuggestionsMode) -> Option<Self> {
         match mode {
             InputSuggestionsMode::SlashCommands => Some(InlineMenuType::SlashCommands),
-            InputSuggestionsMode::ModelSelector => Some(InlineMenuType::ModelSelector),
-            InputSuggestionsMode::ConversationMenu => Some(InlineMenuType::ConversationMenu),
-            InputSuggestionsMode::ProfileSelector => Some(InlineMenuType::ProfileSelector),
-            InputSuggestionsMode::PromptsMenu => Some(InlineMenuType::PromptsMenu),
-            InputSuggestionsMode::SkillMenu => Some(InlineMenuType::SkillMenu),
-            InputSuggestionsMode::UserQueryMenu {
-                action: UserQueryMenuAction::ForkFrom,
-                ..
-            } => Some(InlineMenuType::UserQueryMenu),
-            InputSuggestionsMode::UserQueryMenu {
-                action: UserQueryMenuAction::Rewind,
-                ..
-            } => Some(InlineMenuType::RewindMenu),
-            InputSuggestionsMode::InlineHistoryMenu { .. } => {
-                Some(InlineMenuType::InlineHistoryMenu)
-            }
+            InputSuggestionsMode::InlineHistoryMenu => Some(InlineMenuType::InlineHistoryMenu),
             InputSuggestionsMode::IndexedReposMenu => Some(InlineMenuType::IndexedReposMenu),
-            InputSuggestionsMode::PlanMenu { .. } => Some(InlineMenuType::PlanMenu),
             InputSuggestionsMode::Closed
             | InputSuggestionsMode::HistoryUp { .. }
             | InputSuggestionsMode::CompletionSuggestions { .. }
             | InputSuggestionsMode::StaticWorkflowEnumSuggestions { .. }
-            | InputSuggestionsMode::DynamicWorkflowEnumSuggestions { .. }
-            | InputSuggestionsMode::AIContextMenu { .. } => None,
+            | InputSuggestionsMode::DynamicWorkflowEnumSuggestions { .. } => None,
         }
     }
 }
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;

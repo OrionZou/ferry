@@ -81,14 +81,19 @@ impl TerminalView {
         // Prefer the externally-updated GitRepoStatusModel (local filesystem
         // watcher or remote daemon push receiver) over parsing the raw shell
         // chip output. This matches the preference order used by the prompt
-        // chip display (display.rs) and agent footer (chips.rs).
+        // chip display (display.rs).
         let from_model = self
             .git_status_metadata(ctx)
             .map(|metadata| GitLineChanges::from_diff_stats(&metadata.stats_against_head));
 
         from_model
             .or_else(|| {
-                git_line_changes_from_chips(&self.current_prompt.as_ref(ctx).agent_view_chips(ctx))
+                git_line_changes_from_chips(
+                    &self
+                        .current_prompt
+                        .as_ref(ctx)
+                        .chips_run_regardless_of_prompt(ctx),
+                )
             })
             .filter(|line_changes| {
                 line_changes.files_changed > 0

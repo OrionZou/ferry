@@ -34,7 +34,6 @@ use self::renderer::RendererStyles;
 use crate::appearance::Appearance;
 use crate::features::FeatureFlag;
 use crate::themes::theme::PromptColors;
-use crate::ui_components::blended_colors;
 use crate::ui_components::icons::Icon;
 
 /// The value of a context chip. Most chips produce plain text, but some
@@ -197,8 +196,6 @@ pub enum ContextChipKind {
     #[serde(alias = "RemoteLogin")]
     Ssh,
     Subshell,
-    /// A chip that shows the plan and todo list for the current conversation.
-    AgentPlanAndTodoList,
 }
 
 impl ContextChipKind {
@@ -356,17 +353,7 @@ impl ContextChipKind {
                 builtins::subshell,
                 RefreshConfig::OnDemandOnly,
             )),
-            Self::AgentPlanAndTodoList => Some(ContextChip::builtin(
-                "Agent Plan and Todo List",
-                |_| Some(ChipValue::Text(String::new())),
-                RefreshConfig::OnDemandOnly,
-            )),
         }
-    }
-
-    /// Whether the context chip has a copyable value.
-    pub fn is_copyable(&self) -> bool {
-        !matches!(self, Self::AgentPlanAndTodoList)
     }
 
     /// Returns a generator to be used for the first fetch of
@@ -416,18 +403,10 @@ impl ContextChipKind {
             Self::SvnDirtyItems => ChipValue::Text("3".to_string()),
             Self::Ssh => ChipValue::Text("alice@127.0.0.1".to_string()),
             Self::Subshell => ChipValue::Text("bash".to_string()),
-            Self::AgentPlanAndTodoList => ChipValue::Text("Plan and Todo List".to_string()),
         }
     }
 
-    pub fn default_styles(
-        &self,
-        appearance: &Appearance,
-        is_in_agent_view: bool,
-    ) -> RendererStyles {
-        if is_in_agent_view {
-            return RendererStyles::new(agent_view_chip_color(appearance), Properties::default());
-        }
+    pub fn default_styles(&self, appearance: &Appearance) -> RendererStyles {
         let prompt_colors: PromptColors = appearance.theme().clone().into();
 
         let color = match self {
@@ -449,7 +428,6 @@ impl ContextChipKind {
             Self::SvnDirtyItems => prompt_colors.input_prompt_svn,
             Self::Ssh => prompt_colors.input_prompt_ssh,
             Self::Subshell => prompt_colors.input_prompt_subshell,
-            Self::AgentPlanAndTodoList => prompt_colors.input_prompt_agent_mode_hint,
             Self::Custom { .. } => ColorU::new(255, 255, 255, 255),
         };
 
@@ -542,20 +520,27 @@ impl ContextChipKind {
             Self::GitDiffStats | Self::SvnDirtyItems => Some(Icon::File),
             Self::GithubPullRequest => Some(Icon::Github),
             Self::KubernetesContext => Some(Icon::Globe),
-            Self::AgentPlanAndTodoList => Some(Icon::CheckSkinny),
             Self::Custom { .. } => None,
         }
     }
 }
 
-/// Returns the set of chips that are available for use in the agent footer.
-pub fn agent_footer_available_chips() -> Vec<ContextChipKind> {
-    let mut chips = available_chips();
-    chips.push(ContextChipKind::AgentPlanAndTodoList);
+/// TODO: this needs to also fetch the custom chips from sqlite
+/// Returns the chips whose values are kept up to date even when they are not part of the prompt
+/// configuration, because they are read outside the prompt (e.g. for tab metadata).
+pub fn chips_run_regardless_of_prompt() -> Vec<ContextChipKind> {
+    let mut chips = vec![
+        ContextChipKind::Ssh,
+        ContextChipKind::WorkingDirectory,
+        ContextChipKind::ShellGitBranch,
+        ContextChipKind::GitDiffStats,
+    ];
+    if FeatureFlag::GithubPrPromptChip.is_enabled() {
+        chips.push(ContextChipKind::GithubPullRequest);
+    }
     chips
 }
 
-/// TODO: this needs to also fetch the custom chips from sqlite
 pub fn available_chips() -> Vec<ContextChipKind> {
     let mut chips = vec![
         ContextChipKind::WorkingDirectory,
@@ -641,13 +626,6 @@ pub fn chips_to_string(chips: impl Iterator<Item = ChipResult>) -> String {
     prompt
 }
 
-pub(crate) fn agent_view_chip_color(appearance: &Appearance) -> ColorU {
-    let theme = appearance.theme();
-    theme
-        .sub_text_color(blended_colors::neutral_1(theme).into())
-        .into_solid()
-}
-
 /// Helper function that adds specific styling to chips' text element.
 /// Keeps chips in both editor and input in sync.
 /// Keep in sync with [`ContextChipKind::display_value`]
@@ -655,10 +633,9 @@ pub fn render_text_from_kind(
     text: &mut Text,
     kind: ContextChipKind,
     value: String,
-    is_in_agent_view: bool,
     appearance: &Appearance,
 ) {
-    let styles = kind.default_styles(appearance, is_in_agent_view);
+    let styles = kind.default_styles(appearance);
     let prompt_colors: PromptColors = appearance.theme().clone().into();
 
     // Keep in sync with `ContextChipKind::display_value`
@@ -666,49 +643,29 @@ pub fn render_text_from_kind(
         ContextChipKind::ShellGitBranch | ContextChipKind::GitBranchStatus => {
             text.add_text_with_highlights(
                 "git:(",
-                if is_in_agent_view {
-                    styles.value_color
-                } else {
-                    prompt_colors.input_prompt_git
-                },
+                prompt_colors.input_prompt_git,
                 styles.font_properties,
             );
         }
         ContextChipKind::SvnBranch => {
             text.add_text_with_highlights(
                 "svn:(",
-                if is_in_agent_view {
-                    styles.value_color
-                } else {
-                    prompt_colors.input_prompt_svn
-                },
+                prompt_colors.input_prompt_svn,
                 styles.font_properties,
             );
         }
         ContextChipKind::SvnDirtyItems => {
             text.add_text_with_highlights(
                 "±",
-                if is_in_agent_view {
-                    styles.value_color
-                } else {
-                    prompt_colors.input_prompt_svn
-                },
+                prompt_colors.input_prompt_svn,
                 styles.font_properties,
             );
         }
         ContextChipKind::KubernetesContext => {
             text.add_text_with_highlights(
                 "⎈ ",
-                if is_in_agent_view {
-                    styles.value_color
-                } else {
-                    prompt_colors.input_prompt_kubernetes
-                },
-                if is_in_agent_view {
-                    styles.font_properties
-                } else {
-                    Properties::default().weight(Weight::Thin)
-                },
+                prompt_colors.input_prompt_kubernetes,
+                Properties::default().weight(Weight::Thin),
             );
         }
         _ => (),
@@ -720,22 +677,14 @@ pub fn render_text_from_kind(
         ContextChipKind::ShellGitBranch | ContextChipKind::GitBranchStatus => {
             text.add_text_with_highlights(
                 ")",
-                if is_in_agent_view {
-                    styles.value_color
-                } else {
-                    prompt_colors.input_prompt_git
-                },
+                prompt_colors.input_prompt_git,
                 styles.font_properties,
             );
         }
         ContextChipKind::SvnBranch => {
             text.add_text_with_highlights(
                 ")",
-                if is_in_agent_view {
-                    styles.value_color
-                } else {
-                    prompt_colors.input_prompt_svn
-                },
+                prompt_colors.input_prompt_svn,
                 styles.font_properties,
             );
         }

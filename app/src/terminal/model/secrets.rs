@@ -11,12 +11,10 @@ use lazy_static::lazy_static;
 use parking_lot::Mutex;
 use rangemap::{RangeInclusiveMap, StepLite};
 use warpui::elements::SecretRange;
-use warpui::EntityId;
 
 use super::grid::grid_handler::GridHandler;
 use super::grid::{Dimensions as _, RespectDisplayedOutput};
 use super::terminal_model::RangeInModel;
-use crate::ai::blocklist::TextLocation;
 use crate::terminal::model::find::RegexDFAs;
 use crate::terminal::model::index::Point;
 
@@ -77,17 +75,6 @@ impl SecretHandle {
     pub fn id(&self) -> String {
         format!("{}", self.0)
     }
-}
-
-#[derive(Clone, Debug)]
-pub struct RichContentSecretTooltipInfo {
-    pub secret: String,
-    pub secret_range: SecretRange,
-    pub location: TextLocation,
-    pub is_obfuscated: bool,
-    pub position_id: String,
-    pub view_id: EntityId,
-    pub secret_level: SecretLevel,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -634,6 +621,23 @@ pub mod regexes {
 }
 
 /// Returns the ranges of detected secrets in the given text.
+const SECRET_REDACTION_REPLACEMENT_CHARACTER: &str = "*";
+
+/// Redact all detected secrets in-place within the given string.
+pub(crate) fn redact_secrets(input: &mut String) {
+    let mut secrets: Vec<_> = find_secrets_in_text(input)
+        .into_iter()
+        .map(|r| r.byte_range)
+        .collect();
+    // Replace from the end to preserve indices
+    secrets.sort_by_key(|range| range.start);
+    for range in secrets.into_iter().rev() {
+        let replacement =
+            SECRET_REDACTION_REPLACEMENT_CHARACTER.repeat(range.end.saturating_sub(range.start));
+        input.replace_range(range.start..range.end, &replacement);
+    }
+}
+
 pub(crate) fn find_secrets_in_text(text: &str) -> Vec<SecretRange> {
     find_secrets_in_text_with_levels(text)
         .into_iter()

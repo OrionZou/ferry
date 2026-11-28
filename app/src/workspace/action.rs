@@ -16,11 +16,6 @@ use super::tab_settings::{
     VerticalTabsTabItemMode, VerticalTabsViewMode,
 };
 use super::view::WorkspaceBanner;
-use crate::ai::agent::conversation::AIConversationId;
-use crate::ai::agent::AIAgentExchangeId;
-use crate::ai::ambient_agents::telemetry::HandoffEntryPoint;
-use crate::ai::blocklist::PendingAttachment;
-use crate::ai::conversation_actions::{ForkFromExchange, ForkedConversationDestination};
 use crate::auth::auth_manager::LoginGatedFeature;
 use crate::palette::PaletteMode;
 use crate::pane_group::PaneGroup;
@@ -521,7 +516,7 @@ pub enum WorkspaceAction {
     },
     /// Sidecar action: set the hovered item as the Cmd+T default.
     TabConfigSidecarMakeDefault {
-        mode: crate::settings::ai::DefaultSessionMode,
+        mode: crate::terminal::general_settings::DefaultSessionMode,
         tab_config_path: Option<PathBuf>,
         shell: Option<AvailableShell>,
     },
@@ -539,34 +534,6 @@ pub enum WorkspaceAction {
     /// Opens (or focuses) the in-app network log pane as a right-split of the
     /// active pane group. Gated on `ContextFlag::NetworkLogConsole`.
     OpenNetworkLogPane,
-    /// Fork an existing AI conversation. No longer handled by the workspace; still dispatched
-    /// by the agent UI in `crate::terminal`, which a later stage removes.
-    ForkAIConversation {
-        conversation_id: AIConversationId,
-        fork_from_exchange: Option<ForkFromExchange>,
-        summarize_after_fork: bool,
-        summarization_prompt: Option<String>,
-        initial_prompt: Option<String>,
-        initial_attachments: Vec<PendingAttachment>,
-        destination: ForkedConversationDestination,
-    },
-    /// Hand the active local conversation off to a cloud agent. No longer handled by the
-    /// workspace; still dispatched by the agent input in `crate::terminal`.
-    OpenLocalToCloudHandoffPane {
-        #[cfg(all(feature = "local_fs", not(target_family = "wasm")))]
-        launch: Option<crate::ai::blocklist::handoff::PendingCloudLaunch>,
-        #[cfg(not(all(feature = "local_fs", not(target_family = "wasm"))))]
-        launch: Option<()>,
-        environment_id: Option<SyncId>,
-        entry_point: HandoffEntryPoint,
-    },
-    /// Confirm rewinding an AI conversation. No longer handled by the workspace; still
-    /// dispatched by `crate::terminal::view`.
-    ShowRewindConfirmationDialog {
-        ai_block_view_id: EntityId,
-        exchange_id: AIAgentExchangeId,
-        conversation_id: AIConversationId,
-    },
 }
 
 impl From<&WorkspaceAction> for LoginGatedFeature {
@@ -809,10 +776,7 @@ impl WorkspaceAction {
             | TabConfigSidecarEditConfig { .. }
             | TabConfigSidecarRemoveConfig { .. }
             | OpenSettingsFile
-            | OpenNetworkLogPane
-            | ForkAIConversation { .. }
-            | OpenLocalToCloudHandoffPane { .. }
-            | ShowRewindConfirmationDialog { .. } => false,
+            | OpenNetworkLogPane => false,
             #[cfg(not(target_family = "wasm"))]
             ViewLogs => false,
             #[cfg(target_os = "macos")]

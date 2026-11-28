@@ -6,14 +6,13 @@ use warpui::units::{IntoPixels, Pixels};
 use warpui::{AppContext, Entity, ModelContext, ModelHandle, SingletonEntity, WindowId};
 
 use super::styles::{HEADER_BORDER, HEADER_ROW_HEIGHT};
-use crate::ai::blocklist::agent_view::AgentViewController;
 use crate::appearance::Appearance;
 use crate::settings::{InputModeSettings, InputSettings};
 use crate::terminal::block_list_viewport::InputMode;
 use crate::terminal::input::inline_menu::message_bar::INLINE_MENU_BORDER_WIDTH;
 use crate::terminal::input::inline_menu::styles::{CONTENT_BORDER_WIDTH, CONTENT_VERTICAL_PADDING};
 use crate::terminal::input::inline_menu::view::QUERY_RESULT_RENDERER_STYLES;
-use crate::terminal::input::inline_menu::InlineMenuType;
+use crate::terminal::input::inline_menu::{InlineMenuCustomContentHeights, InlineMenuType};
 use crate::terminal::input::message_bar::common::standard_message_bar_height;
 use crate::terminal::input::suggestions_mode_model::InputSuggestionsModeModel;
 use crate::terminal::{element_size_at_last_frame, SizeInfo};
@@ -46,7 +45,6 @@ pub struct InlineMenuPositioner {
     window_id: WindowId,
     should_render_below_input: bool,
     suggestions_mode_model: ModelHandle<InputSuggestionsModeModel>,
-    agent_view_controller: ModelHandle<AgentViewController>,
     /// Per-menu custom content heights, set by resize.
     custom_content_heights: HashMap<InlineMenuType, f32>,
 }
@@ -54,7 +52,6 @@ pub struct InlineMenuPositioner {
 impl InlineMenuPositioner {
     pub fn new(
         suggestions_mode_model: &ModelHandle<InputSuggestionsModeModel>,
-        agent_view_controller: &ModelHandle<AgentViewController>,
         terminal_content_position_id: String,
         input_save_position_id: String,
         size_info: SizeInfo,
@@ -64,30 +61,27 @@ impl InlineMenuPositioner {
         let persisted_heights = InputSettings::as_ref(ctx)
             .inline_menu_custom_content_heights
             .value()
+            .0
             .clone();
         ctx.subscribe_to_model(suggestions_mode_model, |me, _, _, ctx| {
             let suggestions_mode_model = me.suggestions_mode_model.as_ref(ctx);
             if suggestions_mode_model.is_inline_menu_open() {
-                if me.agent_view_controller.as_ref(ctx).is_active() {
-                    me.should_render_below_input = false;
-                } else {
-                    match *InputModeSettings::as_ref(ctx).input_mode {
-                        InputMode::PinnedToBottom => {
-                            me.should_render_below_input = false;
-                        }
-                        InputMode::PinnedToTop => me.should_render_below_input = true,
-                        InputMode::Waterfall => {
-                            let terminal_view_height = element_size_at_last_frame(
-                                &me.terminal_content_position_id,
-                                me.window_id,
-                                ctx,
-                            )
-                            .map(|size| size.y())
-                            .unwrap_or(me.size_info.pane_height_px().as_f32());
+                match *InputModeSettings::as_ref(ctx).input_mode {
+                    InputMode::PinnedToBottom => {
+                        me.should_render_below_input = false;
+                    }
+                    InputMode::PinnedToTop => me.should_render_below_input = true,
+                    InputMode::Waterfall => {
+                        let terminal_view_height = element_size_at_last_frame(
+                            &me.terminal_content_position_id,
+                            me.window_id,
+                            ctx,
+                        )
+                        .map(|size| size.y())
+                        .unwrap_or(me.size_info.pane_height_px().as_f32());
 
-                            me.should_render_below_input = terminal_view_height
-                                < me.inline_menu_height(ctx) + me.menu_frame_height(ctx);
-                        }
+                        me.should_render_below_input = terminal_view_height
+                            < me.inline_menu_height(ctx) + me.menu_frame_height(ctx);
                     }
                 }
                 ctx.emit(Updated::Repositioned);
@@ -100,7 +94,6 @@ impl InlineMenuPositioner {
             input_save_position_id,
             window_id,
             suggestions_mode_model: suggestions_mode_model.clone(),
-            agent_view_controller: agent_view_controller.clone(),
             should_render_below_input: false,
             custom_content_heights: persisted_heights,
         }
@@ -219,11 +212,7 @@ impl InlineMenuPositioner {
         } else {
             0.
         };
-        if self.agent_view_controller.as_ref(app).is_active() {
-            header_height
-        } else {
-            header_height + standard_message_bar_height(app) + INLINE_MENU_BORDER_WIDTH
-        }
+        header_height + standard_message_bar_height(app) + INLINE_MENU_BORDER_WIDTH
     }
 
     /// Applies a resize delta to the given menu type's content height, clamping to the
@@ -267,9 +256,10 @@ impl InlineMenuPositioner {
     /// Call this when a resize drag finishes rather than on every drag event.
     pub fn persist_custom_content_heights(&self, ctx: &mut ModelContext<Self>) {
         InputSettings::handle(ctx).update(ctx, |settings, ctx| {
-            let _ = settings
-                .inline_menu_custom_content_heights
-                .set_value(self.custom_content_heights.clone(), ctx);
+            let _ = settings.inline_menu_custom_content_heights.set_value(
+                InlineMenuCustomContentHeights(self.custom_content_heights.clone()),
+                ctx,
+            );
         });
     }
 

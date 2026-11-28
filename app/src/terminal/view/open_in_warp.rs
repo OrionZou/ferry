@@ -14,7 +14,7 @@ use warp_util::path::EscapeChar;
 use warpui::accessibility::{AccessibilityContent, ActionAccessibilityContent, WarpA11yRole};
 use warpui::{SingletonEntity, ViewContext};
 
-use super::{Event, InlineBannerItem, InlineBannerType, TerminalView};
+use super::{Event, InlineBannerItem, TerminalView};
 #[cfg(feature = "local_fs")]
 use crate::code::editor_management::CodeSource;
 use crate::report_if_error;
@@ -141,10 +141,7 @@ impl TerminalView {
         self.model
             .lock()
             .block_list_mut()
-            .append_inline_banner(InlineBannerItem::new(
-                banner_id,
-                InlineBannerType::OpenInWarp,
-            ));
+            .append_inline_banner(InlineBannerItem::new(banner_id));
         ctx.notify();
     }
 

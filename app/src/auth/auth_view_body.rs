@@ -309,8 +309,9 @@ impl AuthViewBody {
             | AuthManagerEvent::SkippedLogin
             | AuthManagerEvent::NeedsReauth
             | AuthManagerEvent::AttemptedLoginGatedFeature { .. }
-            | AuthManagerEvent::LoginOverrideDetected(_)
-            | AuthManagerEvent::ReceivedDeviceAuthorizationCode { .. } => return,
+            | AuthManagerEvent::LoginOverrideDetected(_) => return,
+            #[cfg(feature = "tui")]
+            AuthManagerEvent::ReceivedDeviceAuthorizationCode { .. } => return,
         }
         ctx.notify();
     }

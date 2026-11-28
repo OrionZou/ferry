@@ -1,7 +1,7 @@
 //! Shared styling utilities for inline menu implementations.
 //!
 //! This module provides common styling functions used across all inline menu
-//! implementations (models, slash commands, conversations) to ensure consistent
+//! implementations (slash commands, history, repos) to ensure consistent
 //! visual design matching the Figma specifications.
 use warp_core::ui::appearance::Appearance;
 use warp_core::ui::color::blend::Blend;
@@ -9,7 +9,6 @@ use warp_core::ui::theme::{Fill, WarpTheme};
 use warpui::color::ColorU;
 use warpui::{AppContext, SingletonEntity};
 
-use crate::ai::blocklist::agent_view::agent_view_bg_fill;
 use crate::search::result_renderer::ItemHighlightState;
 
 /// Font size used for inline menu items.
@@ -18,7 +17,6 @@ pub fn font_size(appearance: &Appearance) -> f32 {
 }
 
 pub const ICON_MARGIN: f32 = 8.0;
-pub const ITEM_HORIZONTAL_PADDING: f32 = 8.0;
 pub const ITEM_CORNER_RADIUS: f32 = 4.0;
 pub const CONTENT_VERTICAL_PADDING: f32 = 8.;
 pub const CONTENT_BORDER_WIDTH: f32 = 1.;
@@ -31,7 +29,7 @@ pub const HEADER_BORDER: f32 = 1.;
 pub fn menu_background_color(app: &AppContext) -> ColorU {
     let appearance = Appearance::as_ref(app);
     let theme = appearance.theme();
-    theme.background().blend(&agent_view_bg_fill(app)).into()
+    theme.background().blend(&theme.surface_overlay_1()).into()
 }
 
 pub fn item_background(

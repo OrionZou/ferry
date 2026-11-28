@@ -24,7 +24,6 @@ use warpui::text_layout::{ClipConfig, ClipDirection, ClipStyle};
 use warpui::{AppContext, Element, SingletonEntity};
 
 use crate::appearance::Appearance;
-use crate::search::ai_context_menu::safe_truncate;
 use crate::search::ItemHighlightState;
 
 pub const MAX_COMBINED_LENGTH: usize = 55;
@@ -296,4 +295,17 @@ fn calculate_highlight_indices(
     }
 
     (item_name_highlights, path_highlights)
+}
+
+/// Safely truncate a string at the given byte index, ensuring we don't split UTF-8 characters
+fn safe_truncate(s: &mut String, new_len: usize) {
+    if new_len >= s.len() {
+        return;
+    }
+    // Find the largest valid character boundary at or before the given byte index.
+    let mut safe_len = new_len;
+    while safe_len > 0 && !s.is_char_boundary(safe_len) {
+        safe_len -= 1;
+    }
+    s.truncate(safe_len);
 }

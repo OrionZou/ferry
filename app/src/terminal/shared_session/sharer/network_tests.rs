@@ -14,16 +14,14 @@ use session_sharing_protocol::sharer::{
 use warpui::{App, ModelHandle};
 use websocket::{Message, WebsocketMessage as _};
 
-use super::{
-    startup_max_attempts, Network, PtyBytesBatchStatus, Stage, StartupFailure, StartupRetryState,
-    AMBIENT_CREATE_SESSION_MAX_ATTEMPTS,
-};
+use super::{Network, PtyBytesBatchStatus, Stage, StartupFailure, StartupRetryState};
 use crate::editor::ReplicaId;
-use crate::terminal::shared_session::{
-    SharedSessionScrollbackType, SharedSessionSource, MAX_BYTES_SHAREABLE,
-};
+use crate::terminal::shared_session::{SharedSessionScrollbackType, MAX_BYTES_SHAREABLE};
 use crate::terminal::TerminalModel;
 use crate::test_util::assert_eventually;
+
+/// A startup retry budget larger than one, to exercise the retry bookkeeping.
+const TEST_MAX_ATTEMPTS: usize = 3;
 
 fn is_upstream_message_pty_bytes_read(
     message: UpstreamMessage,
@@ -35,17 +33,6 @@ fn is_upstream_message_pty_bytes_read(
         event_no,
         event_type: OrderedTerminalEventType::PtyBytesRead { bytes },
     }) if event_no == expected_event_no && bytes == compressed_bytes)
-}
-
-#[test]
-fn test_startup_max_attempts_only_retries_ambient_agent_sources() {
-    assert_eq!(
-        startup_max_attempts(&SharedSessionSource::ambient_agent(Some(
-            "task-id".to_string()
-        ))),
-        AMBIENT_CREATE_SESSION_MAX_ATTEMPTS
-    );
-    assert_eq!(startup_max_attempts(&SharedSessionSource::user(None)), 1);
 }
 
 #[test]
@@ -87,7 +74,7 @@ fn test_should_retry_startup_failure_respects_attempt_budget() {
             network.stage = Stage::BeforeStarted {
                 startup_retry: StartupRetryState {
                     current_attempt: 1,
-                    max_attempts: AMBIENT_CREATE_SESSION_MAX_ATTEMPTS,
+                    max_attempts: TEST_MAX_ATTEMPTS,
                     timeout_abort_handle: None,
                     transport_abort_handle: None,
                 },
@@ -96,8 +83,8 @@ fn test_should_retry_startup_failure_respects_attempt_budget() {
 
             network.stage = Stage::BeforeStarted {
                 startup_retry: StartupRetryState {
-                    current_attempt: AMBIENT_CREATE_SESSION_MAX_ATTEMPTS,
-                    max_attempts: AMBIENT_CREATE_SESSION_MAX_ATTEMPTS,
+                    current_attempt: TEST_MAX_ATTEMPTS,
+                    max_attempts: TEST_MAX_ATTEMPTS,
                     timeout_abort_handle: None,
                     transport_abort_handle: None,
                 },
@@ -127,7 +114,7 @@ fn test_startup_attempt_stale_filtering() {
             network.stage = Stage::BeforeStarted {
                 startup_retry: StartupRetryState {
                     current_attempt: 1,
-                    max_attempts: AMBIENT_CREATE_SESSION_MAX_ATTEMPTS,
+                    max_attempts: TEST_MAX_ATTEMPTS,
                     timeout_abort_handle: None,
                     transport_abort_handle: None,
                 },

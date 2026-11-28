@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use itertools::Itertools;
 use warpui::App;
 
@@ -26,7 +24,7 @@ fn test_run_find_on_block_list() {
         mock_terminal_model.simulate_block("foobar", "foo\r\nbar\r\n");
         mock_terminal_model.simulate_block("barbaz", "bar baz\r\n");
 
-        let run = app.update(|ctx| {
+        let run = app.update(|_| {
             run_find_on_block_list(
                 FindOptions {
                     query: Some("bar".to_owned().into()),
@@ -35,9 +33,7 @@ fn test_run_find_on_block_list() {
                     ..Default::default()
                 },
                 mock_terminal_model.block_list(),
-                &HashMap::new(),
                 BlockSortDirection::MostRecentLast,
-                ctx,
             )
         });
 
@@ -84,7 +80,7 @@ fn test_run_find_on_block_list_pin_to_top() {
         mock_terminal_model.simulate_block("foobar", "foo\r\nbar\r\n");
         mock_terminal_model.simulate_block("barbaz", "bar baz\r\n");
 
-        let run = app.update(|ctx| {
+        let run = app.update(|_| {
             run_find_on_block_list(
                 FindOptions {
                     query: Some("bar".to_owned().into()),
@@ -93,9 +89,7 @@ fn test_run_find_on_block_list_pin_to_top() {
                     ..Default::default()
                 },
                 mock_terminal_model.block_list(),
-                &HashMap::new(),
                 BlockSortDirection::MostRecentFirst,
-                ctx,
             )
         });
 
@@ -140,7 +134,7 @@ fn test_run_find_on_block_list_case_sensitive() {
         mock_terminal_model.simulate_block("foobar", "foo\r\nbar\r\n");
         mock_terminal_model.simulate_block("Barbaz", "Bar baz\r\n");
 
-        let run = app.update(|ctx| {
+        let run = app.update(|_| {
             run_find_on_block_list(
                 FindOptions {
                     query: Some("Bar".to_owned().into()),
@@ -149,9 +143,7 @@ fn test_run_find_on_block_list_case_sensitive() {
                     ..Default::default()
                 },
                 mock_terminal_model.block_list(),
-                &HashMap::new(),
                 BlockSortDirection::MostRecentLast,
-                ctx,
             )
         });
 
@@ -185,7 +177,7 @@ fn test_run_find_on_block_list_regex_enabled() {
         mock_terminal_model.simulate_block("foobar", "foo\r\nbar\r\n");
         mock_terminal_model.simulate_block("barbaz", "bar baz\r\n");
 
-        let run = app.update(|ctx| {
+        let run = app.update(|_| {
             run_find_on_block_list(
                 FindOptions {
                     query: Some("ba[rz]".to_owned().into()),
@@ -194,9 +186,7 @@ fn test_run_find_on_block_list_regex_enabled() {
                     ..Default::default()
                 },
                 mock_terminal_model.block_list(),
-                &HashMap::new(),
                 BlockSortDirection::MostRecentLast,
-                ctx,
             )
         });
 
@@ -258,7 +248,7 @@ fn test_run_find_on_block_list_with_filtered_block() {
         mock_terminal_model
             .update_filter_on_block(2.into(), BlockFilterQuery::new_for_test("bat".to_owned()));
 
-        let run = app.update(|ctx| {
+        let run = app.update(|_| {
             run_find_on_block_list(
                 FindOptions {
                     query: Some("bar".to_owned().into()),
@@ -267,9 +257,7 @@ fn test_run_find_on_block_list_with_filtered_block() {
                     ..Default::default()
                 },
                 mock_terminal_model.block_list(),
-                &HashMap::new(),
                 BlockSortDirection::MostRecentLast,
-                ctx,
             )
         });
 
@@ -370,7 +358,7 @@ fn test_rerun_on_block_preserves_focused_match_in_active_block() {
 
         let last_block_index: BlockIndex = 2.into();
 
-        let mut run = app.update(|ctx| {
+        let mut run = app.update(|_| {
             run_find_on_block_list(
                 FindOptions {
                     query: Some("bar".to_owned().into()),
@@ -379,9 +367,7 @@ fn test_rerun_on_block_preserves_focused_match_in_active_block() {
                     ..Default::default()
                 },
                 mock_terminal_model.block_list(),
-                &HashMap::new(),
                 BlockSortDirection::MostRecentLast,
-                ctx,
             )
         });
 
@@ -431,7 +417,7 @@ fn test_rerun_on_block_preserves_focused_match_in_older_block() {
         let last_block_index: BlockIndex = 2.into();
         let older_block_index: BlockIndex = 1.into();
 
-        let mut run = app.update(|ctx| {
+        let mut run = app.update(|_| {
             run_find_on_block_list(
                 FindOptions {
                     query: Some("bar".to_owned().into()),
@@ -440,9 +426,7 @@ fn test_rerun_on_block_preserves_focused_match_in_older_block() {
                     ..Default::default()
                 },
                 mock_terminal_model.block_list(),
-                &HashMap::new(),
                 BlockSortDirection::MostRecentLast,
-                ctx,
             )
         });
 

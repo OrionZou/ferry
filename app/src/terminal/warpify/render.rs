@@ -1,4 +1,3 @@
-use markdown_parser::{FormattedText, FormattedTextFragment, FormattedTextLine};
 use pathfinder_color::ColorU;
 use pathfinder_geometry::rect::RectF;
 use pathfinder_geometry::vector::Vector2F;
@@ -6,8 +5,7 @@ use warp_core::ui::appearance::Appearance;
 use warp_core::ui::theme::{Fill, WarpTheme};
 use warpui::elements::{
     Align, ConstrainedBox, Container, CornerRadius, CrossAxisAlignment, Flex, FormattedTextElement,
-    HighlightedHyperlink, Icon, MouseStateHandle, ParentElement, Radius, Rect, Shrinkable, Stack,
-    Text,
+    Icon, MouseStateHandle, ParentElement, Radius, Rect, Shrinkable, Stack, Text,
 };
 use warpui::fonts::{FamilyId, Properties, Weight};
 use warpui::ui_components::components::{UiComponent as _, UiComponentStyles};
@@ -15,8 +13,8 @@ use warpui::{AppContext, Element, EventContext, PaintContext, SingletonEntity as
 
 use super::settings::WarpifySettings;
 use super::SubshellSource;
-use crate::ai::blocklist::inline_action::inline_action_icons;
 use crate::ui_components::blended_colors;
+use crate::view_components::inline_action_icons;
 
 /// The flag font size varies with the monospace font width, but if it gets too big it will start
 /// to overlap with the prompt grid. This should eventually be fixed by growing the block height to
@@ -125,39 +123,6 @@ pub fn build_command_row(
         .with_horizontal_padding(16.)
         .with_horizontal_margin(HORIZONTAL_TEXT_MARGIN)
         .with_margin_top(16.)
-}
-
-/// UI helper to render the description row of an SSH rich content block.
-pub fn build_description_row(
-    text: FormattedText,
-    theme: &WarpTheme,
-    appearance: &Appearance,
-    highlight_index: HighlightedHyperlink,
-) -> FormattedTextElement {
-    let font_size = appearance.monospace_font_size();
-    let font_family = appearance.monospace_font_family();
-    let code_font_family = appearance.monospace_font_family();
-    let font_color = blended_colors::text_sub(theme, theme.background());
-
-    FormattedTextElement::new(
-        text,
-        font_size,
-        font_family,
-        code_font_family,
-        font_color,
-        highlight_index.clone(),
-    )
-}
-
-pub fn description_row(text: &str, theme: &WarpTheme, appearance: &Appearance) -> Box<dyn Element> {
-    let text = FormattedText::new(vec![FormattedTextLine::Line(vec![
-        FormattedTextFragment::plain_text(text),
-    ])]);
-
-    apply_spacing_styles(Container::new(
-        build_description_row(text, theme, appearance, Default::default()).finish(),
-    ))
-    .finish()
 }
 
 /// Renders a "Never Warpify this host" link or nothing.

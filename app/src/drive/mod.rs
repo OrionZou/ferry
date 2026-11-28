@@ -9,7 +9,6 @@ pub mod settings;
 pub mod sharing;
 pub mod workflows;
 
-use std::cmp::Ordering;
 use std::fmt;
 
 pub use cloud_objects::drive::CloudObjectTypeAndId;
@@ -17,8 +16,7 @@ use serde::{Deserialize, Serialize};
 use warp_core::user_preferences::GetUserPreferences as _;
 use warpui::AppContext;
 
-use crate::cloud_object::model::view::{CloudViewModel, UpdateTimestamp};
-use crate::cloud_object::{CloudObject, ObjectType};
+use crate::cloud_object::ObjectType;
 use crate::server::ids::ServerId;
 use crate::ui_components::icons::Icon;
 
@@ -27,8 +25,6 @@ pub enum DriveIndexVariant {
     MainIndex,
     Trash,
 }
-
-type SortByComparator<'a> = dyn FnMut(&&dyn CloudObject, &&dyn CloudObject) -> Ordering + 'a;
 
 #[derive(Debug, Clone, Eq, PartialEq, Default)]
 pub struct OpenWarpDriveObjectSettings {
@@ -132,70 +128,4 @@ pub enum DriveSortOrder {
     AlphabeticalAscending,
     /// Sort by object type, with folders first
     ByObjectType,
-}
-
-impl DriveSortOrder {
-    /// Returns the comparator that can be used for sorting items returned by
-    /// CloudModel::cloud_objects_in_space, for example (so more specifically, on the iterator of
-    /// type Iterator<Item = &'_ dyn CloudObject>)
-    pub fn sort_by<'a>(
-        &self,
-        cloud_model: &'a CloudViewModel,
-        update_timestamp: UpdateTimestamp,
-        app: &'a AppContext,
-    ) -> Box<SortByComparator<'a>> {
-        match self {
-            // Sorts newly-created objects to be at the top of the list
-            Self::ByTimestamp => Box::new(
-                move |a: &&dyn CloudObject, b: &&dyn CloudObject| -> Ordering {
-                    cloud_model
-                        .object_sorting_timestamp(*a, update_timestamp, app)
-                        .cmp(&cloud_model.object_sorting_timestamp(*b, update_timestamp, app))
-                        .reverse()
-                },
-            ),
-            Self::AlphabeticalDescending => Box::new(
-                move |a: &&dyn CloudObject, b: &&dyn CloudObject| -> Ordering {
-                    a.display_name()
-                        .to_lowercase()
-                        .cmp(&b.display_name().to_lowercase())
-                },
-            ),
-            Self::AlphabeticalAscending => Box::new(
-                move |a: &&dyn CloudObject, b: &&dyn CloudObject| -> Ordering {
-                    b.display_name()
-                        .to_lowercase()
-                        .cmp(&a.display_name().to_lowercase())
-                },
-            ),
-            Self::ByObjectType => Box::new(
-                move |a: &&dyn CloudObject, b: &&dyn CloudObject| -> Ordering {
-                    let order = |obj: &&dyn CloudObject| match obj.object_type() {
-                        ObjectType::Folder => 0,
-                        ObjectType::GenericStringObject(_) => 1,
-                        ObjectType::Notebook => 2,
-                        ObjectType::Workflow => 3,
-                    };
-
-                    // First compare by object type ordering, then by display name alphabetically if equal
-                    order(a).cmp(&order(b)).then_with(|| {
-                        a.display_name()
-                            .to_lowercase()
-                            .cmp(&b.display_name().to_lowercase())
-                    })
-                },
-            ),
-        }
-    }
-
-    /// Returns the text that is used to display the sorting option in the KnowledgeIndex's sorting menu
-    pub fn menu_text(&self, index_variant: DriveIndexVariant) -> &str {
-        match (self, index_variant) {
-            (DriveSortOrder::ByTimestamp, DriveIndexVariant::MainIndex) => "Last updated",
-            (DriveSortOrder::ByTimestamp, DriveIndexVariant::Trash) => "Last trashed",
-            (DriveSortOrder::AlphabeticalDescending, _) => "A to Z",
-            (DriveSortOrder::AlphabeticalAscending, _) => "Z to A",
-            (DriveSortOrder::ByObjectType, _) => "Type",
-        }
-    }
 }

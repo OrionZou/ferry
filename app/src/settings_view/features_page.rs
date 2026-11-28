@@ -59,27 +59,26 @@ use crate::search::command_search::settings::{
     CommandSearchSettings, ShowGlobalWorkflowsInUniversalSearch,
 };
 use crate::server::telemetry::TelemetryEvent;
-use crate::settings::ai::AISettings;
 use crate::settings::native_preference::{NativePreferenceSettings, UserNativePreference};
 use crate::settings::{
-    AISettingsChangedEvent, AliasExpansionEnabled, AliasExpansionSettings, AppEditorSettings,
-    AutocompleteSymbols, AutosuggestionKeybindingHint, ChangelogSettings, CloudPreferencesSettings,
+    AliasExpansionEnabled, AliasExpansionSettings, AppEditorSettings, AutocompleteSymbols,
+    AutosuggestionKeybindingHint, ChangelogSettings, CloudPreferencesSettings,
     CodeEditorLineNumberMode, CodeEditorLineNumberModeSetting, CodeSettings, CommandCorrections,
-    CompletionsOpenWhileTyping, CopyOnSelect, CtrlTabBehavior, DefaultSessionMode,
-    ErrorUnderliningEnabled, ExtraMetaKeys, GPUSettings, GlobalHotkeyMode, InputSettings,
-    InputSettingsChangedEvent, LinuxSelectionClipboard, MiddleClickPasteEnabled,
-    MouseScrollMultiplier, PreferLowPowerGPU, PreferredGraphicsBackend, QuakeModeSettings,
-    ScrollSettings, ScrollSettingsChangedEvent, SelectionSettings, ShowAutosuggestionIgnoreButton,
-    ShowChangelogAfterUpdate, SshSettings, SyntaxHighlighting, TabBehavior,
-    UserNativeRedirectPreference, VimModeEnabled, VimStatusBar, VimUnnamedSystemClipboard,
-    DEFAULT_QUAKE_MODE_SIZE_PERCENTAGES, QUAKE_WINDOW_AUTOHIDE_SUPPORTED,
+    CompletionsOpenWhileTyping, CopyOnSelect, CtrlTabBehavior, ErrorUnderliningEnabled,
+    ExtraMetaKeys, GPUSettings, GlobalHotkeyMode, InputSettings, InputSettingsChangedEvent,
+    LinuxSelectionClipboard, MiddleClickPasteEnabled, MouseScrollMultiplier, PreferLowPowerGPU,
+    PreferredGraphicsBackend, QuakeModeSettings, ScrollSettings, ScrollSettingsChangedEvent,
+    SelectionSettings, ShowAutosuggestionIgnoreButton, ShowChangelogAfterUpdate, SshSettings,
+    SyntaxHighlighting, TabBehavior, UserNativeRedirectPreference, VimModeEnabled, VimStatusBar,
+    VimUnnamedSystemClipboard, DEFAULT_QUAKE_MODE_SIZE_PERCENTAGES,
+    QUAKE_WINDOW_AUTOHIDE_SUPPORTED,
 };
 use crate::terminal::alt_screen_reporting::{
     AltScreenReporting, FocusReportingEnabled, MouseReportingEnabled, ScrollReportingEnabled,
 };
 use crate::terminal::general_settings::{
-    GeneralSettings, LinkTooltip, LoginItem, QuitOnLastWindowClosed, RestoreSession,
-    ShowWarningBeforeQuitting,
+    DefaultSessionMode, GeneralSettings, GeneralSettingsChangedEvent, LinkTooltip, LoginItem,
+    QuitOnLastWindowClosed, RestoreSession, ShowWarningBeforeQuitting,
 };
 use crate::terminal::input::OPEN_COMPLETIONS_KEYBINDING_NAME;
 use crate::terminal::keys_settings::{
@@ -445,22 +444,6 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
 
     toggle_binding_pairs.push(
         ToggleSettingActionPair::new(
-            "input hint text",
-            builder(SettingsAction::FeaturesPageToggle(
-                FeaturesPageAction::ToggleShowInputHintText,
-            )),
-            context,
-            flags::SHOW_INPUT_HINT_TEXT_CONTEXT_FLAG,
-        )
-        .is_supported_on_current_platform(
-            InputSettings::as_ref(app)
-                .show_hint_text
-                .is_supported_on_current_platform(),
-        ),
-    );
-
-    toggle_binding_pairs.push(
-        ToggleSettingActionPair::new(
             "editing commands with Vim keybindings",
             builder(SettingsAction::FeaturesPageToggle(
                 FeaturesPageAction::ToggleVimMode,
@@ -636,7 +619,6 @@ pub enum FeaturesPageAction {
     ToggleAliasExpansion,
     ToggleMiddleClickPaste,
     ToggleCodeAsDefaultEditor,
-    ToggleShowInputHintText,
     ToggleUseAudibleBell,
     TogglePreferLowPowerGPU,
     ToggleVimMode,
@@ -856,13 +838,6 @@ impl FeaturesPageAction {
                 action: "ToggleCodeAsDefaultEditor".to_string(),
                 value: to_string(*CodeSettings::as_ref(ctx).code_as_default_editor.value()),
             },
-            Self::ToggleShowInputHintText => {
-                let settings = InputSettings::as_ref(ctx);
-                TelemetryEvent::FeaturesPageAction {
-                    action: "ToggleShowInputHintText".to_string(),
-                    value: to_string(*settings.show_hint_text),
-                }
-            }
             Self::ActivationKeybindEditorClicked => TelemetryEvent::FeaturesPageAction {
                 action: "ActivationKeybindEditorClicked".to_string(),
                 value: String::new(),
@@ -1639,11 +1614,6 @@ impl TypedActionView for FeaturesPageView {
                         .toggle_and_save_value(ctx));
                 });
             }
-            ToggleShowInputHintText => {
-                InputSettings::handle(ctx).update(ctx, |input_settings, ctx| {
-                    report_if_error!(input_settings.show_hint_text.toggle_and_save_value(ctx));
-                });
-            }
             ToggleLinkTooltip => {
                 GeneralSettings::handle(ctx).update(ctx, |settings, ctx| {
                     report_if_error!(settings.link_tooltip.toggle_and_save_value(ctx));
@@ -1722,11 +1692,11 @@ impl TypedActionView for FeaturesPageView {
             }
             SetDefaultSessionMode(mode) => self.set_default_session_mode(mode, ctx),
             SetDefaultTabConfig(path) => {
-                AISettings::handle(ctx).update(ctx, |ai_settings, ctx| {
-                    report_if_error!(ai_settings
+                GeneralSettings::handle(ctx).update(ctx, |general_settings, ctx| {
+                    report_if_error!(general_settings
                         .default_session_mode_internal
                         .set_value(DefaultSessionMode::TabConfig, ctx));
-                    report_if_error!(ai_settings
+                    report_if_error!(general_settings
                         .default_tab_config_path
                         .set_value(path.clone(), ctx));
                 });
@@ -2011,8 +1981,11 @@ impl FeaturesPageView {
             ctx.notify();
         });
 
-        ctx.subscribe_to_model(&AISettings::handle(ctx), |me, _, event, ctx| {
-            if matches!(event, AISettingsChangedEvent::DefaultSessionMode { .. }) {
+        ctx.subscribe_to_model(&GeneralSettings::handle(ctx), |me, _, event, ctx| {
+            if matches!(
+                event,
+                GeneralSettingsChangedEvent::DefaultSessionMode { .. }
+            ) {
                 Self::update_default_session_mode_dropdown(
                     me.default_session_mode_dropdown.clone(),
                     ctx,
@@ -3286,21 +3259,19 @@ impl FeaturesPageView {
         dropdown.update(
             ctx,
             |dropdown: &mut FilterableDropdown<FeaturesPageAction>, ctx| {
-                let ai_settings = AISettings::as_ref(ctx);
-                let current_mode = ai_settings.default_session_mode(ctx);
-                let current_tab_config_path = ai_settings.default_tab_config_path().to_string();
+                let general_settings = GeneralSettings::as_ref(ctx);
+                let current_mode = general_settings.default_session_mode();
+                let current_tab_config_path =
+                    general_settings.default_tab_config_path().to_string();
 
                 // Build items: built-in modes (skip TabConfig since configs are listed individually,
-                // skip DockerSandbox when its feature flag is disabled, and skip the agent modes,
-                // which this build doesn't have).
+                // and skip DockerSandbox when its feature flag is disabled).
                 let docker_sandbox_enabled = FeatureFlag::LocalDockerSandbox.is_enabled();
                 let mut items: Vec<DropdownItem<FeaturesPageAction>> = DefaultSessionMode::iter()
                     .filter(|val| match val {
                         DefaultSessionMode::Terminal => true,
                         DefaultSessionMode::DockerSandbox => docker_sandbox_enabled,
-                        DefaultSessionMode::TabConfig
-                        | DefaultSessionMode::Agent
-                        | DefaultSessionMode::CloudAgent => false,
+                        DefaultSessionMode::TabConfig => false,
                     })
                     .map(|val| {
                         DropdownItem::new(
@@ -3348,8 +3319,8 @@ impl FeaturesPageView {
         value: &DefaultSessionMode,
         ctx: &mut ViewContext<Self>,
     ) {
-        AISettings::handle(ctx).update(ctx, |ai_settings, ctx| {
-            report_if_error!(ai_settings
+        GeneralSettings::handle(ctx).update(ctx, |general_settings, ctx| {
+            report_if_error!(general_settings
                 .default_session_mode_internal
                 .set_value(*value, ctx));
         });

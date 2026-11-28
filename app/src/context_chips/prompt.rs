@@ -1,6 +1,8 @@
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use settings::Setting as _;
+use settings_value::SettingsValue;
 use warpui::{
     Entity, GetSingletonModelHandle, ModelContext, ModelHandle, SingletonEntity, UpdateModel,
 };
@@ -72,17 +74,7 @@ where
 }
 
 /// Serializable configuration for the current prompt.
-#[derive(
-    Clone,
-    Debug,
-    Default,
-    Serialize,
-    Deserialize,
-    PartialEq,
-    Eq,
-    schemars::JsonSchema,
-    settings_value::SettingsValue,
-)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[schemars(description = "Prompt layout configuration.")]
 pub struct PromptConfiguration {
     #[serde(default, deserialize_with = "deserialize_prompt_chips")]
@@ -97,6 +89,47 @@ pub struct PromptConfiguration {
     /// The separator to use as a trailing character at the end of Warp prompt, if any.
     #[schemars(description = "Trailing separator character for the prompt.")]
     separator: WarpPromptSeparator,
+}
+
+impl SettingsValue for PromptConfiguration {
+    fn to_file_value(&self) -> Value {
+        let mut obj = serde_json::Map::new();
+        obj.insert("chips".to_owned(), self.chips.to_file_value());
+        obj.insert(
+            "did_separate_git_diff_stats".to_owned(),
+            self.did_separate_git_diff_stats.to_file_value(),
+        );
+        obj.insert(
+            "same_line_prompt_enabled".to_owned(),
+            self.same_line_prompt_enabled.to_file_value(),
+        );
+        obj.insert("separator".to_owned(), self.separator.to_file_value());
+        Value::Object(obj)
+    }
+
+    fn from_file_value(value: &Value) -> Option<Self> {
+        let obj = value.as_object()?;
+        // Like `deserialize_prompt_chips`, silently drop any chips with unrecognized chip kinds
+        // so saved prompt configs remain intact when chip kinds are removed.
+        let chips = match obj.get("chips") {
+            Some(chips) => chips
+                .as_array()?
+                .iter()
+                .filter_map(PromptChip::from_file_value)
+                .collect(),
+            None => Vec::new(),
+        };
+        let did_separate_git_diff_stats = match obj.get("did_separate_git_diff_stats") {
+            Some(value) => bool::from_file_value(value)?,
+            None => false,
+        };
+        Some(Self {
+            chips,
+            did_separate_git_diff_stats,
+            same_line_prompt_enabled: bool::from_file_value(obj.get("same_line_prompt_enabled")?)?,
+            separator: WarpPromptSeparator::from_file_value(obj.get("separator")?)?,
+        })
+    }
 }
 
 #[derive(
@@ -284,13 +317,6 @@ impl Prompt {
             self.config = Self::from_user_settings(ctx);
             ctx.emit(PromptEvent::Changed);
         }
-    }
-
-    /// Updates the in-memory prompt configuration to reflect an AI input model change.
-    fn handle_ai_input_model_change(&mut self, ctx: &mut ModelContext<Self>) {
-        log::debug!("Loading new prompt configuration due to AI input model change");
-        self.config = Self::from_user_settings(ctx);
-        ctx.emit(PromptEvent::Changed);
     }
 }
 

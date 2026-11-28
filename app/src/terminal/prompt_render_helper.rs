@@ -20,7 +20,6 @@ use super::session_settings::SessionSettings;
 use super::settings::TerminalSettings;
 use super::shell::ShellType;
 use super::{prompt, SizeInfo, TerminalModel};
-use crate::ai::blocklist::BlocklistAIInputModel;
 use crate::appearance::Appearance;
 use crate::context_chips::display::PromptDisplay;
 use crate::context_chips::spacing;
@@ -101,21 +100,6 @@ pub fn should_render_prompt_on_same_line(
     }
 }
 
-/// Returns `true` if the shell or AI prompt should be rendered using the editors
-/// `EditorDecoratorElements` API.
-///
-/// The AI prompt is unconditionally rendered above the input.
-pub fn should_render_prompt_using_editor_decorator_elements(
-    is_universal_developer_input: bool,
-    ai_input_model: &ModelHandle<BlocklistAIInputModel>,
-    model: &TerminalModel,
-    app: &AppContext,
-) -> bool {
-    should_render_prompt_on_same_line(is_universal_developer_input, model, app)
-        && (!ai_input_model.as_ref(app).is_ai_input_enabled()
-            || FeatureFlag::AgentView.is_enabled())
-}
-
 pub(in crate::terminal) struct PromptAndPadding {
     pub element: PromptAndPaddingElement,
     pub padding_left: f32,
@@ -173,8 +157,6 @@ pub struct PromptRenderHelper {
     prompt_view: ViewHandle<PromptDisplay>,
     prompt_selection_state_handle: SelectionHandle,
     input_render_state_model_handle: ModelHandle<InputRenderStateModel>,
-
-    ai_input_model: ModelHandle<BlocklistAIInputModel>,
 }
 
 #[derive(Clone, Copy)]
@@ -199,7 +181,6 @@ impl PromptRenderHelper {
         prompt_selection_state_handle: SelectionHandle,
         parent_view_id: EntityId,
         input_render_state_model_handle: ModelHandle<InputRenderStateModel>,
-        ai_input_model: ModelHandle<BlocklistAIInputModel>,
     ) -> Self {
         Self {
             sessions,
@@ -207,7 +188,6 @@ impl PromptRenderHelper {
             prompt_selection_state_handle,
             prompt_parent_view_id: parent_view_id,
             input_render_state_model_handle,
-            ai_input_model,
         }
     }
 
@@ -410,12 +390,7 @@ impl PromptRenderHelper {
             InputSettings::as_ref(app).is_universal_developer_input_enabled(app);
         let render_prompt_on_same_line =
             should_render_prompt_on_same_line(is_universal_input, model, app);
-        let padding_right = if should_render_prompt_using_editor_decorator_elements(
-            is_universal_input,
-            &self.ai_input_model,
-            model,
-            app,
-        ) {
+        let padding_right = if render_prompt_on_same_line {
             LPROMPT_RIGHT_PADDING_SAME_LINE_PROMPT
         } else {
             *TERMINAL_VIEW_PADDING_LEFT
@@ -593,12 +568,7 @@ impl PromptRenderHelper {
             InputSettings::as_ref(app).is_universal_developer_input_enabled(app);
 
         let should_render_prompt_using_editor_decorator_elements =
-            should_render_prompt_using_editor_decorator_elements(
-                is_universal_input,
-                &self.ai_input_model,
-                terminal_model,
-                app,
-            );
+            should_render_prompt_on_same_line(is_universal_input, terminal_model, app);
         let view_id = self.prompt_parent_view_id;
         let position_id = format!("{prompt_side}_{view_id}");
         let size_info = app.model(&self.input_render_state_model_handle).size_info();

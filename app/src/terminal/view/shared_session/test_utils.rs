@@ -1,5 +1,4 @@
 use session_sharing_protocol::common::{ParticipantId, ParticipantList, SessionId};
-use session_sharing_protocol::sharer::SessionSourceType;
 use warpui::platform::WindowStyle;
 use warpui::{App, SingletonEntity, ViewHandle};
 
@@ -56,7 +55,6 @@ pub fn terminal_view_for_viewer(app: &mut App) -> ViewHandle<TerminalView> {
             ReplicaId::random(),
             Box::new(ParticipantList::default()),
             SessionId::new(),
-            SessionSourceType::User,
             ctx,
         );
     });
