@@ -497,10 +497,7 @@ impl CloudModel {
                 self.upsert_from_server_notebook(notebook, ctx);
             }
             ServerCloudObject::Workflow(workflow) => {
-                // Agent Mode prompts are no longer supported; updates for them are ignored.
-                if !workflow.model.data.is_agent_mode_workflow() {
-                    self.upsert_from_server_workflow(*workflow, ctx);
-                }
+                self.upsert_from_server_workflow(*workflow, ctx);
             }
             ServerCloudObject::Folder(folder) => {
                 self.upsert_from_server_folder(folder, ctx);
@@ -514,14 +511,6 @@ impl CloudModel {
             ServerCloudObject::WorkflowEnum(workflow_enum) => {
                 self.upsert_from_server_object(workflow_enum, ctx);
             }
-            // AI-only object types are no longer supported; updates for them are ignored.
-            ServerCloudObject::AIFact(_)
-            | ServerCloudObject::MCPServer(_)
-            | ServerCloudObject::AIExecutionProfile(_)
-            | ServerCloudObject::TemplatableMCPServer(_)
-            | ServerCloudObject::AmbientAgentEnvironment(_)
-            | ServerCloudObject::ScheduledAmbientAgent(_)
-            | ServerCloudObject::CloudAgentConfig(_) => {}
         }
     }
 

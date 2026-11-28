@@ -1058,12 +1058,6 @@ fn save_pane_state(
                     .shell_launch_data
                     .as_ref()
                     .and_then(|shell| serde_json::to_string(shell).ok()),
-                // These columns held agent state in older builds; they are no longer written.
-                input_config: None,
-                llm_model_override: None,
-                active_profile_id: None,
-                conversation_ids: None,
-                active_conversation_id: None,
             };
 
             diesel::insert_into(schema::terminal_panes::dsl::terminal_panes)
@@ -1949,23 +1943,13 @@ fn read_node(
 }
 
 /// Converts a persisted generic string object into a cloud object.
-///
-/// AI-only object kinds (rules, MCP servers, execution profiles, cloud environments and scheduled
-/// agents) written by older builds are no longer supported and yield `None`, so they are skipped
-/// on load.
 fn box_persisted_generic_string_object(
     object: PersistedGenericStringObject,
-) -> Option<Box<dyn CloudObject>> {
+) -> Box<dyn CloudObject> {
     match object {
-        PersistedGenericStringObject::Preference(object) => Some(Box::new(object)),
-        PersistedGenericStringObject::EnvVarCollection(object) => Some(Box::new(object)),
-        PersistedGenericStringObject::WorkflowEnum(object) => Some(Box::new(object)),
-        PersistedGenericStringObject::AIFact(_)
-        | PersistedGenericStringObject::MCPServer(_)
-        | PersistedGenericStringObject::TemplatableMCPServer(_)
-        | PersistedGenericStringObject::AIExecutionProfile(_)
-        | PersistedGenericStringObject::CloudEnvironment(_)
-        | PersistedGenericStringObject::ScheduledAmbientAgent(_) => None,
+        PersistedGenericStringObject::Preference(object) => Box::new(object),
+        PersistedGenericStringObject::EnvVarCollection(object) => Box::new(object),
+        PersistedGenericStringObject::WorkflowEnum(object) => Box::new(object),
     }
 }
 
@@ -2152,8 +2136,6 @@ fn read_sqlite_data(
     cloud_objects.extend(
         workflow_persistence::read_workflows(conn, &read_context)?
             .into_iter()
-            // Agent Mode prompts saved by older builds are no longer supported; skip them.
-            .filter(|workflow| !workflow.model().data.is_agent_mode_workflow())
             .map(|workflow| Box::new(workflow) as Box<dyn CloudObject>),
     );
     cloud_objects.extend(
@@ -2169,7 +2151,7 @@ fn read_sqlite_data(
     cloud_objects.extend(
         generic_string_persistence::read_generic_string_objects(conn, &read_context)?
             .into_iter()
-            .filter_map(box_persisted_generic_string_object),
+            .map(box_persisted_generic_string_object),
     );
 
     let db_teams: Vec<model::Team> = schema::teams::dsl::teams.load(conn)?;
@@ -2347,7 +2329,6 @@ impl From<StartedCommandMetadata> for model::NewCommand {
                 .cloud_workflow_id
                 .map(|id| id.sqlite_uid_hash(ObjectIdType::Workflow)),
             workflow_command: metadata.workflow_command,
-            is_agent_executed: None,
         }
     }
 }

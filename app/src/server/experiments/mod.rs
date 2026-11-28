@@ -28,22 +28,8 @@ pub use model::{Event as ServerExperimentsEvent, ServerExperiments};
 pub enum ServerExperiment {
     SessionSharingExperiment,
     SessionSharingControl,
-    DisableAgentModeExperiment,
     EnvVarsEarlyAccessExperiment,
-    AgentModeAnalyticsExperiment,
     WindowsLaunchExperiment,
-    CodebaseContextExperiment,
-    CodebaseContextControl,
-    SuggestedCodeDiffsControl,
-    SuggestedCodeDiffsExperiment,
-    BuildPlanAutoReloadControl,
-    BuildPlanAutoReloadBannerToggle,
-    BuildPlanAutoReloadPostPurchaseModal,
-    PromptSuggestionsViaMaaControl,
-    PromptSuggestionsViaMaaExperiment,
-    PromptSuggestionsViaMaaOutOfBandExperiment,
-    OzMultiHarnessControl,
-    OzMultiHarnessExperiment,
     /// A test-only experiment.
     /// Does not correspond to a real server-side experiment.
     #[cfg(test)]
@@ -71,63 +57,12 @@ impl ServerExperiment {
             Self::SessionSharingControl => {
                 FeatureFlag::CreatingSharedSessions.set_enabled(false);
             }
-            Self::DisableAgentModeExperiment => {
-                FeatureFlag::AgentMode.set_enabled(false);
-            }
             Self::EnvVarsEarlyAccessExperiment => {
                 // EnvVars is now always enabled; no-op.
-            }
-            Self::AgentModeAnalyticsExperiment => {
-                FeatureFlag::AgentModeAnalytics.set_enabled(true);
-                FeatureFlag::AIRules.set_enabled(true);
-                FeatureFlag::SuggestedRules.set_enabled(true);
             }
             Self::WindowsLaunchExperiment => {
                 // TODO(alokedesai): Clean this up now that we no longer gate access to the Windows
                 // build on an allowlist.
-            }
-            Self::CodebaseContextExperiment => {
-                FeatureFlag::FullSourceCodeEmbedding.set_enabled(true);
-                FeatureFlag::CodebaseIndexPersistence.set_enabled(true);
-                FeatureFlag::CodebaseIndexSpeedbump.set_enabled(true);
-                FeatureFlag::CrossRepoContext.set_enabled(true);
-            }
-            Self::CodebaseContextControl => {
-                FeatureFlag::FullSourceCodeEmbedding.set_enabled(false);
-                FeatureFlag::CodebaseIndexPersistence.set_enabled(false);
-                FeatureFlag::CodebaseIndexSpeedbump.set_enabled(false);
-                FeatureFlag::CrossRepoContext.set_enabled(false);
-            }
-            Self::SuggestedCodeDiffsExperiment => {}
-            Self::SuggestedCodeDiffsControl => {}
-            Self::BuildPlanAutoReloadControl => {
-                // Control group - disable both experiment flags
-                FeatureFlag::BuildPlanAutoReloadBannerToggle.set_enabled(false);
-                FeatureFlag::BuildPlanAutoReloadPostPurchaseModal.set_enabled(false);
-            }
-            Self::BuildPlanAutoReloadBannerToggle => {
-                // Experiment variant 1 - enable banner toggle modal
-                FeatureFlag::BuildPlanAutoReloadBannerToggle.set_enabled(true);
-                FeatureFlag::BuildPlanAutoReloadPostPurchaseModal.set_enabled(false);
-            }
-            Self::BuildPlanAutoReloadPostPurchaseModal => {
-                // Experiment variant 2 - enable post-purchase modal
-                FeatureFlag::BuildPlanAutoReloadBannerToggle.set_enabled(false);
-                FeatureFlag::BuildPlanAutoReloadPostPurchaseModal.set_enabled(true);
-            }
-            Self::PromptSuggestionsViaMaaControl => {
-                FeatureFlag::PromptSuggestionsViaMAA.set_enabled(false);
-            }
-            Self::PromptSuggestionsViaMaaOutOfBandExperiment => {
-                FeatureFlag::PromptSuggestionsViaMAA.set_enabled(true);
-            }
-            // The normal experiment arm is no longer used.
-            Self::PromptSuggestionsViaMaaExperiment => {}
-            Self::OzMultiHarnessControl => {
-                FeatureFlag::AgentHarness.set_enabled(false);
-            }
-            Self::OzMultiHarnessExperiment => {
-                FeatureFlag::AgentHarness.set_enabled(true);
             }
             #[cfg(test)]
             Self::TestExperiment => {

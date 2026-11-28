@@ -620,12 +620,7 @@ impl BlockList {
 
     fn ensure_active_block_after_shared_session_scrollback(&mut self) {
         if self.active_block().finished() {
-            self.create_new_block(
-                BlockId::new(),
-                BootstrapStage::PostBootstrapPrecmd,
-                None,
-                None,
-            );
+            self.create_new_block(BlockId::new(), BootstrapStage::PostBootstrapPrecmd, None);
         }
     }
 
@@ -636,7 +631,6 @@ impl BlockList {
             BlockId::new(),
             BootstrapStage::WarpInput,
             Default::default(),
-            None,
         );
         self.start_active_block();
         self.update_active_block_height();
@@ -1944,22 +1938,6 @@ impl BlockList {
         self.bootstrap_stage == BootstrapStage::ScriptExecution
     }
 
-    #[cfg(test)]
-    pub fn create_new_block_with_local_status(
-        &mut self,
-        block_id: BlockId,
-        bootstrap_stage: BootstrapStage,
-        precmd_value: Option<PrecmdValue>,
-        restored_block_was_local: bool,
-    ) {
-        self.create_new_block(
-            block_id,
-            bootstrap_stage,
-            precmd_value,
-            Some(restored_block_was_local),
-        );
-    }
-
     /// If a precmd_value is provided, then we delegate the precmd
     /// message to the block. In normal execution, we don't have
     /// this data here because it comes from a different hook dedicated
@@ -1971,7 +1949,6 @@ impl BlockList {
         block_id: BlockId,
         bootstrap_stage: BootstrapStage,
         precmd_value: Option<PrecmdValue>,
-        restored_block_was_local: Option<bool>,
     ) {
         let honor_ps1 = self.honor_ps1;
         let mut block = Block::new(
@@ -1987,9 +1964,6 @@ impl BlockList {
             honor_ps1,
             self.obfuscate_secrets,
         );
-        if let Some(is_local) = restored_block_was_local {
-            block.set_restored_block_was_local(is_local);
-        }
         if !self.blocks.is_empty() && self.active_block().is_for_in_band_command {
             if let Some(CachedPromptData {
                 prompt_grid,
@@ -2197,12 +2171,7 @@ impl BlockList {
             is_after_in_band_command: false,
         };
 
-        self.create_new_block(
-            block.id.clone(),
-            bootstrap_stage,
-            Some(precmd_value),
-            block.is_local,
-        );
+        self.create_new_block(block.id.clone(), bootstrap_stage, Some(precmd_value));
         if let Some(shell_host) = &block.shell_host {
             self.active_block_mut().set_shell_host(shell_host.clone());
         }
@@ -2302,7 +2271,6 @@ impl BlockList {
             data.next_block_id,
             next_bootstrap_stage,
             None, /*precmd_value*/
-            None, /* restored_block_was_local */
         );
         if next_bootstrap_stage == BootstrapStage::ScriptExecution {
             self.start_active_block();

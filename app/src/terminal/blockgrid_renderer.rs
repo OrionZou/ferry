@@ -7,13 +7,13 @@ use warpui::geometry::rect::RectF;
 use warpui::geometry::vector::{vec2f, Vector2F};
 use warpui::{AppContext, Element, EntityId, PaintContext};
 
-use super::model::ansi::{CursorShape, CursorStyle};
+use super::model::ansi::CursorShape;
 use super::model::grid::RespectDisplayedOutput;
 use super::model::image_map::StoredImageMetadata;
 use super::model::SecretHandle;
 use crate::settings::EnforceMinimumContrast;
 use crate::terminal::grid_renderer::{render_cursor, render_grid, CellGlyphCache};
-use crate::terminal::model::blockgrid::{BlockGrid, CursorDisplayPoint};
+use crate::terminal::model::blockgrid::BlockGrid;
 use crate::terminal::model::grid::grid_handler::Link;
 use crate::terminal::model::index::Point;
 use crate::terminal::model::ObfuscateSecrets;
@@ -158,30 +158,10 @@ impl BlockGrid {
         app: &AppContext,
     ) {
         let cursor_style = self.cursor_style();
-        let (cursor_display_point, is_cursor_on_wide_char, cursor_style, cursor_hint_text) =
-            match self.cursor_display_point() {
-                Some(CursorDisplayPoint::Visible(cursor_display_point)) => (
-                    cursor_display_point,
-                    self.grid_handler().is_cursor_on_wide_char(),
-                    cursor_style,
-                    cursor_hint_text,
-                ),
-                Some(CursorDisplayPoint::HiddenCache(cursor_display_point)) => (
-                    cursor_display_point,
-                    false,
-                    CursorStyle {
-                        shape: CursorShape::Hidden,
-                        ..cursor_style
-                    },
-                    None,
-                ),
-                None => return,
-            };
-
         render_cursor(
             grid_render_params,
-            cursor_display_point,
-            is_cursor_on_wide_char,
+            self.cursor_display_point(),
+            self.grid_handler().is_cursor_on_wide_char(),
             cursor_style,
             grid_render_params.size_info.padding_x_px(),
             grid_origin,

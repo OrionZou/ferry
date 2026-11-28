@@ -465,10 +465,6 @@ impl History {
         }
     }
 
-    pub fn all_live_session_ids(&self) -> HashSet<SessionId> {
-        self.session_id_to_shell_host.keys().cloned().collect()
-    }
-
     /// Initializes the history model for the given session.
     ///
     /// Command history from the shell's history file is read asynchronously on a background

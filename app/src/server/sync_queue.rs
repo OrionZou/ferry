@@ -1108,17 +1108,6 @@ impl SyncQueue {
                                 )
                                 .await
                             }
-                            // This build has no AI object models, so nothing enqueues the
-                            // creation of these object types.
-                            JsonObjectType::AIFact
-                            | JsonObjectType::AIExecutionProfile
-                            | JsonObjectType::MCPServer
-                            | JsonObjectType::TemplatableMCPServer
-                            | JsonObjectType::CloudEnvironment
-                            | JsonObjectType::ScheduledAmbientAgent
-                            | JsonObjectType::CloudAgentConfig => Err(anyhow::anyhow!(
-                                "Creating {json_object_type:?} objects is not supported"
-                            )),
                         },
                     }
                 }

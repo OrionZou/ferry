@@ -7,7 +7,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::{cmp, mem};
 
-use ai::diff_validation::DiffDelta;
 use itertools::Itertools;
 use languages::{language_by_filename, language_by_local_filename, language_by_name, Language};
 use num_traits::SaturatingSub;
@@ -61,7 +60,7 @@ use warpui::units::{IntoPixels, Pixels};
 use warpui::{AppContext, Entity, ModelContext, ModelHandle, SingletonEntity};
 
 use super::diff::{
-    add_inline_overlay_color, DiffModel, DiffModelEvent, DiffStatus, RenderableDiffHunk,
+    add_inline_overlay_color, DiffDelta, DiffModel, DiffModelEvent, DiffStatus, RenderableDiffHunk,
 };
 use crate::appearance::Appearance;
 use crate::code::editor::line_iterator::LineIterator;

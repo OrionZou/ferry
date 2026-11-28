@@ -723,19 +723,14 @@ impl WorkflowView {
                 model.highlight_syntax(ctx);
             });
 
-        if let Workflow::Command {
-            environment_variables,
-            ..
-        } = workflow_data
-        {
-            self.env_vars_state = EnvironmentVariablesState {
-                default_env_vars: *environment_variables,
-                is_dirty: false,
-            };
-            self.env_vars_selector.update(ctx, |selector, ctx| {
-                selector.set_selected_env_vars(*environment_variables, ctx)
-            });
-        }
+        let environment_variables = workflow_data.default_env_vars();
+        self.env_vars_state = EnvironmentVariablesState {
+            default_env_vars: environment_variables,
+            is_dirty: false,
+        };
+        self.env_vars_selector.update(ctx, |selector, ctx| {
+            selector.set_selected_env_vars(environment_variables, ctx)
+        });
         self.update_breadcrumb(ctx);
         self.update_editors_interactivity(ctx);
         self.refresh_pane_overflow_menu(ctx);

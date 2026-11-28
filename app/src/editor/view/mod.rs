@@ -848,16 +848,7 @@ pub fn init(ctx: &mut AppContext) {
             "Inspect Command",
             EditorAction::InspectCommand,
         )
-        .with_enabled(|| FeatureFlag::AgentMode.is_enabled())
         .with_context_predicate(id!("EditorView") & !id!("IMEOpen")),
-        EditableBinding::new(
-            "editor_view:inspect_command",
-            "Inspect Command",
-            EditorAction::InspectCommand,
-        )
-        .with_enabled(|| !FeatureFlag::AgentMode.is_enabled())
-        .with_context_predicate(id!("EditorView") & !id!("IMEOpen"))
-        .with_key_binding("cmdorctrl-i"),
     ]);
 
     ctx.register_editable_bindings([EditableBinding::new(

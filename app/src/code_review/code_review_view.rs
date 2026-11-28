@@ -58,7 +58,7 @@ use crate::appearance::Appearance;
 use crate::code::buffer_location::LocalOrRemotePath;
 use crate::code::editor::line::EditorLineLocation;
 use crate::code::editor::view::{CodeEditorEvent, CodeEditorRenderOptions, CodeEditorView};
-use crate::code::editor::{add_color, remove_color, GutterHoverTarget};
+use crate::code::editor::{add_color, remove_color, DiffDelta, GutterHoverTarget};
 use crate::code::editor_management::CodeEditorStatus;
 use crate::code::footer::{CodeFooterView, CodeFooterViewEvent};
 use crate::code::global_buffer_model::GlobalBufferModel;
@@ -2306,7 +2306,7 @@ impl CodeReviewView {
     }
 
     /// Converts GitDiffData hunks to DiffDelta format for CodeEditorView.apply_diffs
-    fn convert_hunks_to_diff_deltas(hunks: &[DiffHunk]) -> Vec<ai::diff_validation::DiffDelta> {
+    fn convert_hunks_to_diff_deltas(hunks: &[DiffHunk]) -> Vec<DiffDelta> {
         let mut diff_deltas = Vec::new();
 
         for hunk in hunks {
@@ -2336,7 +2336,7 @@ impl CodeReviewView {
                         if let Some(start) = current_replacement_start.take() {
                             let end = if has_removals { old_line } else { start };
 
-                            diff_deltas.push(ai::diff_validation::DiffDelta {
+                            diff_deltas.push(DiffDelta {
                                 replacement_line_range: start..end,
                                 insertion: current_insertion.clone(),
                             });
@@ -2353,7 +2353,7 @@ impl CodeReviewView {
 
             if let Some(start) = current_replacement_start.take() {
                 let end = if has_removals { old_line } else { start };
-                diff_deltas.push(ai::diff_validation::DiffDelta {
+                diff_deltas.push(DiffDelta {
                     replacement_line_range: start..end,
                     insertion: current_insertion,
                 });
@@ -2418,7 +2418,6 @@ impl CodeReviewView {
                             editor_view
                         })
                     },
-                    false,
                     ctx,
                 )
             });
@@ -2492,7 +2491,7 @@ impl CodeReviewView {
                 // file_id() will be None for these editors; no downstream code in code_review
                 // relies on file_id for deleted entries (save/conflict flows early-return on None).
                 // Content is populated via reset_with_state in apply_diff_to_code_editor.
-                LocalCodeEditorView::new(code_editor_view, None, false, ctx)
+                LocalCodeEditorView::new(code_editor_view, ctx)
             });
 
             Self::apply_diff_to_code_editor(&local_code_view, file, true, ctx);

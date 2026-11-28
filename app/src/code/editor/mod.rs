@@ -11,5 +11,5 @@ mod nav_bar;
 pub mod scroll;
 pub mod view;
 
-pub(crate) use diff::{add_color, remove_color};
+pub(crate) use diff::{add_color, remove_color, DiffDelta};
 pub use element::GutterHoverTarget;

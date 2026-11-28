@@ -1,11 +1,11 @@
 use warp_core::features::FeatureFlag;
 
 use crate::terminal::event_listener::ChannelEventListener;
-use crate::terminal::model::ansi::{self, Handler};
-use crate::terminal::model::blockgrid::{BlockGrid, CursorDisplayPoint};
+use crate::terminal::model::ansi::Handler;
+use crate::terminal::model::blockgrid::BlockGrid;
 use crate::terminal::model::grid::grid_handler::PerformResetGridChecks;
 use crate::terminal::model::grid::Dimensions;
-use crate::terminal::model::index::{Point, VisibleRow};
+use crate::terminal::model::index::Point;
 use crate::terminal::model::kitty::{CursorMovementPolicy, KittyAction};
 use crate::terminal::model::secrets::ObfuscateSecrets;
 use crate::terminal::model::test_utils;
@@ -157,30 +157,6 @@ pub fn test_content_summary() {
 }
 
 #[test]
-pub fn test_trim_trailing_blank_rows_uses_active_floor_for_blank_started_grid() {
-    let size = SizeInfo::new_without_font_metrics(10, 10);
-    let mut block_grid = BlockGrid::new(
-        size,
-        1000,
-        ChannelEventListener::new_for_test(),
-        ObfuscateSecrets::No,
-        PerformResetGridChecks::default(),
-    );
-
-    block_grid.start();
-    block_grid.goto(VisibleRow(4), 0);
-    block_grid.on_finish_byte_processing(&ansi::ProcessorInput::new(&[]));
-    block_grid.set_trim_trailing_blank_rows(true);
-
-    assert_eq!(block_grid.len(), 5);
-    assert_eq!(block_grid.len_displayed(), 1);
-    assert_eq!(
-        block_grid.cursor_display_point(),
-        Some(CursorDisplayPoint::HiddenCache(Point::new(0, 0)))
-    );
-}
-
-#[test]
 pub fn test_non_moving_kitty_image_keeps_finished_grid_visible() {
     let _kitty_images = FeatureFlag::KittyImages.override_enabled(true);
     let size = SizeInfo::new_without_font_metrics(10, 10);
@@ -209,42 +185,7 @@ pub fn test_non_moving_kitty_image_keeps_finished_grid_visible() {
 }
 
 #[test]
-pub fn test_cursor_display_point_hidden_when_cursor_below_trimmed_content() {
-    let size = SizeInfo::new_without_font_metrics(10, 10);
-    let mut block_grid = BlockGrid::new(
-        size,
-        1000,
-        ChannelEventListener::new_for_test(),
-        ObfuscateSecrets::No,
-        PerformResetGridChecks::default(),
-    );
-
-    block_grid.start();
-    block_grid.input('a');
-    block_grid.input('b');
-    block_grid.input('c');
-    block_grid.on_finish_byte_processing(&ansi::ProcessorInput::new(&[]));
-    block_grid.set_trim_trailing_blank_rows(true);
-
-    assert_eq!(block_grid.len_displayed(), 1);
-    assert_eq!(
-        block_grid.cursor_display_point(),
-        Some(CursorDisplayPoint::Visible(Point::new(0, 3)))
-    );
-
-    block_grid.goto(VisibleRow(4), 2);
-    block_grid.on_finish_byte_processing(&ansi::ProcessorInput::new(&[]));
-
-    assert_eq!(block_grid.len(), 5);
-    assert_eq!(block_grid.len_displayed(), 1);
-    assert_eq!(
-        block_grid.cursor_display_point(),
-        Some(CursorDisplayPoint::HiddenCache(Point::new(0, 2)))
-    );
-}
-
-#[test]
-pub fn test_cursor_display_point_not_clipped_when_trimming_disabled() {
+pub fn test_cursor_display_point_follows_marked_text() {
     let size = SizeInfo::new_without_font_metrics(10, 10);
     let mut block_grid = BlockGrid::new(
         size,
@@ -263,16 +204,5 @@ pub fn test_cursor_display_point_not_clipped_when_trimming_disabled() {
         .set_marked_text("12345678", &(0..0));
 
     assert_eq!(block_grid.len_displayed(), 1);
-    assert_eq!(
-        block_grid.cursor_display_point(),
-        Some(CursorDisplayPoint::Visible(Point::new(1, 1)))
-    );
-
-    block_grid.set_trim_trailing_blank_rows(true);
-
-    assert_eq!(block_grid.len_displayed(), 1);
-    assert_eq!(
-        block_grid.cursor_display_point(),
-        Some(CursorDisplayPoint::HiddenCache(Point::new(0, 1)))
-    );
+    assert_eq!(block_grid.cursor_display_point(), Point::new(1, 1));
 }

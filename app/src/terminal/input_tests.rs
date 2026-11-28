@@ -29,7 +29,7 @@ use crate::cloud_object::model::persistence::CloudModel;
 use crate::code::persisted_workspace::PersistedWorkspace;
 use crate::context_chips::prompt::Prompt;
 use crate::editor::{DisplayPoint, EditorAction, Point, TextStyleOperation};
-use crate::input_suggestions::Item;
+use crate::input_suggestions::{cmp_history_entries, Item};
 use crate::network::NetworkStatus;
 use crate::pricing::PricingInfoModel;
 use crate::search::files::model::FileSearchModel;
@@ -628,9 +628,9 @@ fn test_input_tab() {
 }
 
 #[test]
-fn test_clear_selection_after_insert() {
-    // We should clear the selection after inserting text into the
-    // input box (both user-inserted and system-inserted text).
+fn test_selection_preserved_after_insert() {
+    // Inserting text into the input box (both user-inserted and system-inserted text)
+    // should leave the blocklist text selection intact.
     App::test((), |mut app| async move {
         initialize_app(&mut app);
         let session_info = SessionInfo::new_for_test();
@@ -667,15 +667,15 @@ fn test_clear_selection_after_insert() {
             });
         };
 
-        // Shell Mode: Insert some text into the input box - this should clear the terminal selection!
+        // Shell Mode: Insert some text into the input box - this should keep the terminal selection!
         select_text(&mut app);
         user_insert(&mut app, "bar");
-        assert_selections_in_blocklist(&mut app, false);
+        assert_selections_in_blocklist(&mut app, true);
 
-        // Shell Mode: System insert should also clear terminal selection.
+        // Shell Mode: A second insert should also keep the terminal selection.
         select_text(&mut app);
         user_insert(&mut app, "baz");
-        assert_selections_in_blocklist(&mut app, false);
+        assert_selections_in_blocklist(&mut app, true);
     });
 }
 
@@ -687,7 +687,6 @@ fn test_command_history_ordering() {
         let now = Local::now();
         let current_session_id = SessionId::from(0);
         let other_session_id = SessionId::from(1);
-        let all_live_session_ids = HashSet::from([current_session_id, other_session_id]);
 
         // Create entries in chronological order (from earliest to most recent)
         // Restored commands are now treated as CurrentSession
@@ -718,38 +717,32 @@ fn test_command_history_ordering() {
         let entry_now =
             HistoryEntry::command_at_time("echo now [different session]".into(), now, None, false);
 
-        let history_commands = vec![
-            HistoryInputSuggestion::Command { entry: &entry_20s },
-            HistoryInputSuggestion::Command { entry: &entry_now },
-            HistoryInputSuggestion::Command { entry: &entry_30s },
-            HistoryInputSuggestion::Command { entry: &entry_10s },
-            HistoryInputSuggestion::Command { entry: &entry_5s },
-        ];
+        let history_commands = vec![&entry_20s, &entry_now, &entry_30s, &entry_10s, &entry_5s];
         let only_history_commands = history_commands
             .into_iter()
-            .sorted_by(|a, b| a.cmp(b, Some(current_session_id), &all_live_session_ids))
+            .sorted_by(|a, b| cmp_history_entries(a, b, Some(current_session_id)))
             .collect::<Vec<_>>();
         assert_eq!(only_history_commands.len(), 5);
         // DifferentSession items sorted by timestamp
         assert_eq!(
-            only_history_commands[0].text(),
+            only_history_commands[0].command,
             "echo 20 sec earlier [different session]"
         );
         assert_eq!(
-            only_history_commands[1].text(),
+            only_history_commands[1].command,
             "echo 5 sec earlier [other session]"
         );
         assert_eq!(
-            only_history_commands[2].text(),
+            only_history_commands[2].command,
             "echo now [different session]"
         );
         // CurrentSession items sorted by timestamp (restored + current session)
         assert_eq!(
-            only_history_commands[3].text(),
+            only_history_commands[3].command,
             "echo 30 sec earlier [restored]"
         );
         assert_eq!(
-            only_history_commands[4].text(),
+            only_history_commands[4].command,
             "echo 10 sec earlier [current session]"
         );
     });

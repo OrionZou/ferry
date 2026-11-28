@@ -169,7 +169,6 @@ use crate::menu::{Event as MenuEvent, Menu, MenuItem, MenuItemFields, MenuSelect
 use crate::modal::{Modal, ModalEvent, ModalViewState};
 use crate::network::{NetworkStatus, NetworkStatusEvent};
 use crate::notebooks::manager::{NotebookManager, NotebookSource};
-use crate::notebooks::CloudNotebook;
 use crate::notification::NotificationContext;
 use crate::palette::PaletteMode;
 use crate::pane_group::pane::ActionOrigin;
@@ -5466,10 +5465,6 @@ impl Workspace {
                         })
                 })
             })
-    }
-
-    pub fn active_terminal_id(&self, app: &AppContext) -> Option<EntityId> {
-        self.read_from_active_terminal_view(app, |terminal| terminal.id())
     }
 
     /// Retrieves the entity id of the active current active input. This is needed
@@ -11742,39 +11737,14 @@ impl Workspace {
                     let env_var_collection: Option<&CloudEnvVarCollection> = object.into();
                     let cloned_env_var_collection = env_var_collection.cloned();
 
-                    let notebook: Option<&CloudNotebook> = object.into();
-                    let cloned_notebook = notebook.cloned();
-
                     self.toast_stack
                         .update(ctx, |view, ctx| match result.success_type {
                             OperationSuccessType::Success => {
                                 let new_toast =
                                     DismissibleToast::success(message).with_object_id(object_id);
-                                if let Some(notebook) = cloned_notebook {
-                                    if (matches!(result.operation, ObjectOperation::Create { .. })
-                                        || result.operation == ObjectOperation::Update)
-                                        && notebook.model().ai_document_id.is_some()
-                                    {
-                                        // This is a plan, which no pane can show any more.
-                                        return;
-                                    }
-                                }
-
                                 view.add_ephemeral_toast(new_toast, ctx);
                             }
                             OperationSuccessType::Failure => {
-                                // Suppress failure toasts for plan notebook updates.
-                                // Plan notebooks auto-save in the background, and
-                                // showing persistent error toasts for transient
-                                // failures is confusing when the user didn't
-                                // initiate the action.
-                                if let Some(notebook) = &cloned_notebook {
-                                    if result.operation == ObjectOperation::Update
-                                        && notebook.model().ai_document_id.is_some()
-                                    {
-                                        return;
-                                    }
-                                }
                                 let new_toast =
                                     DismissibleToast::error(message).with_object_id(object_id);
                                 view.add_persistent_toast(new_toast, ctx);
@@ -15198,12 +15168,6 @@ impl Workspace {
 
         if *window_settings.background_blur_texture {
             context.set.insert(flags::WINDOW_BLUR_TEXTURE_FLAG);
-        }
-
-        if *font_settings.match_ai_font_to_terminal_font {
-            context
-                .set
-                .insert(flags::MATCH_AI_FONT_TO_TERMINAL_FONT_FLAG);
         }
 
         if *font_settings.match_notebook_to_monospace_font_size {

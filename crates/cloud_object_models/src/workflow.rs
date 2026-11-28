@@ -14,15 +14,6 @@ use serde_json::Value;
 #[serde(rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)]
 pub enum Workflow {
-    AgentMode {
-        name: String,
-        /// The query to be inserted in the terminal input.
-        query: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        description: Option<String>,
-        #[serde(default)]
-        arguments: Vec<Argument>,
-    },
     #[serde(untagged)]
     Command {
         name: String,
@@ -45,48 +36,31 @@ pub enum Workflow {
 impl Workflow {
     pub fn name(&self) -> &str {
         match self {
-            Self::AgentMode { name, .. } => name.as_str(),
             Self::Command { name, .. } => name.as_str(),
         }
     }
 
-    /// The core "content" of the workflow.
-    ///
-    /// For Command workflows, this is the shell command. For Agent Mode workflows, this is the
-    /// query.
+    /// The core "content" of the workflow: the shell command.
     pub fn content(&self) -> &str {
         match self {
-            Self::AgentMode { query, .. } => query,
             Self::Command { command, .. } => command,
         }
     }
 
-    pub fn prompt(&self) -> Option<&str> {
-        if let Self::AgentMode { query, .. } = self {
-            Some(query.as_str())
-        } else {
-            None
-        }
-    }
-
     pub fn command(&self) -> Option<&str> {
-        if let Self::Command { command, .. } = self {
-            Some(command.as_str())
-        } else {
-            None
+        match self {
+            Self::Command { command, .. } => Some(command.as_str()),
         }
     }
 
     pub fn description(&self) -> Option<&String> {
         match self {
-            Self::AgentMode { description, .. } => description.as_ref(),
             Self::Command { description, .. } => description.as_ref(),
         }
     }
 
     pub fn arguments(&self) -> &Vec<Argument> {
         match self {
-            Self::AgentMode { arguments, .. } => arguments,
             Self::Command { arguments, .. } => arguments,
         }
     }
@@ -94,37 +68,29 @@ impl Workflow {
     pub fn tags(&self) -> Option<&Vec<String>> {
         match self {
             Self::Command { tags, .. } => Some(tags),
-            Self::AgentMode { .. } => None,
         }
     }
 
     pub fn source_url(&self) -> Option<&String> {
         match self {
             Self::Command { source_url, .. } => source_url.as_ref(),
-            Self::AgentMode { .. } => None,
         }
     }
 
     pub fn author_name(&self) -> Option<&String> {
         match self {
             Self::Command { author, .. } => author.as_ref(),
-            Self::AgentMode { .. } => None,
         }
     }
 
     pub fn shells(&self) -> Option<&Vec<warp_workflows::Shell>> {
         match self {
             Self::Command { shells, .. } => Some(shells),
-            Self::AgentMode { .. } => None,
         }
     }
 
     pub fn is_command_workflow(&self) -> bool {
         matches!(self, Self::Command { .. })
-    }
-
-    pub fn is_agent_mode_workflow(&self) -> bool {
-        matches!(self, Self::AgentMode { .. })
     }
 
     /// Returns `true` if the workflow name starts with the given character (case-insensitive).
@@ -167,7 +133,6 @@ impl Workflow {
                 environment_variables,
                 ..
             } => *environment_variables,
-            Workflow::AgentMode { .. } => None,
         }
     }
 
@@ -177,7 +142,6 @@ impl Workflow {
         let mut changed = false;
         let arguments = match self {
             Self::Command { arguments, .. } => arguments,
-            Self::AgentMode { arguments, .. } => arguments,
         };
         for arg in arguments.iter_mut() {
             match &mut arg.arg_type {
@@ -188,14 +152,16 @@ impl Workflow {
                 ArgumentType::Enum { .. } | ArgumentType::Text => {}
             }
         }
-        if let Self::Command {
-            environment_variables,
-            ..
-        } = self
-            && *environment_variables == Some(old_id)
-        {
-            *environment_variables = Some(new_id);
-            changed = true;
+        match self {
+            Self::Command {
+                environment_variables,
+                ..
+            } => {
+                if *environment_variables == Some(old_id) {
+                    *environment_variables = Some(new_id);
+                    changed = true;
+                }
+            }
         }
         changed
     }
@@ -217,10 +183,7 @@ impl Workflow {
 
     pub fn with_arguments(mut self, new_arguments: Vec<Argument>) -> Self {
         match self {
-            Workflow::AgentMode {
-                ref mut arguments, ..
-            }
-            | Workflow::Command {
+            Workflow::Command {
                 ref mut arguments, ..
             } => {
                 *arguments = new_arguments;
@@ -231,11 +194,7 @@ impl Workflow {
 
     pub fn with_description(mut self, new_description: String) -> Self {
         match self {
-            Workflow::AgentMode {
-                ref mut description,
-                ..
-            }
-            | Workflow::Command {
+            Workflow::Command {
                 ref mut description,
                 ..
             } => {
@@ -247,9 +206,7 @@ impl Workflow {
 
     pub fn set_name(&mut self, new_name: &str) {
         match self {
-            Workflow::AgentMode { name, .. } | Workflow::Command { name, .. } => {
-                new_name.clone_into(name)
-            }
+            Workflow::Command { name, .. } => new_name.clone_into(name),
         }
     }
 }

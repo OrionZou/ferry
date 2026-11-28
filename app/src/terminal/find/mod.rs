@@ -2,6 +2,5 @@
 pub mod model;
 
 pub use model::{
-    BlockFindRenderData, BlockGridMatch, BlockListFindRun, BlockListMatch, FindOptions,
-    TerminalFindModel,
+    BlockFindRenderData, BlockGridMatch, BlockListFindRun, FindOptions, TerminalFindModel,
 };

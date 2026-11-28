@@ -88,13 +88,13 @@ pub(super) fn run_find_on_block_list(
     }
 }
 
-/// Runs a find operation over blocks yielded by the given `blocks_iter`, appending `BlockListMatches`
+/// Runs a find operation over blocks yielded by the given `blocks_iter`, appending `BlockGridMatches`
 /// to the `matches` output parameter in the same order as blocks in the `blocks_iter`.
 fn run_find_on_sumtree(
     dfas: &RegexDFAs,
     block_list: &BlockList,
     block_sort_direction: BlockSortDirection,
-    matches: &mut Vec<BlockListMatch>,
+    matches: &mut Vec<BlockGridMatch>,
 ) {
     let mut cursor = block_list
         .block_heights()
@@ -120,13 +120,13 @@ fn run_find_on_sumtree(
     }
 }
 
-/// Runs a find operation on the given block and returns the resulting vector of `BlockListMatch`es.
+/// Runs a find operation on the given block and returns the resulting vector of `BlockGridMatch`es.
 fn run_find_on_block(
     dfas: &RegexDFAs,
     block: &Block,
     block_index: BlockIndex,
     block_sort_direction: BlockSortDirection,
-) -> Vec<BlockListMatch> {
+) -> Vec<BlockGridMatch> {
     let grid_order = match block_sort_direction {
         BlockSortDirection::MostRecentFirst => &[GridType::PromptAndCommand, GridType::Output],
         BlockSortDirection::MostRecentLast => &[GridType::Output, GridType::PromptAndCommand],
@@ -138,26 +138,22 @@ fn run_find_on_block(
             GridType::PromptAndCommand => block
                 .find_prompt_and_command_grid_matches(dfas)
                 .into_iter()
-                .map(|range| {
-                    BlockListMatch::CommandBlock(BlockGridMatch {
-                        grid_type: GridType::PromptAndCommand,
-                        range,
-                        block_index,
-                        is_filtered: false,
-                    })
+                .map(|range| BlockGridMatch {
+                    grid_type: GridType::PromptAndCommand,
+                    range,
+                    block_index,
+                    is_filtered: false,
                 })
                 .collect_vec(),
             GridType::Output => {
                 let mut output_grid_matches = block
                     .find_output_grid_matches(dfas)
                     .into_iter()
-                    .map(|range| {
-                        BlockListMatch::CommandBlock(BlockGridMatch {
-                            grid_type: GridType::Output,
-                            range,
-                            block_index,
-                            is_filtered: false,
-                        })
+                    .map(|range| BlockGridMatch {
+                        grid_type: GridType::Output,
+                        range,
+                        block_index,
+                        is_filtered: false,
                     })
                     .collect_vec();
                 update_matches_for_filtered_block(
@@ -177,7 +173,13 @@ fn run_find_on_block(
     block_matches
 }
 
-/// Represents a single find match in a grid-based block in the blocklist..
+/// Represents a single find match in a grid-based block in the blocklist.
+///
+/// Match values are snapshots of the find run that produced them. The grid
+/// `range` is captured at scan time and can be invalidated
+/// by subsequent block list mutations (new blocks, removals, etc.). Callers
+/// should consume cloned values inline; long-lived storage outside a
+/// `BlockListFindRun` is not supported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockGridMatch {
     /// The type of grid in which the match was found.
@@ -194,62 +196,29 @@ pub struct BlockGridMatch {
     pub is_filtered: bool,
 }
 
-/// Represents a single find match in the blocklist.
-///
-/// Match values are snapshots of the find run that produced them. The grid
-/// `range` on `CommandBlock` is captured at scan time and can be invalidated
-/// by subsequent block list mutations (new blocks, removals, etc.). Callers
-/// should consume cloned values inline; long-lived storage outside a
-/// `BlockListFindRun` is not supported.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BlockListMatch {
-    CommandBlock(BlockGridMatch),
-}
-
-impl BlockListMatch {
+impl BlockGridMatch {
     pub fn is_filtered(&self) -> bool {
-        let BlockListMatch::CommandBlock(BlockGridMatch { is_filtered, .. }) = self;
-        *is_filtered
+        self.is_filtered
     }
 
     fn grid_type(&self) -> GridType {
-        let BlockListMatch::CommandBlock(BlockGridMatch { grid_type, .. }) = self;
-        *grid_type
+        self.grid_type
     }
 
     pub fn matches_block(&self, block_index: BlockIndex) -> bool {
-        let BlockListMatch::CommandBlock(BlockGridMatch {
-            block_index: match_block_index,
-            ..
-        }) = self;
-        block_index == *match_block_index
+        block_index == self.block_index
     }
 
     fn matches_blockgrid(&self, block_index: BlockIndex, grid_type: GridType) -> bool {
-        let BlockListMatch::CommandBlock(BlockGridMatch {
-            block_index: match_block_index,
-            grid_type: match_grid_type,
-            ..
-        }) = self;
-        block_index == *match_block_index && grid_type == *match_grid_type
+        block_index == self.block_index && grid_type == self.grid_type
     }
 
     /// Returns `true` if `self` and `other` refer to the same matched span, ignoring transient
     /// state like `is_filtered`.
-    fn same_span(&self, other: &BlockListMatch) -> bool {
-        let BlockListMatch::CommandBlock(BlockGridMatch {
-            grid_type: g1,
-            range: r1,
-            block_index: b1,
-            ..
-        }) = self;
-        let BlockListMatch::CommandBlock(BlockGridMatch {
-            grid_type: g2,
-            range: r2,
-            block_index: b2,
-            ..
-        }) = other;
-        g1 == g2 && r1 == r2 && b1 == b2
+    fn same_span(&self, other: &BlockGridMatch) -> bool {
+        self.grid_type == other.grid_type
+            && self.range == other.range
+            && self.block_index == other.block_index
     }
 }
 
@@ -273,7 +242,7 @@ pub struct BlockListFindRun {
     /// pin-to-bottom and waterfall input modes, this is the match closest to the bottom of the
     /// most recent block. For pin-to-top, this is the match closest to the top of the most recent
     /// block.
-    matches: Vec<BlockListMatch>,
+    matches: Vec<BlockGridMatch>,
 
     /// The index of the currently focused match in the `matches` vector.
     ///
@@ -306,8 +275,8 @@ impl BlockListFindRun {
         })
     }
 
-    /// Returns an iterator over visible `BlockListMatch`es.
-    pub fn matches(&self) -> impl Iterator<Item = &BlockListMatch> {
+    /// Returns an iterator over visible `BlockGridMatch`es.
+    pub fn matches(&self) -> impl Iterator<Item = &BlockGridMatch> {
         self.matches.iter().filter(|m| !m.is_filtered())
     }
 
@@ -340,9 +309,9 @@ impl BlockListFindRun {
                 match_slice
                     .iter()
                     .filter_map(|m| {
-                        let BlockListMatch::CommandBlock(BlockGridMatch {
+                        let BlockGridMatch {
                             range, is_filtered, ..
-                        }) = m;
+                        } = m;
                         if !is_filtered {
                             Some(range)
                         } else {
@@ -352,9 +321,9 @@ impl BlockListFindRun {
                     .rev(),
             ),
             BlockSortDirection::MostRecentFirst => Box::new(match_slice.iter().filter_map(|m| {
-                let BlockListMatch::CommandBlock(BlockGridMatch {
+                let BlockGridMatch {
                     range, is_filtered, ..
-                }) = m;
+                } = m;
                 if !is_filtered {
                     Some(range)
                 } else {
@@ -364,7 +333,7 @@ impl BlockListFindRun {
         }
     }
 
-    pub fn focused_match(&self) -> Option<&BlockListMatch> {
+    pub fn focused_match(&self) -> Option<&BlockGridMatch> {
         self.raw_focused_match_index
             .and_then(|i| self.matches.get(i))
     }
@@ -551,16 +520,16 @@ impl BlockListFindRun {
 }
 
 fn update_matches_for_filtered_block<'a>(
-    mut matches: impl Iterator<Item = &'a mut BlockListMatch>,
+    mut matches: impl Iterator<Item = &'a mut BlockGridMatch>,
     block: &Block,
     block_sort_direction: BlockSortDirection,
 ) {
     let Some(displayed_rows) = block.displayed_output_row_ranges() else {
         matches.for_each(|find_match| {
-            let BlockListMatch::CommandBlock(BlockGridMatch {
+            let BlockGridMatch {
                 ref mut is_filtered,
                 ..
-            }) = find_match;
+            } = find_match;
             *is_filtered = false;
         });
         return;
@@ -577,20 +546,16 @@ fn update_matches_for_filtered_block<'a>(
                 match (current_find_match.take(), current_row_range.take()) {
                     (Some(find_match), Some(row_range)) => {
                         match find_match {
-                            BlockListMatch::CommandBlock(BlockGridMatch {
-                                range,
-                                is_filtered,
-                                ..
-                            }) if range.end().row > *row_range.end() => {
+                            BlockGridMatch {
+                                range, is_filtered, ..
+                            } if range.end().row > *row_range.end() => {
                                 *is_filtered = true;
                                 current_find_match = matches.next();
                                 current_row_range = Some(row_range);
                             }
-                            BlockListMatch::CommandBlock(BlockGridMatch {
-                                range,
-                                is_filtered,
-                                ..
-                            }) if range.start().row >= *row_range.start() => {
+                            BlockGridMatch {
+                                range, is_filtered, ..
+                            } if range.start().row >= *row_range.start() => {
                                 *is_filtered = false;
                                 current_find_match = matches.next();
                                 current_row_range = Some(row_range);
@@ -602,8 +567,7 @@ fn update_matches_for_filtered_block<'a>(
                         };
                     }
                     (Some(find_match), None) => {
-                        let BlockListMatch::CommandBlock(BlockGridMatch { is_filtered, .. }) =
-                            find_match;
+                        let BlockGridMatch { is_filtered, .. } = find_match;
                         *is_filtered = true;
                         current_find_match = matches.next();
                     }
@@ -621,19 +585,15 @@ fn update_matches_for_filtered_block<'a>(
                 match (current_find_match.take(), current_row_range.take()) {
                     (Some(find_match), Some(row_range)) => {
                         match find_match {
-                            BlockListMatch::CommandBlock(BlockGridMatch {
-                                range,
-                                is_filtered,
-                                ..
-                            }) if range.start().row < *row_range.start() => {
+                            BlockGridMatch {
+                                range, is_filtered, ..
+                            } if range.start().row < *row_range.start() => {
                                 *is_filtered = true;
                                 current_find_match = matches.next();
                             }
-                            BlockListMatch::CommandBlock(BlockGridMatch {
-                                range,
-                                is_filtered,
-                                ..
-                            }) if range.end().row <= *row_range.end() => {
+                            BlockGridMatch {
+                                range, is_filtered, ..
+                            } if range.end().row <= *row_range.end() => {
                                 *is_filtered = false;
                                 current_find_match = matches.next();
                             }
@@ -644,8 +604,7 @@ fn update_matches_for_filtered_block<'a>(
                         };
                     }
                     (Some(find_match), None) => {
-                        let BlockListMatch::CommandBlock(BlockGridMatch { is_filtered, .. }) =
-                            find_match;
+                        let BlockGridMatch { is_filtered, .. } = find_match;
                         *is_filtered = true;
                         current_find_match = matches.next();
                     }

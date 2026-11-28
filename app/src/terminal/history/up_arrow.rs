@@ -2,23 +2,22 @@ use std::collections::HashSet;
 
 use warpui::{AppContext, SingletonEntity};
 
-use super::History;
-use crate::input_suggestions::HistoryInputSuggestion;
+use super::{History, HistoryEntry};
+use crate::input_suggestions::cmp_history_entries;
 use crate::suggestions::ignored_suggestions_model::{IgnoredSuggestionsModel, SuggestionType};
 use crate::terminal::model::session::SessionId;
 
-fn sort_and_dedupe_suggestions<'a>(
-    mut suggestions: Vec<HistoryInputSuggestion<'a>>,
+fn sort_and_dedupe_suggestions(
+    mut suggestions: Vec<&HistoryEntry>,
     session_id: Option<SessionId>,
-    all_live_session_ids: &HashSet<SessionId>,
-) -> Vec<HistoryInputSuggestion<'a>> {
-    suggestions.sort_by(|a, b| a.cmp(b, session_id, all_live_session_ids));
+) -> Vec<&HistoryEntry> {
+    suggestions.sort_by(|a, b| cmp_history_entries(a, b, session_id));
 
     // Deduplicate commands: keep the latest occurrence.
     let mut seen_commands: HashSet<&str> = HashSet::new();
     let mut skip_indices: HashSet<usize> = HashSet::new();
     for (idx, suggestion) in suggestions.iter().enumerate().rev() {
-        let text = suggestion.text();
+        let text = suggestion.command.as_str();
         if seen_commands.contains(text) {
             skip_indices.insert(idx);
         } else {
@@ -43,7 +42,7 @@ impl History {
         &'a self,
         session_id: Option<SessionId>,
         app: &'a AppContext,
-    ) -> Vec<HistoryInputSuggestion<'a>> {
+    ) -> Vec<&'a HistoryEntry> {
         let ignored_suggestions = IgnoredSuggestionsModel::handle(app).as_ref(app);
 
         let commands = session_id
@@ -53,9 +52,8 @@ impl History {
             .filter(|entry| {
                 !ignored_suggestions.is_ignored(&entry.command, SuggestionType::ShellCommand)
             })
-            .map(|entry| HistoryInputSuggestion::Command { entry })
             .collect();
 
-        sort_and_dedupe_suggestions(commands, session_id, &self.all_live_session_ids())
+        sort_and_dedupe_suggestions(commands, session_id)
     }
 }

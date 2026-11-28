@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use ai::diff_validation::DiffType;
 use warp_core::ui::appearance::Appearance;
 use warp_editor::content::buffer::InitialBufferState;
 use warp_util::file::{FileLoadError, FileSaveError};
@@ -50,12 +49,7 @@ pub struct LocalCodeEditorView {
 }
 
 impl LocalCodeEditorView {
-    pub fn new(
-        editor: ViewHandle<CodeEditorView>,
-        _diff_type: Option<DiffType>,
-        _enable_diff_nav_by_default: bool,
-        _ctx: &mut ViewContext<Self>,
-    ) -> Self {
+    pub fn new(editor: ViewHandle<CodeEditorView>, _ctx: &mut ViewContext<Self>) -> Self {
         Self { editor }
     }
 

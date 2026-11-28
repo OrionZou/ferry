@@ -2,6 +2,7 @@
 // Adding this file level gate as some of the code around editability is not used in WASM yet.
 
 use std::collections::HashMap;
+use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -23,6 +24,30 @@ use crate::code::editor::line_iterator::LineIterator;
 
 const OVERLAY_ALPHA: u8 = 56;
 const INLINE_OVERLAY_ALPHA: u8 = 71;
+
+/// Visual representation of a single diff hunk.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DiffDelta {
+    pub replacement_line_range: Range<usize>,
+    pub insertion: String,
+}
+
+impl fmt::Debug for DiffDelta {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if cfg!(debug_assertions) {
+            write!(
+                f,
+                "DiffDelta {{\nreplacement_line_range: {:?},",
+                &self.replacement_line_range
+            )?;
+            f.write_str("\n--insertion--\n")?;
+            f.write_str(&self.insertion)?;
+            f.write_str("\n}")
+        } else {
+            Ok(())
+        }
+    }
+}
 
 /// Get the theme-appropriate add color
 pub(crate) fn add_color(appearance: &Appearance) -> ColorU {

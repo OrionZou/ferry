@@ -110,13 +110,9 @@ impl SearchItem for WorkflowSearchItem {
     ) -> Box<dyn Element> {
         Container::new(
             ConstrainedBox::new(
-                if self.workflow_data().is_agent_mode_workflow() {
-                    Icon::Prompt
-                } else {
-                    Icon::Workflow
-                }
-                .to_warpui_icon(highlight_state.icon_fill(appearance))
-                .finish(),
+                Icon::Workflow
+                    .to_warpui_icon(highlight_state.icon_fill(appearance))
+                    .finish(),
             )
             .with_width(appearance.monospace_font_size())
             .with_height(appearance.monospace_font_size())

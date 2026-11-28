@@ -109,9 +109,6 @@ use warp_graphql::mutations::update_workflow::{
 use warp_graphql::notebook::{UpdateNotebookEditAccessInput, UpdateNotebookEditAccessResult};
 use warp_graphql::object::CloudObjectWithDescendants;
 use warp_graphql::object_permissions::AccessLevel;
-use warp_graphql::queries::get_cloud_environments::{
-    GetCloudEnvironmentsQuery, GetCloudEnvironmentsQueryVariables, GetCloudEnvironmentsResult,
-};
 use warp_graphql::queries::get_cloud_object::{
     CloudObjectInput, CloudObjectResult, GetCloudObject, GetCloudObjectVariables,
 };
@@ -408,8 +405,6 @@ impl ObjectClient for ServerApi {
                 initial_folder_id: request.initial_folder_id.map(|folder_id| folder_id.into()),
                 owner: request.owner.into(),
                 title: request.title,
-                ai_document_id: notebook.ai_document_id,
-                conversation_id: notebook.conversation_id,
             },
             request_context: get_request_context(),
         };
@@ -741,8 +736,6 @@ impl ObjectClient for ServerApi {
                         workflows
                             .into_iter()
                             .filter_map(|workflow| ServerWorkflow::try_from_gql(workflow).ok())
-                            // Agent Mode prompts are no longer supported; skip them.
-                            .filter(|workflow| !workflow.model.data.is_agent_mode_workflow())
                             .collect()
                     })
                     .unwrap_or_default();
@@ -859,8 +852,6 @@ impl ObjectClient for ServerApi {
                     })
                     .unwrap_or_default();
 
-                let mcp_gallery = output.mcp_gallery.unwrap_or_default();
-
                 let response = InitialLoadResponse {
                     updated_notebooks,
                     deleted_notebooks,
@@ -872,7 +863,6 @@ impl ObjectClient for ServerApi {
                     deleted_generic_string_objects,
                     user_profiles,
                     action_histories,
-                    mcp_gallery,
                 };
                 Ok(response)
             }
@@ -1317,35 +1307,6 @@ impl ObjectClient for ServerApi {
             }
             RemoveObjectGuestResult::Unknown => Err(anyhow!(
                 "Failed to remove object guest due to unknown variant"
-            )),
-        }
-    }
-
-    async fn fetch_environment_last_task_run_timestamps(
-        &self,
-    ) -> Result<HashMap<String, DateTime<Utc>>> {
-        let variables = GetCloudEnvironmentsQueryVariables {
-            request_context: get_request_context(),
-        };
-
-        let operation = GetCloudEnvironmentsQuery::build(variables);
-        let response = self.send_graphql_request(operation, None).await?;
-
-        match response.get_cloud_environments {
-            GetCloudEnvironmentsResult::GetCloudEnvironmentsOutput(output) => {
-                let mut timestamps = HashMap::new();
-                for env in output.cloud_environments {
-                    if let Some(task) = env.last_task_created {
-                        timestamps.insert(env.uid.into_inner(), task.created_at.utc());
-                    }
-                }
-                Ok(timestamps)
-            }
-            GetCloudEnvironmentsResult::UserFacingError(e) => {
-                Err(anyhow!(get_user_facing_error_message(e)))
-            }
-            GetCloudEnvironmentsResult::Unknown => Err(anyhow!(
-                "Failed to fetch cloud environments due to unknown variant"
             )),
         }
     }

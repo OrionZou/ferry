@@ -237,7 +237,7 @@ use crate::terminal::event::{
     AfterBlockCompletedEvent, BlockLatencyData, BlockType, RemoteServerSetupState, TerminalMode,
     UserBlockCompleted,
 };
-use crate::terminal::find::{BlockGridMatch, BlockListMatch, TerminalFindModel};
+use crate::terminal::find::{BlockGridMatch, TerminalFindModel};
 use crate::terminal::general_settings::GeneralSettings;
 use crate::terminal::grid_size_util::grid_cell_dimensions;
 use crate::terminal::input::decorations::InputBackgroundJobOptions;
@@ -3665,7 +3665,7 @@ impl TerminalView {
     ) {
         if has_block_list_selection {
             self.copy(ctx);
-            self.clear_selections_when_shell_mode_without_focusing_input(ctx);
+            ctx.notify();
             return;
         } else if has_alt_screen_selection {
             self.copy(ctx);
@@ -3675,7 +3675,7 @@ impl TerminalView {
             // If there are blocks selected, we want to copy them but
             // not prevent the normal ctrl-c behaviour.
             self.copy(ctx);
-            self.clear_selections_when_shell_mode_without_focusing_input(ctx);
+            ctx.notify();
         }
 
         self.ctrl_c_to_active_block(active_block_state, ctx);
@@ -3691,7 +3691,7 @@ impl TerminalView {
         ctx: &mut ViewContext<Self>,
     ) {
         if has_block_list_selection || has_copiable_block_selection {
-            self.clear_selections_when_shell_mode_without_focusing_input(ctx);
+            ctx.notify();
         } else if has_alt_screen_selection {
             self.model.lock().alt_screen_mut().clear_selection();
         }
@@ -3911,11 +3911,6 @@ impl TerminalView {
             // on the input area and let the editor view handle the TypedCharacters
             // event. When it is triggered on TypedCharacters, we should pass
             // the received string down to input view.
-
-            if !FeatureFlag::AgentView.is_enabled() {
-                self.clear_selected_blocks(ctx);
-                self.clear_selected_text(ctx);
-            }
 
             self.update_scroll_position_locking(ScrollPositionUpdate::AfterTypedCharacters, ctx);
             self.input
@@ -9931,39 +9926,13 @@ impl TerminalView {
         self.maybe_copy_selection_to_clipboard(ctx);
     }
 
-    fn clear_selections_when_shell_mode(&mut self, ctx: &mut ViewContext<Self>) {
-        if !FeatureFlag::AgentView.is_enabled() {
-            self.clear_selected_blocks(ctx);
-            self.clear_selected_text(ctx);
-        }
-
-        self.focus_input_box(ctx);
-        ctx.notify();
-    }
-
     fn focus_input_and_clear_selections(&mut self, ctx: &mut ViewContext<Self>) {
         self.clear_selected_text(ctx);
         self.focus_input_box(ctx);
         ctx.notify();
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
-    fn clear_selections_when_shell_mode_without_focusing_input(
-        &mut self,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        if !FeatureFlag::AgentView.is_enabled() {
-            self.clear_selected_blocks(ctx);
-            self.clear_selected_text(ctx);
-        }
-        ctx.notify();
-    }
-
     fn focus_input_box(&mut self, ctx: &mut ViewContext<Self>) {
-        if !FeatureFlag::AgentView.is_enabled() {
-            self.clear_selected_blocks(ctx);
-        }
-
         self.update_find_selection(ctx);
         ctx.focus(&self.input);
         ctx.notify();
@@ -9984,31 +9953,16 @@ impl TerminalView {
         &self,
         ctx: &AppContext,
     ) -> Option<&ViewHandle<EnvVarCollectionBlock>> {
-        if FeatureFlag::AgentView.is_enabled() {
-            if let Some(RichContentMetadata::EnvVarCollectionBlock {
-                env_var_collection_block_handle,
-            }) = self.rich_content_views.last()?.metadata()
-            {
-                return (!env_var_collection_block_handle
-                    .as_ref(ctx)
-                    .is_block_completed())
-                .then_some(env_var_collection_block_handle);
-            }
-            None
-        } else {
-            self.rich_content_views.iter().find_map(|rich_content| {
-                if let Some(RichContentMetadata::EnvVarCollectionBlock {
-                    env_var_collection_block_handle,
-                }) = rich_content.metadata()
-                {
-                    return (!env_var_collection_block_handle
-                        .as_ref(ctx)
-                        .is_block_completed())
-                    .then_some(env_var_collection_block_handle);
-                }
-                None
-            })
+        if let Some(RichContentMetadata::EnvVarCollectionBlock {
+            env_var_collection_block_handle,
+        }) = self.rich_content_views.last()?.metadata()
+        {
+            return (!env_var_collection_block_handle
+                .as_ref(ctx)
+                .is_block_completed())
+            .then_some(env_var_collection_block_handle);
         }
+        None
     }
 
     /// Examines the local state of the [`TerminalView`] and chooses where best to assign focus.
@@ -10461,7 +10415,7 @@ impl TerminalView {
                     ctx
                 );
             }
-            InputEvent::ClearSelectionsWhenShellMode => self.clear_selections_when_shell_mode(ctx),
+            InputEvent::FocusInputBox => self.focus_input_box(ctx),
             InputEvent::AutosuggestionAccepted => {
                 // TODO(suraj): maybe pass down the autosuggestion type and send
                 // the telemetry deeper so we don't have to guesstimate the state
@@ -11225,12 +11179,12 @@ impl TerminalView {
         };
         let focused_match = &focused_match;
 
-        let BlockListMatch::CommandBlock(BlockGridMatch {
+        let BlockGridMatch {
             block_index,
             range,
             grid_type,
             ..
-        }) = focused_match;
+        } = focused_match;
         let focused_match_row = range.start().row;
 
         let block_section = match grid_type {
@@ -13829,7 +13783,7 @@ impl TypedActionView for TerminalView {
             | OpenFileInWarp(_)
             | CtrlD
             | CtrlC
-            | ClearSelectionsWhenShellMode
+            | FocusInputBox
             | Close
             | TypedCharacters(_)
             | UserInputSequence(_)
@@ -14015,7 +13969,7 @@ impl TypedActionView for TerminalView {
             TypedCharacters(chars) => self.typed_characters_on_terminal(chars, ctx),
             CtrlD => self.ctrl_d(ctx),
             CtrlC => self.ctrl_c(ctx),
-            ClearSelectionsWhenShellMode => self.clear_selections_when_shell_mode(ctx),
+            FocusInputBox => self.focus_input_box(ctx),
             ContextMenu(context_action) => self.context_menu_action(context_action, ctx),
             Close => ctx.emit(Event::CloseRequested),
             SplitRight(chosen_shell) => {

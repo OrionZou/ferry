@@ -140,17 +140,7 @@ impl LocalWorkflows {
                     .iter()
                     .map(|workflow| (WorkflowSource::Local, workflow)),
             )
-            .find(|(_, workflow)| {
-                if let Workflow::Command {
-                    command: workflow_command,
-                    ..
-                } = workflow
-                {
-                    workflow_command == command
-                } else {
-                    false
-                }
-            })
+            .find(|(_, workflow)| workflow.command() == Some(command))
             .map(|(workflow_source, workflow)| (workflow_source, workflow.clone()))
     }
 }

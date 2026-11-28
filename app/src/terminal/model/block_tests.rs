@@ -1566,26 +1566,3 @@ fn test_mark_end_of_prompt_with_some_rows_in_flat_storage() {
     assert_eq!(point, Point::new(0, 39));
     assert!(block.header_grid.prompt_and_command_grid().grid_storage()[point].is_end_of_prompt());
 }
-
-#[test]
-fn test_restored_block_was_local() {
-    // Test default value is None
-    let mut block = TestBlockBuilder::new()
-        .with_bootstrap_stage(BootstrapStage::RestoreBlocks)
-        .build();
-    assert_eq!(block.restored_block_was_local(), None);
-
-    // Test setting to true
-    block.set_restored_block_was_local(true);
-    assert_eq!(block.restored_block_was_local(), Some(true));
-
-    // Test changing value
-    block.set_restored_block_was_local(false);
-    assert_eq!(block.restored_block_was_local(), Some(false));
-
-    // Test with another new block (default is still None)
-    let block = TestBlockBuilder::new()
-        .with_bootstrap_stage(BootstrapStage::RestoreBlocks)
-        .build();
-    assert_eq!(block.restored_block_was_local(), None);
-}

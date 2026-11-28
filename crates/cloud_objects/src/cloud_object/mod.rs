@@ -112,9 +112,6 @@ impl fmt::Display for ObjectType {
             ObjectType::GenericStringObject(GenericStringObjectFormat::Json(
                 JsonObjectType::EnvVarCollection,
             )) => write!(f, "{ENV_VAR_COLLECTION_STRING}"),
-            ObjectType::GenericStringObject(GenericStringObjectFormat::Json(
-                JsonObjectType::AIFact,
-            )) => write!(f, "rule"),
             ObjectType::GenericStringObject(_) => write!(f, "string_object_placeholder"), // placeholder value
         }
     }
@@ -183,13 +180,6 @@ pub enum JsonObjectType {
     Preference,
     EnvVarCollection,
     WorkflowEnum,
-    AIFact,
-    MCPServer,
-    AIExecutionProfile,
-    TemplatableMCPServer,
-    CloudEnvironment,
-    ScheduledAmbientAgent,
-    CloudAgentConfig,
 }
 
 impl JsonObjectType {
@@ -198,13 +188,6 @@ impl JsonObjectType {
             JsonObjectType::Preference => "PREFERENCE",
             JsonObjectType::EnvVarCollection => "ENVVARCOLLECTION",
             JsonObjectType::WorkflowEnum => "WORKFLOWENUM",
-            JsonObjectType::AIFact => "AIFACT",
-            JsonObjectType::MCPServer => "MCPSERVER",
-            JsonObjectType::AIExecutionProfile => "AIEXECUTIONPROFILE",
-            JsonObjectType::TemplatableMCPServer => "TEMPLATABLEMCPSERVER",
-            JsonObjectType::CloudEnvironment => "CLOUDENVIRONMENT",
-            JsonObjectType::ScheduledAmbientAgent => "SCHEDULEDAMBIENTAGENT",
-            JsonObjectType::CloudAgentConfig => "CLOUDAGENTCONFIG",
         }
     }
 }
@@ -217,13 +200,6 @@ impl TryFrom<&str> for JsonObjectType {
             "PREFERENCE" => Ok(JsonObjectType::Preference),
             "ENVVARCOLLECTION" => Ok(JsonObjectType::EnvVarCollection),
             "WORKFLOWENUM" => Ok(JsonObjectType::WorkflowEnum),
-            "AIFACT" => Ok(JsonObjectType::AIFact),
-            "MCPSERVER" => Ok(JsonObjectType::MCPServer),
-            "AIEXECUTIONPROFILE" => Ok(JsonObjectType::AIExecutionProfile),
-            "TEMPLATABLEMCPSERVER" => Ok(JsonObjectType::TemplatableMCPServer),
-            "CLOUDENVIRONMENT" => Ok(JsonObjectType::CloudEnvironment),
-            "SCHEDULEDAMBIENTAGENT" => Ok(JsonObjectType::ScheduledAmbientAgent),
-            "CLOUDAGENTCONFIG" => Ok(JsonObjectType::CloudAgentConfig),
             _ => Err(anyhow!("could not convert unknown json object type")),
         }
     }
@@ -233,16 +209,14 @@ impl TryFrom<warp_graphql::object::ObjectType> for ObjectIdType {
     type Error = anyhow::Error;
     fn try_from(object_type: warp_graphql::object::ObjectType) -> Result<Self, Self::Error> {
         match object_type {
-            warp_graphql::object::ObjectType::AIConversation => Err(anyhow!(
-                "AIConversation is not a supported object type for this operation"
-            )),
             warp_graphql::object::ObjectType::Notebook => Ok(ObjectIdType::Notebook),
             warp_graphql::object::ObjectType::Workflow => Ok(ObjectIdType::Workflow),
             warp_graphql::object::ObjectType::Folder => Ok(ObjectIdType::Folder),
             warp_graphql::object::ObjectType::GenericStringObject => {
                 Ok(ObjectIdType::GenericStringObject)
             }
-            warp_graphql::object::ObjectType::Unknown => {
+            warp_graphql::object::ObjectType::AIConversation
+            | warp_graphql::object::ObjectType::Unknown => {
                 Err(anyhow!("could not convert unknown cloud object type"))
             }
         }
@@ -576,12 +550,6 @@ pub struct CloudObjectMetadata {
     pub is_welcome_object: bool,
     pub last_editor_uid: Option<String>,
     pub creator_uid: Option<String>,
-    /// The "last used" timestamp for this environment.
-    ///
-    /// This is populated via `GetCloudEnvironments` from
-    /// `CloudEnvironment.lastTaskCreated.createdAt`.
-    /// Only applicable for CloudEnvironment objects.
-    pub last_task_run_ts: Option<ServerTimestamp>,
 }
 
 impl CloudObjectMetadata {
@@ -602,8 +570,6 @@ impl CloudObjectMetadata {
             is_welcome_object: server_metadata.is_welcome_object,
             creator_uid: server_metadata.creator_uid,
             last_editor_uid: server_metadata.last_editor_uid,
-            // last_task_run_ts is populated separately via GetCloudEnvironments query
-            last_task_run_ts: None,
         }
     }
 
@@ -624,7 +590,6 @@ impl CloudObjectMetadata {
             is_welcome_object: false,
             last_editor_uid: None,
             creator_uid: None,
-            last_task_run_ts: None,
         }
     }
 
@@ -858,25 +823,6 @@ impl From<GenericStringObjectFormat>
             GenericStringObjectFormat::Json(JsonObjectType::WorkflowEnum) => {
                 GraphQLFormat::JsonWorkflowEnum
             }
-            GenericStringObjectFormat::Json(JsonObjectType::AIFact) => GraphQLFormat::JsonAIFact,
-            GenericStringObjectFormat::Json(JsonObjectType::MCPServer) => {
-                GraphQLFormat::JsonMCPServer
-            }
-            GenericStringObjectFormat::Json(JsonObjectType::AIExecutionProfile) => {
-                GraphQLFormat::JsonAIExecutionProfile
-            }
-            GenericStringObjectFormat::Json(JsonObjectType::TemplatableMCPServer) => {
-                GraphQLFormat::JsonTemplatableMCPServer
-            }
-            GenericStringObjectFormat::Json(JsonObjectType::CloudEnvironment) => {
-                GraphQLFormat::JsonCloudEnvironment
-            }
-            GenericStringObjectFormat::Json(JsonObjectType::ScheduledAmbientAgent) => {
-                GraphQLFormat::JsonScheduledAmbientAgent
-            }
-            GenericStringObjectFormat::Json(JsonObjectType::CloudAgentConfig) => {
-                unreachable!("JsonCloudAgentConfig is no longer present in GraphQL schema")
-            }
         }
     }
 }
@@ -1073,3 +1019,7 @@ impl From<Owner> for warp_graphql::object_permissions::Owner {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;

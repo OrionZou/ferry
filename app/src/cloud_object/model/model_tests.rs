@@ -196,8 +196,6 @@ fn mock_server_notebooks() -> Vec<ServerNotebook> {
             CloudNotebookModel {
                 title: "t1".to_string(),
                 data: "d1".to_string(),
-                ai_document_id: None,
-                conversation_id: None,
             },
             mock_server_metadata(),
             mock_server_permissions(owner),
@@ -207,8 +205,6 @@ fn mock_server_notebooks() -> Vec<ServerNotebook> {
             CloudNotebookModel {
                 title: "t2".to_string(),
                 data: "d2".to_string(),
-                ai_document_id: None,
-                conversation_id: None,
             },
             mock_server_metadata(),
             mock_server_permissions(owner),
@@ -218,8 +214,6 @@ fn mock_server_notebooks() -> Vec<ServerNotebook> {
             CloudNotebookModel {
                 title: "t3".to_string(),
                 data: "d3".to_string(),
-                ai_document_id: None,
-                conversation_id: None,
             },
             mock_server_metadata(),
             mock_server_permissions(owner),
@@ -229,8 +223,6 @@ fn mock_server_notebooks() -> Vec<ServerNotebook> {
             CloudNotebookModel {
                 title: "t4".to_string(),
                 data: "d4".to_string(),
-                ai_document_id: None,
-                conversation_id: None,
             },
             mock_server_metadata(),
             mock_server_permissions(owner),
@@ -262,7 +254,6 @@ fn mock_cloud_folder(id: SyncId, name: String, folder_id: Option<SyncId>) -> Clo
             is_welcome_object: false,
             creator_uid: None,
             last_editor_uid: None,
-            last_task_run_ts: None,
         },
         mock_permissions(),
     )
@@ -274,8 +265,6 @@ fn mock_cloud_notebook(id: SyncId, title: String, folder_id: Option<SyncId>) -> 
         CloudNotebookModel {
             title,
             data: "test".into(),
-            ai_document_id: None,
-            conversation_id: None,
         },
         CloudObjectMetadata {
             pending_changes_statuses: CloudObjectStatuses {
@@ -293,7 +282,6 @@ fn mock_cloud_notebook(id: SyncId, title: String, folder_id: Option<SyncId>) -> 
             is_welcome_object: false,
             creator_uid: None,
             last_editor_uid: None,
-            last_task_run_ts: None,
         },
         mock_permissions(),
     )
@@ -389,8 +377,6 @@ fn test_update_object_server_id_for_notebook() {
         CloudNotebookModel {
             title: "t1".to_string(),
             data: "d1".to_string(),
-            ai_document_id: None,
-            conversation_id: None,
         },
         CloudObjectMetadata {
             pending_changes_statuses: CloudObjectStatuses {
@@ -408,7 +394,6 @@ fn test_update_object_server_id_for_notebook() {
             is_welcome_object: false,
             creator_uid: None,
             last_editor_uid: None,
-            last_task_run_ts: None,
         },
         mock_permissions(),
     ))];
@@ -469,7 +454,6 @@ fn test_create_json_object() {
             is_welcome_object: false,
             creator_uid: None,
             last_editor_uid: None,
-            last_task_run_ts: None,
         },
         mock_permissions(),
     ));
@@ -510,7 +494,6 @@ fn test_update_object_server_id_for_workflow() {
             is_welcome_object: false,
             creator_uid: None,
             last_editor_uid: None,
-            last_task_run_ts: None,
         },
         mock_permissions(),
     ))];
@@ -561,7 +544,6 @@ fn test_update_object_server_id_for_folder() {
             is_welcome_object: false,
             creator_uid: None,
             last_editor_uid: None,
-            last_task_run_ts: None,
         },
         mock_permissions(),
     ))];
@@ -687,7 +669,6 @@ fn test_load_cloud_objects_on_initial_load_with_empty_cache() {
                     updated_generic_string_objects: Default::default(),
                     deleted_generic_string_objects: Default::default(),
                     action_histories: Default::default(),
-                    mcp_gallery: Default::default(),
                 })
             });
 
@@ -764,7 +745,6 @@ fn test_loading_all_cloud_objects_after_switching_from_offline() {
                     updated_generic_string_objects: Default::default(),
                     deleted_generic_string_objects: Default::default(),
                     action_histories: Default::default(),
-                    mcp_gallery: Default::default(),
                 })
             });
 
@@ -793,7 +773,6 @@ fn test_loading_all_cloud_objects_after_switching_from_offline() {
                     updated_generic_string_objects: Default::default(),
                     deleted_generic_string_objects: Default::default(),
                     action_histories: Default::default(),
-                    mcp_gallery: Default::default(),
                 })
             });
 
@@ -864,7 +843,6 @@ fn test_force_refresh_only_happens_once() {
                     updated_generic_string_objects: Default::default(),
                     deleted_generic_string_objects: Default::default(),
                     action_histories: Default::default(),
-                    mcp_gallery: Default::default(),
                 })
             });
 
@@ -913,7 +891,6 @@ fn test_force_refresh_correctly_resets_timestamp() {
                     updated_generic_string_objects: Default::default(),
                     deleted_generic_string_objects: Default::default(),
                     action_histories: Default::default(),
-                    mcp_gallery: Default::default(),
                 })
             });
 
@@ -1229,8 +1206,6 @@ fn test_shared_personal_object() {
             CloudNotebookModel {
                 title: "Shared Notebook".to_string(),
                 data: "Hello".to_string(),
-                ai_document_id: None,
-                conversation_id: None,
             },
             CloudObjectMetadata::new_from_server(mock_server_metadata()),
             CloudObjectPermissions {
@@ -1271,8 +1246,6 @@ fn test_unshared_personal_object() {
             CloudNotebookModel {
                 title: "Shared Notebook".to_string(),
                 data: "Hello".to_string(),
-                ai_document_id: None,
-                conversation_id: None,
             },
             CloudObjectMetadata::new_from_server(mock_server_metadata()),
             CloudObjectPermissions {
@@ -1316,8 +1289,6 @@ fn test_shared_team_object() {
             CloudNotebookModel {
                 title: "Shared Notebook".to_string(),
                 data: "Hello".to_string(),
-                ai_document_id: None,
-                conversation_id: None,
             },
             CloudObjectMetadata::new_from_server(mock_server_metadata()),
             CloudObjectPermissions {
@@ -1359,8 +1330,6 @@ fn test_unshared_team_object() {
             CloudNotebookModel {
                 title: "Shared Notebook".to_string(),
                 data: "Hello".to_string(),
-                ai_document_id: None,
-                conversation_id: None,
             },
             CloudObjectMetadata::new_from_server(mock_server_metadata()),
             CloudObjectPermissions {
@@ -1402,8 +1371,6 @@ fn test_shared_object_in_unshared_folder() {
             CloudNotebookModel {
                 title: "Shared Notebook".to_string(),
                 data: "Hello".to_string(),
-                ai_document_id: None,
-                conversation_id: None,
             },
             CloudObjectMetadata::new_from_server(mock_server_metadata()),
             CloudObjectPermissions {
@@ -1625,57 +1592,6 @@ fn active_object_uids_matches_naive_with_empty_model() {
             let active = model.active_object_uids();
             assert_eq!(active, naive_active_object_uids(model));
             assert!(active.is_empty());
-        });
-    });
-}
-
-/// AI-only objects that the server may still send (rules, Agent Mode prompts) must be ignored
-/// rather than stored, while regular objects keep being upserted.
-#[test]
-fn test_upsert_from_server_ignores_ai_only_objects() {
-    use crate::cloud_object::{ServerAIFact, ServerCloudObject};
-
-    App::test((), |mut app| async move {
-        let cloud_model = create_cloud_model(&mut app, Vec::new());
-        let owner = Owner::mock_current_user();
-
-        let ai_fact_json = r#"{"memory":{"content":"always use tabs"}}"#;
-        let ai_fact = ServerAIFact::new(
-            SyncId::ServerId(1.into()),
-            GenericStringModel::new(
-                serde_json::from_str(ai_fact_json).expect("rule should deserialize"),
-            ),
-            mock_server_metadata(),
-            mock_server_permissions(owner),
-        );
-        let prompt = ServerWorkflow::new(
-            SyncId::ServerId(2.into()),
-            CloudWorkflowModel::new(Workflow::AgentMode {
-                name: "prompt".to_string(),
-                query: "do something".to_string(),
-                description: None,
-                arguments: Vec::new(),
-            }),
-            mock_server_metadata(),
-            mock_server_permissions(owner),
-        );
-        let workflow = mock_server_workflows(3, owner, 1).remove(0);
-
-        cloud_model.update(&mut app, |model, ctx| {
-            model.upsert_from_server_cloud_object(ServerCloudObject::AIFact(ai_fact), ctx);
-            model.upsert_from_server_cloud_object(
-                ServerCloudObject::Workflow(Box::new(prompt)),
-                ctx,
-            );
-            model.upsert_from_server_cloud_object(
-                ServerCloudObject::Workflow(Box::new(workflow)),
-                ctx,
-            );
-        });
-
-        cloud_model.read(&app, |model, _| {
-            assert_eq!(model.cloud_objects().count(), 1);
-            assert!(model.get_workflow(&SyncId::ServerId(3.into())).is_some());
         });
     });
 }

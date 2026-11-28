@@ -6,8 +6,8 @@ use warp_editor::editor::NavigationKey;
 use warpui::accessibility::{AccessibilityContent, WarpA11yRole};
 use warpui::color::ColorU;
 use warpui::elements::{
-    Align, Border, Container, CornerRadius, CrossAxisAlignment, Dismiss, Fill, Flex,
-    MainAxisAlignment, MainAxisSize, MouseStateHandle, ParentElement, Radius, Stack,
+    Border, Container, CornerRadius, CrossAxisAlignment, Dismiss, Fill, Flex, MainAxisAlignment,
+    MainAxisSize, MouseStateHandle, ParentElement, Radius, Stack,
 };
 use warpui::fonts::Weight;
 use warpui::keymap::FixedBinding;
@@ -310,8 +310,6 @@ impl AuthViewBody {
             | AuthManagerEvent::NeedsReauth
             | AuthManagerEvent::AttemptedLoginGatedFeature { .. }
             | AuthManagerEvent::LoginOverrideDetected(_) => return,
-            #[cfg(feature = "tui")]
-            AuthManagerEvent::ReceivedDeviceAuthorizationCode { .. } => return,
         }
         ctx.notify();
     }
@@ -391,68 +389,45 @@ impl AuthViewBody {
         .with_margin_bottom(8.)
         .finish();
 
-        let disclaimer_line_2 = if FeatureFlag::GlobalAIAnalyticsBanner.is_enabled() {
-            Align::new(
+        let disclaimer_line_2 = Flex::column()
+            .with_child(
                 ui_builder
-                    .link(
-                        "Privacy Settings".into(),
-                        None,
-                        Some(Box::new(|ctx| {
-                            ctx.dispatch_typed_action(AuthViewBodyAction::ShowOverlay(
-                                AuthViewOverlay::PrivacySettings,
-                            ));
-                        })),
-                        self.mouse_state_handles
-                            .privacy_settings_mouse_state_handle
-                            .clone(),
-                    )
-                    .soft_wrap(false)
+                    .paragraph("If you'd like to opt out of analytics,")
+                    .with_style(disclaimer_styles)
                     .build()
                     .finish(),
             )
-            .left()
-            .finish()
-        } else {
-            Flex::column()
-                .with_child(
-                    ui_builder
-                        .paragraph("If you'd like to opt out of analytics,")
-                        .with_style(disclaimer_styles)
-                        .build()
-                        .finish(),
-                )
-                .with_child(
-                    Flex::row()
-                        .with_child(
-                            ui_builder
-                                .paragraph("you can adjust your ")
-                                .with_style(disclaimer_styles)
-                                .build()
-                                .finish(),
-                        )
-                        .with_child(
-                            ui_builder
-                                .link(
-                                    "Privacy Settings".into(),
-                                    None,
-                                    Some(Box::new(|ctx| {
-                                        ctx.dispatch_typed_action(AuthViewBodyAction::ShowOverlay(
-                                            AuthViewOverlay::PrivacySettings,
-                                        ));
-                                    })),
-                                    self.mouse_state_handles
-                                        .privacy_settings_mouse_state_handle
-                                        .clone(),
-                                )
-                                .soft_wrap(false)
-                                .with_style(link_styles)
-                                .build()
-                                .finish(),
-                        )
-                        .finish(),
-                )
-                .finish()
-        };
+            .with_child(
+                Flex::row()
+                    .with_child(
+                        ui_builder
+                            .paragraph("you can adjust your ")
+                            .with_style(disclaimer_styles)
+                            .build()
+                            .finish(),
+                    )
+                    .with_child(
+                        ui_builder
+                            .link(
+                                "Privacy Settings".into(),
+                                None,
+                                Some(Box::new(|ctx| {
+                                    ctx.dispatch_typed_action(AuthViewBodyAction::ShowOverlay(
+                                        AuthViewOverlay::PrivacySettings,
+                                    ));
+                                })),
+                                self.mouse_state_handles
+                                    .privacy_settings_mouse_state_handle
+                                    .clone(),
+                            )
+                            .soft_wrap(false)
+                            .with_style(link_styles)
+                            .build()
+                            .finish(),
+                    )
+                    .finish(),
+            )
+            .finish();
 
         vec![disclaimer_line_1, disclaimer_line_2]
     }

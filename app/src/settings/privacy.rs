@@ -6,7 +6,6 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use settings::macros::{define_settings_group, maybe_define_setting, register_settings_events};
 use settings::{RespectUserSyncSetting, Setting, SupportedPlatforms, SyncToCloud};
-use warp_core::features::FeatureFlag;
 use warp_core::report_if_error;
 use warp_graphql::mutations::update_user_settings::UpdateUserSettingsInput;
 use warpui::{AppContext, Entity, ModelContext, SingletonEntity, UpdateModel};
@@ -32,7 +31,6 @@ pub trait RegexDisplayInfo {
 
 pub const TELEMETRY_ENABLED_DEFAULTS_KEY: &str = "TelemetryEnabled";
 pub const CRASH_REPORTING_ENABLED_DEFAULTS_KEY: &str = "CrashReportingEnabled";
-pub const CLOUD_CONVERSATION_STORAGE_ENABLED_DEFAULTS_KEY: &str = "CloudConversationStorageEnabled";
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(description = "A custom regex pattern for detecting and redacting secrets.")]
@@ -109,16 +107,6 @@ define_settings_group!(WarpDrivePrivacySettings, settings: [
         toml_path: "privacy.crash_reporting_enabled",
         description: "Whether crash reports are sent.",
     },
-    is_cloud_conversation_storage_enabled: IsCloudConversationStorageEnabled {
-        type: bool,
-        default: true,
-        supported_platforms: SupportedPlatforms::ALL,
-        sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::No),
-        private: false,
-        storage_key: "CloudConversationStorageEnabled",
-        toml_path: "agents.cloud_conversation_storage_enabled",
-        description: "Whether conversations are stored in the cloud.",
-    },
 ]);
 
 maybe_define_setting!(CustomSecretRegexList, group: PrivacySettings, {
@@ -146,7 +134,6 @@ pub struct PrivacySettings {
     auth_client: Arc<dyn AuthClient>,
     pub is_telemetry_enabled: bool,
     pub is_crash_reporting_enabled: bool,
-    pub is_cloud_conversation_storage_enabled: bool,
     pub has_initialized_default_secret_regexes: HasInitializedDefaultSecretRegexes,
     /// List of user defined secret regexes.
     /// Enterprise-level secret regexes will always take precedence over user-level secrets,
@@ -165,24 +152,18 @@ pub struct PrivacySettings {
     pub is_enterprise_secret_redaction_enabled: bool,
 }
 
-/// Returns `true` if we should collect UGC (user-generated content) telemetry for AI features.
+/// Returns `true` if we should collect UGC (user-generated content) telemetry.
 ///
-/// This should apply to telemetry events that include user-generated content, like queries or
-/// outputs, but need not be checked for regular metadata telemetry events.
-///
-/// For example, a metadata event that records if a user toggled Pair/Dispatch mode does not
-/// require this check, but an event that logs the input buffer for natural language detection
-/// _does_ need to check this.
-pub fn should_collect_ai_ugc_telemetry(app: &AppContext, is_telemetry_enabled: bool) -> bool {
+/// This should apply to telemetry events that include user-generated content, like command
+/// output, but need not be checked for regular metadata telemetry events.
+fn should_collect_ugc_telemetry(app: &AppContext, is_telemetry_enabled: bool) -> bool {
     match UserWorkspaces::as_ref(app).get_ugc_collection_enablement_setting() {
         UgcCollectionEnablementSetting::Disable => false,
         UgcCollectionEnablementSetting::Enable => true,
         UgcCollectionEnablementSetting::RespectUserSetting => {
-            (FeatureFlag::GlobalAIAnalyticsCollection.is_enabled()
-                // Do NOT remove this check. Unlike the send telemetry macro,
-                // UploadBlock endpoint does not automatically check user's telemetry setting.
-                && is_telemetry_enabled)
-                || FeatureFlag::AgentModeAnalytics.is_enabled()
+            // Do NOT remove this check. Unlike the send telemetry macro,
+            // UploadBlock endpoint does not automatically check user's telemetry setting.
+            is_telemetry_enabled
         }
     }
 }
@@ -193,18 +174,10 @@ pub struct PrivacySettingsSnapshot {
     is_telemetry_enabled: bool,
     is_crash_reporting_enabled: bool,
     is_telemetry_force_enabled: bool,
-    should_collect_ai_ugc_telemetry: bool,
-    // This is an option so that, if a user has not set this value (and it's set to its default value of true),
-    // the default value won't override a value that the user previously set on a different device.
-    // This is set to a non-option once the user manually changes this setting.
-    cloud_conversation_storage_enabled: Option<bool>,
+    should_collect_ugc_telemetry: bool,
 }
 
 impl PrivacySettingsSnapshot {
-    pub fn cloud_conversation_storage_enabled(&self) -> Option<bool> {
-        self.cloud_conversation_storage_enabled
-    }
-
     pub fn is_telemetry_enabled(&self) -> bool {
         self.is_telemetry_enabled
     }
@@ -218,24 +191,20 @@ impl PrivacySettingsSnapshot {
     }
 
     pub fn should_disable_telemetry(&self) -> bool {
-        // If a user has opted in to the agent mode analytics experiment, telemetry must be enabled.
-        !self.is_telemetry_enabled
-            && !self.is_telemetry_force_enabled
-            && !FeatureFlag::AgentModeAnalytics.is_enabled()
+        !self.is_telemetry_enabled && !self.is_telemetry_force_enabled
     }
 
-    pub fn should_collect_ai_ugc_telemetry(&self) -> bool {
-        self.should_collect_ai_ugc_telemetry
+    pub fn should_collect_ugc_telemetry(&self) -> bool {
+        self.should_collect_ugc_telemetry
     }
 
     #[cfg(test)]
     pub fn mock() -> Self {
         Self {
-            cloud_conversation_storage_enabled: None,
             is_telemetry_enabled: true,
             is_crash_reporting_enabled: true,
             is_telemetry_force_enabled: true,
-            should_collect_ai_ugc_telemetry: true,
+            should_collect_ugc_telemetry: true,
         }
     }
 }
@@ -270,9 +239,6 @@ impl PrivacySettings {
         let warp_drive_privacy = WarpDrivePrivacySettings::as_ref(ctx);
         let is_telemetry_enabled = *warp_drive_privacy.is_telemetry_enabled.value();
         let is_crash_reporting_enabled = *warp_drive_privacy.is_crash_reporting_enabled.value();
-        let is_cloud_conversation_storage_enabled = *warp_drive_privacy
-            .is_cloud_conversation_storage_enabled
-            .value();
 
         // Listen for changes to the cloud model and update ourselves when they happen.
         ctx.subscribe_to_model(
@@ -292,16 +258,6 @@ impl PrivacySettings {
                             ctx,
                         );
                     }
-                    WarpDrivePrivacySettingsChangedEvent::IsCloudConversationStorageEnabled {
-                        ..
-                    } => {
-                        me.set_is_cloud_conversation_storage_enabled(
-                            *privacy_settings
-                                .is_cloud_conversation_storage_enabled
-                                .value(),
-                            ctx,
-                        );
-                    }
                 }
             },
         );
@@ -316,7 +272,6 @@ impl PrivacySettings {
             auth_client,
             is_crash_reporting_enabled,
             is_telemetry_enabled,
-            is_cloud_conversation_storage_enabled,
             user_secret_regex_list,
             has_initialized_default_secret_regexes,
             is_telemetry_force_enabled: false,
@@ -386,7 +341,6 @@ impl PrivacySettings {
         // TODO(zach): this seems incorrect - should we also update the values on disk?
         self.is_telemetry_enabled = true;
         self.is_crash_reporting_enabled = true;
-        self.is_cloud_conversation_storage_enabled = true;
         self.is_telemetry_force_enabled = false;
         self.is_enterprise_secret_redaction_enabled = false;
     }
@@ -415,10 +369,7 @@ impl PrivacySettings {
                 // As such, where settings differ, we respect whichever setting that is disabled.
                 self.overwrite_local_settings_if_cloud_disabled(fetched_settings, ctx);
                 // If any local setting is disabled, we have to update the server.
-                if !self.is_telemetry_enabled
-                    || !self.is_crash_reporting_enabled
-                    || !self.is_cloud_conversation_storage_enabled
-                {
+                if !self.is_telemetry_enabled || !self.is_crash_reporting_enabled {
                     self.update_server_with_local_settings(ctx);
                 }
             }
@@ -459,15 +410,6 @@ impl PrivacySettings {
         if self.is_telemetry_enabled && !fetched_settings.is_telemetry_enabled {
             self.set_is_telemetry_enabled(fetched_settings.is_telemetry_enabled, ctx);
         }
-
-        if self.is_cloud_conversation_storage_enabled
-            && !fetched_settings.is_cloud_conversation_storage_enabled
-        {
-            self.set_is_cloud_conversation_storage_enabled(
-                fetched_settings.is_cloud_conversation_storage_enabled,
-                ctx,
-            );
-        }
     }
 
     /// Constructor for tests only.
@@ -478,7 +420,6 @@ impl PrivacySettings {
             auth_client: Arc::new(MockAuthClient::new()),
             is_crash_reporting_enabled: true,
             is_telemetry_enabled: true,
-            is_cloud_conversation_storage_enabled: true,
             user_secret_regex_list: CustomSecretRegexList::new(None),
             has_initialized_default_secret_regexes: HasInitializedDefaultSecretRegexes::new(None),
             is_telemetry_force_enabled: false,
@@ -493,12 +434,10 @@ impl PrivacySettings {
     /// snapshot is returned.
     pub fn get_snapshot(&self, app: &AppContext) -> PrivacySettingsSnapshot {
         PrivacySettingsSnapshot {
-            cloud_conversation_storage_enabled: (!self.is_cloud_conversation_storage_enabled)
-                .then_some(false),
             is_telemetry_enabled: self.is_telemetry_enabled,
             is_crash_reporting_enabled: self.is_crash_reporting_enabled,
             is_telemetry_force_enabled: self.is_telemetry_force_enabled,
-            should_collect_ai_ugc_telemetry: should_collect_ai_ugc_telemetry(
+            should_collect_ugc_telemetry: should_collect_ugc_telemetry(
                 app,
                 self.is_telemetry_enabled,
             ),
@@ -573,46 +512,6 @@ impl PrivacySettings {
             });
             ctx.notify();
         }
-    }
-
-    pub fn set_is_cloud_conversation_storage_enabled(
-        &mut self,
-        new_value: bool,
-        ctx: &mut ModelContext<PrivacySettings>,
-    ) {
-        let old_value = self.is_cloud_conversation_storage_enabled;
-        if new_value == old_value {
-            return;
-        }
-
-        self.is_cloud_conversation_storage_enabled = new_value;
-
-        WarpDrivePrivacySettings::handle(ctx).update(ctx, |settings, ctx| {
-            log::info!("Setting is_cloud_conversation_storage_enabled to {new_value}");
-            let _ = settings
-                .is_cloud_conversation_storage_enabled
-                .set_value(new_value, ctx);
-        });
-
-        if self.auth_state.is_logged_in() {
-            let auth_client = self.auth_client.clone();
-            let _ = ctx.spawn(
-                async move {
-                    auth_client
-                        .set_is_cloud_conversation_storage_enabled(new_value)
-                        .await
-                },
-                |_, _, _| (),
-            );
-        }
-
-        ctx.emit(
-            PrivacySettingsChangedEvent::UpdateIsCloudConversationStorageEnabled {
-                old_value,
-                new_value,
-            },
-        );
-        ctx.notify();
     }
 
     pub fn remove_user_secret_regex(&mut self, idx: &usize, ctx: &mut ModelContext<Self>) {
@@ -704,8 +603,7 @@ impl PrivacySettings {
                         .update_user_settings(UpdateUserSettingsInput {
                             telemetry_enabled: Some(snapshot.is_telemetry_enabled()),
                             crash_reporting_enabled: Some(snapshot.is_crash_reporting_enabled()),
-                            cloud_conversation_storage_enabled: snapshot
-                                .cloud_conversation_storage_enabled(),
+                            ..Default::default()
                         })
                         .await;
                     if let Err(err) = result {
@@ -760,49 +658,26 @@ impl PrivacySettings {
                     .as_bool()
                     .unwrap_or_default()
             });
-        let cloud_conversation_storage_value = cloud_prefs
-            .get(IsCloudConversationStorageEnabled::storage_key())
-            .map(|pref| {
-                pref.model()
-                    .string_model
-                    .value
-                    .as_bool()
-                    .unwrap_or_default()
-            });
 
-        match (
-            cloud_telemetry_value,
-            cloud_crash_reporting_value,
-            cloud_conversation_storage_value,
-        ) {
-            (
-                Some(is_telemetry_enabled),
-                Some(is_crash_reporting_enabled),
-                Some(is_cloud_conversation_storage_enabled),
-            ) => {
+        match (cloud_telemetry_value, cloud_crash_reporting_value) {
+            (Some(is_telemetry_enabled), Some(is_crash_reporting_enabled)) => {
                 log::info!(
                     "Warp Drive privacy preferences are set, using those for telemetry={is_telemetry_enabled}, \
-                    crash_reporting={is_crash_reporting_enabled}, cloud_conversation_storage={is_cloud_conversation_storage_enabled}"
+                    crash_reporting={is_crash_reporting_enabled}"
                 );
                 self.set_is_telemetry_enabled(is_telemetry_enabled, ctx);
                 self.set_is_crash_reporting_enabled(is_crash_reporting_enabled, ctx);
-                self.set_is_cloud_conversation_storage_enabled(
-                    is_cloud_conversation_storage_enabled,
-                    ctx,
-                );
             }
             _ => {
                 log::info!(
                     "Warp Drive privacy preferences are not set, syncing local PrivacySettings values to \
-                    WarpDrivePrivacySettings and cloud. telemetry={}, crash_reporting={}, \
-                    cloud_conversation_storage={}",
+                    WarpDrivePrivacySettings and cloud. telemetry={}, crash_reporting={}",
                     self.is_telemetry_enabled,
-                    self.is_crash_reporting_enabled,
-                    self.is_cloud_conversation_storage_enabled
+                    self.is_crash_reporting_enabled
                 );
                 // First, ensure WarpDrivePrivacySettings (the define_settings_group model)
                 // reflects the actual PrivacySettings in-memory values. These may differ
-                // because WarpDrivePrivacySettings defaults to `true` for all three settings,
+                // because WarpDrivePrivacySettings defaults to `true` for both settings,
                 // while the user may have changed them to `false` via PrivacySettings before
                 // signing up. Without this step, maybe_sync_local_prefs_to_cloud would read
                 // the stale WarpDrivePrivacySettings defaults and push those to the cloud.
@@ -813,16 +688,12 @@ impl PrivacySettings {
                     report_if_error!(settings
                         .is_crash_reporting_enabled
                         .set_value(self.is_crash_reporting_enabled, ctx));
-                    report_if_error!(settings
-                        .is_cloud_conversation_storage_enabled
-                        .set_value(self.is_cloud_conversation_storage_enabled, ctx));
                 });
                 CloudPreferencesSyncer::handle(ctx).update(ctx, |syncer, ctx| {
                     syncer.maybe_sync_local_prefs_to_cloud(
                         vec![
                             IsTelemetryEnabled::storage_key().to_string(),
                             IsCrashReportingEnabled::storage_key().to_string(),
-                            IsCloudConversationStorageEnabled::storage_key().to_string(),
                         ],
                         ctx,
                     );
@@ -840,10 +711,6 @@ pub enum PrivacySettingsChangedEvent {
         new_value: bool,
     },
     UpdateIsCrashReportingEnabled {
-        old_value: bool,
-        new_value: bool,
-    },
-    UpdateIsCloudConversationStorageEnabled {
         old_value: bool,
         new_value: bool,
     },

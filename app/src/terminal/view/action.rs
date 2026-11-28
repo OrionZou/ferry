@@ -163,7 +163,8 @@ pub enum TerminalAction {
     // parts of the terminal unrelated to the block list
     CtrlD,
     CtrlC,
-    ClearSelectionsWhenShellMode,
+    /// Focuses the input box, e.g. after a click on the empty area next to it.
+    FocusInputBox,
     Close,
     ToggleMaximizePane,
     SplitRight(Option<AvailableShell>),
@@ -343,9 +344,7 @@ impl fmt::Debug for TerminalAction {
             ContextMenu(action) => write!(f, "ContextMenu({action:?})"),
             CtrlD => f.write_str("CtrlD"),
             CtrlC => f.write_str("CtrlC"),
-            ClearSelectionsWhenShellMode => {
-                f.write_str("ClearSelectionsWhenShellMode(TerminalAction)")
-            }
+            FocusInputBox => f.write_str("FocusInputBox(TerminalAction)"),
             Close => f.write_str("Close"),
             SplitRight(_) => f.write_str("SplitRight"),
             SplitLeft(_) => f.write_str("SplitLeft"),

@@ -1,7 +1,5 @@
 use std::result::Result as StdResult;
 use std::sync::Arc;
-#[cfg(feature = "tui")]
-use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use settings::Setting as _;
@@ -65,13 +63,6 @@ pub enum AuthManagerEvent {
     // The current user is anonymous and the client has received a browser intent to sign in with a different Warp account.
     // Holds an auth payload from the received browser intent.
     LoginOverrideDetected(AuthRedirectPayload),
-    /// Received a device authorization code as part of the device auth flow.
-    #[cfg(feature = "tui")]
-    ReceivedDeviceAuthorizationCode {
-        verification_url: String,
-        verification_url_complete: Option<String>,
-        user_code: String,
-    },
     /// Signing in or creating an account with an email address and password failed.
     /// `message` is ready to be shown to the user.
     PasswordAuthFailed {
@@ -375,60 +366,6 @@ impl AuthManager {
     /// session was refreshed in the background, which replaces its refresh token.
     pub fn persist_refreshed_account_session(&self, ctx: &mut ModelContext<Self>) {
         self.persist(ctx);
-    }
-
-    /// Authenticate asynchronously using the OAuth2 device authorization flow.
-    ///
-    /// This is only used by the TUI front-end, which has no window to show a login screen in.
-    #[cfg(feature = "tui")]
-    pub fn authorize_device(&self, ctx: &mut ModelContext<Self>) {
-        // Clear any stale user state so old credentials don't interfere
-        // with the fresh device auth flow.
-        self.auth_state.set_credentials(None);
-
-        let auth_client = self.auth_client.clone();
-        // Request a device code the user can enter in their browser.
-        ctx.spawn(
-            async move { auth_client.request_device_code().await },
-            Self::on_device_code_received,
-        );
-    }
-
-    #[cfg(feature = "tui")]
-    fn on_device_code_received(
-        &mut self,
-        result: Result<oauth2::StandardDeviceAuthorizationResponse, UserAuthenticationError>,
-        ctx: &mut ModelContext<Self>,
-    ) {
-        match result {
-            Ok(details) => {
-                // Emit the device authorization details so that they can be shown to the user.
-                ctx.emit(AuthManagerEvent::ReceivedDeviceAuthorizationCode {
-                    verification_url: details.verification_uri().to_string(),
-                    verification_url_complete: details
-                        .verification_uri_complete()
-                        .map(|complete| complete.secret().to_string()),
-                    user_code: details.user_code().secret().to_string(),
-                });
-
-                let auth_client = self.auth_client.clone();
-                ctx.spawn(
-                    async move {
-                        // Wait for the user to approve the device authorization request.
-                        let token = auth_client
-                            .exchange_device_access_token(&details, Duration::from_secs(600))
-                            .await?;
-
-                        // Exchange the custom access token for Firebase auth tokens and fetch the user.
-                        auth_client
-                            .fetch_user(LoginToken::Firebase(token), false)
-                            .await
-                    },
-                    Self::on_user_fetched,
-                );
-            }
-            Err(err) => ctx.emit(AuthManagerEvent::AuthFailed(err)),
-        }
     }
 
     /// Callback for handling a successful fetch of a user from warp-server and Firebase.

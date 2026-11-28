@@ -44,9 +44,7 @@ use crate::drive::cloud_object_styling::warp_drive_icon_color;
 use crate::drive::DriveObjectType;
 use crate::editor::EditorView;
 use crate::pane_group::pane::IPaneType;
-use crate::pane_group::{
-    CodePane, NotebookPane, PaneGroup, PaneId, TabBarHoverIndex, TerminalPane,
-};
+use crate::pane_group::{CodePane, PaneGroup, PaneId, TabBarHoverIndex, TerminalPane};
 use crate::safe_triangle::SafeTriangle;
 use crate::tab::{tab_position_id, SelectedTabColor, TabData};
 use crate::terminal::session_settings::SessionSettings;
@@ -217,7 +215,6 @@ where
 fn pane_ids_for_detail_target(
     pane_group: &PaneGroup,
     target: VerticalTabsDetailTarget,
-    app: &AppContext,
 ) -> Option<Vec<PaneId>> {
     let visible_pane_ids = pane_group.visible_pane_ids();
     visible_pane_ids_for_detail_target(
@@ -228,9 +225,7 @@ fn pane_ids_for_detail_target(
             pane_group
                 .pane_by_id(pane_id)
                 .map(|_| {
-                    supports_vertical_tabs_detail_sidecar(
-                        &pane_group.resolve_pane_type(pane_id, app),
-                    )
+                    supports_vertical_tabs_detail_sidecar(&pane_group.resolve_pane_type(pane_id))
                 })
                 .unwrap_or(false)
         },
@@ -845,7 +840,7 @@ pub(super) enum SummaryPaneKind {
     Terminal,
     Code { title: String },
     File,
-    Notebook { is_plan: bool },
+    Notebook,
     Workflow,
     Settings,
     EnvVarCollection,
@@ -2987,9 +2982,7 @@ fn render_pane_icon(
         // Settings and environment management use the foreground color per design spec
         TypedPane::Settings => main_text,
         // Warp Drive object types use their established index colors
-        TypedPane::Notebook { is_plan } => drive_color(DriveObjectType::Notebook {
-            is_ai_document: *is_plan,
-        }),
+        TypedPane::Notebook => drive_color(DriveObjectType::Notebook),
         TypedPane::Workflow => drive_color(DriveObjectType::Workflow),
         TypedPane::EnvVarCollection => drive_color(DriveObjectType::EnvVarCollection),
         // Other pane types use sub-text color
@@ -3111,7 +3104,7 @@ enum TypedPane<'a> {
     Terminal(&'a TerminalPane),
     Code(&'a CodePane),
     File,
-    Notebook { is_plan: bool },
+    Notebook,
     Workflow,
     Settings,
     EnvVarCollection,
@@ -3126,7 +3119,7 @@ impl TypedPane<'_> {
                 title: title.to_string(),
             },
             TypedPane::File => SummaryPaneKind::File,
-            TypedPane::Notebook { is_plan } => SummaryPaneKind::Notebook { is_plan: *is_plan },
+            TypedPane::Notebook => SummaryPaneKind::Notebook,
             TypedPane::Workflow => SummaryPaneKind::Workflow,
             TypedPane::Settings => SummaryPaneKind::Settings,
             TypedPane::EnvVarCollection => SummaryPaneKind::EnvVarCollection,
@@ -3147,7 +3140,7 @@ impl TypedPane<'_> {
             TypedPane::Terminal(_) => "Terminal",
             TypedPane::Code(_) => "Code",
             TypedPane::File => "File",
-            TypedPane::Notebook { .. } => "Notebook",
+            TypedPane::Notebook => "Notebook",
             TypedPane::Workflow => "Workflow",
             TypedPane::Settings => "Settings",
             TypedPane::EnvVarCollection => "Environment Variables",
@@ -3164,7 +3157,7 @@ impl TypedPane<'_> {
                 .then(|| "Unsaved".to_string()),
             TypedPane::Terminal(_)
             | TypedPane::File
-            | TypedPane::Notebook { .. }
+            | TypedPane::Notebook
             | TypedPane::Workflow
             | TypedPane::Settings
             | TypedPane::EnvVarCollection
@@ -3177,8 +3170,7 @@ impl TypedPane<'_> {
             TypedPane::Terminal(_) => WarpIcon::Terminal,
             TypedPane::Code(_) => WarpIcon::Code2,
             TypedPane::File => WarpIcon::File,
-            TypedPane::Notebook { is_plan: true } => WarpIcon::Compass,
-            TypedPane::Notebook { is_plan: false } => WarpIcon::Notebook,
+            TypedPane::Notebook => WarpIcon::Notebook,
             TypedPane::Workflow => WarpIcon::Workflow,
             TypedPane::Settings => WarpIcon::Gear,
             TypedPane::EnvVarCollection => WarpIcon::EnvVarCollection,
@@ -3235,7 +3227,7 @@ fn build_vertical_tabs_summary_data(
         };
         let pane_configuration = pane.pane_configuration();
         let pane_configuration = pane_configuration.as_ref(app);
-        let typed = pane_group.resolve_pane_type(*pane_id, app);
+        let typed = pane_group.resolve_pane_type(*pane_id);
         let (pane_title, pane_subtitle) = pane_display_title_and_subtitle(
             &typed,
             pane_configuration.title().trim(),
@@ -3306,7 +3298,7 @@ fn build_vertical_tabs_summary_data(
                 );
             }
             TypedPane::File
-            | TypedPane::Notebook { .. }
+            | TypedPane::Notebook
             | TypedPane::Workflow
             | TypedPane::Settings
             | TypedPane::EnvVarCollection
@@ -3362,7 +3354,7 @@ impl<'a> PaneProps<'a> {
         let display_pane = pane_group.pane_by_id(display_pane_id)?;
         let pane_configuration = display_pane.pane_configuration();
         let pane_configuration = pane_configuration.as_ref(app);
-        let typed = pane_group.resolve_pane_type(display_pane_id, app);
+        let typed = pane_group.resolve_pane_type(display_pane_id);
         let (display_title, display_subtitle) = pane_display_title_and_subtitle(
             &typed,
             pane_configuration.title().trim(),
@@ -3433,7 +3425,7 @@ impl<'a> PaneProps<'a> {
             ),
             TypedPane::Code(_)
             | TypedPane::File
-            | TypedPane::Notebook { .. }
+            | TypedPane::Notebook
             | TypedPane::Workflow
             | TypedPane::Settings
             | TypedPane::EnvVarCollection
@@ -3596,7 +3588,7 @@ fn vtab_diff_stats_text(line_changes: &GitLineChanges) -> String {
 }
 
 impl PaneGroup {
-    fn resolve_pane_type(&self, pane_id: PaneId, app: &AppContext) -> TypedPane<'_> {
+    fn resolve_pane_type(&self, pane_id: PaneId) -> TypedPane<'_> {
         match pane_id.pane_type() {
             IPaneType::Terminal => TypedPane::Terminal(
                 self.downcast_pane_by_id::<TerminalPane>(pane_id)
@@ -3607,13 +3599,7 @@ impl PaneGroup {
                     .expect("IPaneType::Code must correspond to a CodePane"),
             ),
             IPaneType::File => TypedPane::File,
-            IPaneType::Notebook => {
-                let is_plan = self
-                    .downcast_pane_by_id::<NotebookPane>(pane_id)
-                    .map(|np| np.notebook_view(app).as_ref(app).is_plan(app))
-                    .unwrap_or(false);
-                TypedPane::Notebook { is_plan }
-            }
+            IPaneType::Notebook => TypedPane::Notebook,
             IPaneType::Workflow => TypedPane::Workflow,
             IPaneType::Settings => TypedPane::Settings,
             IPaneType::EnvVarCollection => TypedPane::EnvVarCollection,
@@ -3639,7 +3625,7 @@ pub(super) fn pane_summary_kind(
     let pane_configuration = pane.pane_configuration();
     let pane_configuration = pane_configuration.as_ref(app);
     let title = pane_configuration.title().trim();
-    let typed = pane_group.resolve_pane_type(pane_id, app);
+    let typed = pane_group.resolve_pane_type(pane_id);
     Some(typed.summary_pane_kind(title))
 }
 
@@ -4234,7 +4220,7 @@ pub(super) fn render_summary_pane_kind_icon_circle(
         }
         SummaryPaneKind::Terminal
         | SummaryPaneKind::File
-        | SummaryPaneKind::Notebook { .. }
+        | SummaryPaneKind::Notebook
         | SummaryPaneKind::Workflow
         | SummaryPaneKind::Settings
         | SummaryPaneKind::EnvVarCollection
@@ -4261,16 +4247,7 @@ fn summary_pane_kind_icon(
         SummaryPaneKind::Terminal => (WarpIcon::Terminal, main_text),
         SummaryPaneKind::Code { .. } => (WarpIcon::Code2, sub_text),
         SummaryPaneKind::File => (WarpIcon::File, sub_text),
-        SummaryPaneKind::Notebook { is_plan } => (
-            if is_plan {
-                WarpIcon::Compass
-            } else {
-                WarpIcon::Notebook
-            },
-            drive_color(DriveObjectType::Notebook {
-                is_ai_document: is_plan,
-            }),
-        ),
+        SummaryPaneKind::Notebook => (WarpIcon::Notebook, drive_color(DriveObjectType::Notebook)),
         SummaryPaneKind::Workflow => (WarpIcon::Workflow, drive_color(DriveObjectType::Workflow)),
         SummaryPaneKind::Settings => (WarpIcon::Gear, main_text),
         SummaryPaneKind::EnvVarCollection => (
@@ -6021,9 +5998,7 @@ fn code_detail_kind_label(file_name: &str) -> Option<String> {
 
 fn typed_pane_warp_drive_object_type(typed: &TypedPane<'_>) -> Option<DriveObjectType> {
     match typed {
-        TypedPane::Notebook { is_plan } => Some(DriveObjectType::Notebook {
-            is_ai_document: *is_plan,
-        }),
+        TypedPane::Notebook => Some(DriveObjectType::Notebook),
         TypedPane::Workflow => Some(DriveObjectType::Workflow),
         TypedPane::EnvVarCollection => Some(DriveObjectType::EnvVarCollection),
         TypedPane::Terminal(_)
@@ -6047,7 +6022,7 @@ fn render_detail_section(
             app,
         ),
         TypedPane::Code(_) => render_code_detail_section(props, appearance, app),
-        TypedPane::Notebook { .. } | TypedPane::Workflow | TypedPane::EnvVarCollection => {
+        TypedPane::Notebook | TypedPane::Workflow | TypedPane::EnvVarCollection => {
             render_warp_drive_object_detail_section(props, appearance)
         }
         TypedPane::File | TypedPane::Settings | TypedPane::Other => Empty::new().finish(),
@@ -6103,7 +6078,7 @@ pub(super) fn render_detail_sidecar(
         return None;
     }
     let pane_group = tab.pane_group.as_ref(app);
-    let Some(pane_ids) = pane_ids_for_detail_target(pane_group, active_target, app) else {
+    let Some(pane_ids) = pane_ids_for_detail_target(pane_group, active_target) else {
         state.clear_detail_sidecar();
         return None;
     };

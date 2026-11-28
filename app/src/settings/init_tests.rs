@@ -12,6 +12,7 @@ use super::{
     migrate_native_settings_to_settings_file, needs_settings_file_migration_for_path,
     SETTINGS_FILE_MIGRATION_COMPLETE_KEY,
 };
+use crate::settings::{FontSettings, WarpDrivePrivacySettings};
 use crate::terminal::session_settings::{NotificationsMode, NotificationsSettings};
 
 // A minimal settings group with one public and one private setting, used to
@@ -556,6 +557,117 @@ fn test_migration_preserves_custom_long_running_threshold() {
                 custom_threshold,
                 "custom long_running_threshold should be preserved during migration"
             );
+        });
+    });
+}
+
+const SETTINGS_FILE_WITH_REMOVED_AI_KEYS: &str = r#"
+[appearance.text]
+font_name = "Menlo"
+font_size = 15.0
+ai_font_name = "Comic Sans MS"
+match_ai_font = true
+
+[privacy]
+telemetry_enabled = false
+
+[agents]
+cloud_conversation_storage_enabled = false
+"#;
+
+/// A settings file written by an older build still names settings this build removed (the AI
+/// font and cloud conversation storage). Those keys must be ignored without affecting the
+/// settings next to them.
+#[test]
+fn test_settings_file_with_removed_ai_keys_still_loads() {
+    warpui::App::test((), |mut app| async move {
+        let _guard = FeatureFlag::SettingsFile.override_enabled(true);
+
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("settings.toml");
+        std::fs::write(&file_path, SETTINGS_FILE_WITH_REMOVED_AI_KEYS).unwrap();
+        let (preferences, parse_error) =
+            user_preferences::toml_backed::TomlBackedUserPreferences::new(file_path.clone());
+        assert!(
+            parse_error.is_none(),
+            "settings file should parse: {parse_error:?}"
+        );
+
+        app.update(|ctx| {
+            ctx.add_singleton_model(move |_| PublicPreferences::new(Box::new(preferences)));
+            ctx.add_singleton_model(|_| {
+                PrivatePreferences::new(
+                    Box::<user_preferences::in_memory::InMemoryPreferences>::default(),
+                )
+            });
+            ctx.add_singleton_model(|_| SettingsManager::default());
+            FontSettings::register(ctx);
+            WarpDrivePrivacySettings::register(ctx);
+        });
+
+        app.read(|ctx| {
+            let font_settings = FontSettings::as_ref(ctx);
+            assert_eq!(font_settings.monospace_font_name.value(), "Menlo");
+            assert_eq!(*font_settings.monospace_font_size.value(), 15.0);
+            assert!(!*WarpDrivePrivacySettings::as_ref(ctx)
+                .is_telemetry_enabled
+                .value());
+            assert_eq!(
+                SettingsManager::as_ref(ctx).validate_all_public_settings(ctx),
+                Vec::<String>::new(),
+                "removed keys must not be reported as invalid settings"
+            );
+        });
+
+        // Loading must leave the removed keys in the user's file alone.
+        let contents = std::fs::read_to_string(&file_path).unwrap();
+        assert!(contents.contains("ai_font_name"));
+    });
+}
+
+/// The key-value preferences store of an older build still holds the removed settings' keys.
+/// They must be ignored without affecting the settings stored next to them.
+#[test]
+fn test_preferences_store_with_removed_ai_keys_still_loads() {
+    warpui::App::test((), |mut app| async move {
+        let _guard = FeatureFlag::SettingsFile.override_enabled(false);
+
+        app.update(|ctx| {
+            ctx.add_singleton_model(|_| {
+                PublicPreferences::new(
+                    Box::<user_preferences::in_memory::InMemoryPreferences>::default(),
+                )
+            });
+            ctx.add_singleton_model(|_| {
+                PrivatePreferences::new(
+                    Box::<user_preferences::in_memory::InMemoryPreferences>::default(),
+                )
+            });
+            ctx.add_singleton_model(|_| SettingsManager::default());
+
+            let native = ctx.private_user_preferences();
+            for (key, value) in [
+                ("FontName", "\"Menlo\""),
+                ("AIFontName", "\"Comic Sans MS\""),
+                ("MatchAIFont", "true"),
+                ("TelemetryEnabled", "false"),
+                ("CloudConversationStorageEnabled", "false"),
+            ] {
+                native.write_value(key, value.to_owned()).unwrap();
+            }
+
+            FontSettings::register(ctx);
+            WarpDrivePrivacySettings::register(ctx);
+        });
+
+        app.read(|ctx| {
+            assert_eq!(
+                FontSettings::as_ref(ctx).monospace_font_name.value(),
+                "Menlo"
+            );
+            assert!(!*WarpDrivePrivacySettings::as_ref(ctx)
+                .is_telemetry_enabled
+                .value());
         });
     });
 }

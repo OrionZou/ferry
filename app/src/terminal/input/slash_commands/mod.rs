@@ -381,9 +381,7 @@ impl Input {
                 ctx.dispatch_typed_action(&WorkspaceAction::OpenSettingsFile);
             }
             remote_control if command.name == commands::REMOTE_CONTROL.name => {
-                if !FeatureFlag::CreatingSharedSessions.is_enabled()
-                    || !FeatureFlag::HOARemoteControl.is_enabled()
-                {
+                if !FeatureFlag::CreatingSharedSessions.is_enabled() {
                     return false;
                 }
                 if self

@@ -10,7 +10,6 @@ use chrono::Local;
 use ordered_float::OrderedFloat;
 use warpui::{AppContext, Entity, ModelHandle, SingletonEntity};
 
-use crate::input_suggestions::HistoryInputSuggestion;
 use crate::search::data_source::{Query, QueryResult};
 use crate::search::mixer::DataSourceRunErrorWrapper;
 use crate::search::SyncDataSource;
@@ -60,12 +59,10 @@ impl SyncDataSource for InlineHistoryMenuDataSource {
         let session_id = self.active_session.as_ref(app).session(app).map(|s| s.id());
 
         let mut results: Vec<QueryResult<AcceptHistoryItem>> = Vec::new();
-        for suggestion in History::handle(app)
+        for entry in History::handle(app)
             .as_ref(app)
             .up_arrow_suggestions(session_id, app)
         {
-            let HistoryInputSuggestion::Command { entry } = suggestion;
-
             let command = entry.command.trim();
             if command.is_empty() {
                 continue;

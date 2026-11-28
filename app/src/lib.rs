@@ -78,8 +78,6 @@ mod test_util;
 mod throttle;
 mod tips;
 mod tracing;
-#[cfg(feature = "tui")]
-mod tui;
 mod ui_components;
 mod undo_close;
 mod uri;
@@ -292,11 +290,6 @@ pub enum LaunchMode {
         /// directory on the remote host.
         identity_key: String,
     },
-
-    /// Run the headless TUI front-end (the `warp-tui` binary in the `warp_tui`
-    /// crate). Boots the real headless app so auth/agent state can be reused,
-    /// but prints to stdout instead of opening a GUI window.
-    Tui,
 }
 
 impl LaunchMode {
@@ -305,8 +298,7 @@ impl LaunchMode {
             LaunchMode::App { args, .. } => Cow::Borrowed(args),
             LaunchMode::Test { .. }
             | LaunchMode::RemoteServerProxy
-            | LaunchMode::RemoteServerDaemon { .. }
-            | LaunchMode::Tui => Cow::Owned(warp_cli::AppArgs::default()),
+            | LaunchMode::RemoteServerDaemon { .. } => Cow::Owned(warp_cli::AppArgs::default()),
         }
     }
 
@@ -319,8 +311,7 @@ impl LaunchMode {
             } => *is_integration_test,
             LaunchMode::App { .. }
             | LaunchMode::RemoteServerProxy
-            | LaunchMode::RemoteServerDaemon { .. }
-            | LaunchMode::Tui => false,
+            | LaunchMode::RemoteServerDaemon { .. } => false,
         }
     }
 
@@ -329,8 +320,7 @@ impl LaunchMode {
             LaunchMode::Test { driver, .. } => driver.take(),
             LaunchMode::App { .. }
             | LaunchMode::RemoteServerProxy
-            | LaunchMode::RemoteServerDaemon { .. }
-            | LaunchMode::Tui => None,
+            | LaunchMode::RemoteServerDaemon { .. } => None,
         }
     }
 
@@ -346,8 +336,6 @@ impl LaunchMode {
         match self {
             LaunchMode::App { .. } => ExecutionMode::App,
             LaunchMode::Test { .. } => ExecutionMode::App,
-            // The TUI front-end is an app-style client, not the SDK.
-            LaunchMode::Tui => ExecutionMode::App,
             // RemoteServerProxy is a thin byte bridge; Sdk is the closest match.
             LaunchMode::RemoteServerProxy => ExecutionMode::Sdk,
             // RemoteServerDaemon gets its own mode for distinct Sentry tagging.
@@ -359,8 +347,6 @@ impl LaunchMode {
     fn is_headless(&self) -> bool {
         match self {
             LaunchMode::RemoteServerProxy | LaunchMode::RemoteServerDaemon { .. } => true,
-            // The TUI front-end renders to the terminal, with no GUI window.
-            LaunchMode::Tui => true,
             LaunchMode::App { .. } | LaunchMode::Test { .. } => false,
         }
     }
@@ -372,8 +358,7 @@ impl LaunchMode {
             LaunchMode::App { .. } => true,
             LaunchMode::Test { .. }
             | LaunchMode::RemoteServerProxy
-            | LaunchMode::RemoteServerDaemon { .. }
-            | LaunchMode::Tui => false,
+            | LaunchMode::RemoteServerDaemon { .. } => false,
         }
     }
 
@@ -384,8 +369,7 @@ impl LaunchMode {
             LaunchMode::App { .. }
             | LaunchMode::Test { .. }
             | LaunchMode::RemoteServerDaemon { .. }
-            | LaunchMode::RemoteServerProxy
-            | LaunchMode::Tui => true,
+            | LaunchMode::RemoteServerProxy => true,
         }
     }
 
@@ -395,8 +379,7 @@ impl LaunchMode {
             LaunchMode::App { .. }
             | LaunchMode::Test { .. }
             | LaunchMode::RemoteServerDaemon { .. }
-            | LaunchMode::RemoteServerProxy
-            | LaunchMode::Tui => true,
+            | LaunchMode::RemoteServerProxy => true,
         }
     }
 
@@ -406,9 +389,6 @@ impl LaunchMode {
             // Proxy must log to stderr because stdout is the protocol channel.
             LaunchMode::RemoteServerProxy => Some(LogDestination::Stderr),
             LaunchMode::RemoteServerDaemon { .. } => Some(LogDestination::File),
-            // A TUI owns the terminal, so logs go to a file; stdout/stderr would
-            // corrupt the rendered output and the device-code prompt.
-            LaunchMode::Tui => Some(LogDestination::File),
             LaunchMode::App { .. } | LaunchMode::Test { .. } => None,
         }
     }
@@ -419,7 +399,6 @@ impl LaunchMode {
             LaunchMode::Test { .. } => "test",
             LaunchMode::RemoteServerDaemon { .. } => "remote_server_daemon",
             LaunchMode::RemoteServerProxy => "remote_server_proxy",
-            LaunchMode::Tui => "tui",
         }
     }
 }
@@ -460,8 +439,7 @@ fn apply_scroll_multiplier(event: &mut Event, app: &AppContext) {
 /// Runs the shared Warp executable as the app or as one of its command-line modes.
 ///
 /// The bundled Warp Control wrapper injects `--warpctrl`, which is dispatched
-/// before the normal Warp/Oz parser. Oz subcommands are part of that normal
-/// parser and therefore do not require a separate mode flag.
+/// before the normal Warp parser.
 #[::tracing::instrument(skip_all, fields(tags.cloud_agent = true))]
 pub fn run() -> Result<()> {
     // Perform any necessary platform-specific initialization.
@@ -589,12 +567,6 @@ pub fn run() -> Result<()> {
             warp_cli::Command::Completions { shell } => {
                 return warp_cli::completions::generate_to_stdout(*shell);
             }
-            warp_cli::Command::CommandLine(_) => {
-                // The agent command-line interface is not part of this build.
-                return Err(anyhow!(
-                    "This build of Warp does not include the agent command-line interface"
-                ));
-            }
             warp_cli::Command::DumpDebugInfo => {
                 return debug_dump::run();
             }
@@ -605,11 +577,8 @@ pub fn run() -> Result<()> {
         }
     }
 
-    // If running as a standalone CLI binary or invoked as "oz", print help
-    // instead of launching the GUI app.
-    let is_cli_binary = cfg!(feature = "standalone")
-        || warp_cli::binary_name().is_some_and(|name| name.starts_with("oz"))
-        || std::env::var_os("WARP_CLI_MODE").is_some();
+    // If running as a standalone CLI binary, print help instead of launching the GUI app.
+    let is_cli_binary = cfg!(feature = "standalone") || std::env::var_os("WARP_CLI_MODE").is_some();
     if is_cli_binary {
         warp_cli::Args::clap_command().print_help()?;
         return Ok(());
@@ -630,13 +599,6 @@ pub fn run_integration_test(driver: TestDriver) -> Result<()> {
         is_integration_test,
     };
     run_internal(launch)
-}
-
-/// Runs the headless TUI front-end (the `warp-tui` binary in the `warp_tui`
-/// crate). Bootstraps the real (headless) app and runs the step-1 auth flow.
-#[cfg(feature = "tui")]
-pub fn run_tui() -> Result<()> {
-    run_internal(LaunchMode::Tui)
 }
 
 /// Runs the app (or CLI / daemon).
@@ -824,32 +786,14 @@ fn run_internal(mut launch_mode: LaunchMode) -> Result<()> {
     // ensure that the process is in the cleanest possible state (minimal opened
     // files, modified signal handlers, etc.) to avoid unexpected effects on
     // spawned ptys.
-    //
-    // The TUI front-end has no PTYs, so it skips this entirely. This is also
-    // load-bearing: the terminal server is spawned by re-exec'ing the current
-    // binary, but the `warp-tui` binary always runs the TUI (it doesn't dispatch
-    // worker subcommands), so spawning a server here would recursively launch
-    // more TUIs — a fork bomb.
     #[cfg(feature = "local_tty")]
-    let pty_spawner = if matches!(launch_mode, LaunchMode::Tui) {
-        None
-    } else {
-        Some(
-            terminal::local_tty::spawner::PtySpawner::new()
-                .context("Failed to create pty spawner")?,
-        )
-    };
+    let pty_spawner =
+        terminal::local_tty::spawner::PtySpawner::new().context("Failed to create pty spawner")?;
 
-    // The TUI front-end skips the GUI lifecycle callbacks (which reach for
-    // singletons/windows it never creates), so it uses empty callbacks.
-    let callbacks = if matches!(launch_mode, LaunchMode::Tui) {
-        warpui::platform::AppCallbacks::default()
-    } else {
-        app_callbacks(
-            launch_mode.is_integration_test(),
-            tracing_initialization.take(),
-        )
-    };
+    let callbacks = app_callbacks(
+        launch_mode.is_integration_test(),
+        tracing_initialization.take(),
+    );
     let mut app_builder = if launch_mode.is_headless() {
         warpui::platform::AppBuilder::new_headless(
             callbacks,
@@ -948,13 +892,9 @@ fn run_internal(mut launch_mode: LaunchMode) -> Result<()> {
         #[cfg(feature = "crash_reporting")]
         crate::crash_reporting::set_client_type_tag(launch_mode.execution_mode().client_id());
 
-        // Add the terminal server singleton to the application. The TUI
-        // front-end sets `pty_spawner` to `None` (fork-bomb avoidance), so only
-        // register it when present.
+        // Add the terminal server singleton to the application.
         #[cfg(feature = "local_tty")]
-        if let Some(pty_spawner) = pty_spawner {
-            ctx.add_singleton_model(move |_ctx| pty_spawner);
-        }
+        ctx.add_singleton_model(move |_ctx| pty_spawner);
 
         // Register user preferences.  This must be done before initializing
         // feature flags or experiments, both of which check user preferences for
@@ -980,15 +920,6 @@ fn run_internal(mut launch_mode: LaunchMode) -> Result<()> {
 
         if ImprovedPaletteSearch::improved_search_enabled(ctx) {
             FeatureFlag::UseTantivySearch.set_enabled(true);
-        }
-
-        // The TUI front-end reuses the full `initialize_app` bootstrap above (so
-        // auth/`AuthManager` exist), but runs its own init instead of the
-        // GUI/CLI `launch()` path.
-        #[cfg(feature = "tui")]
-        if matches!(launch_mode, LaunchMode::Tui) {
-            crate::tui::init(ctx);
-            return;
         }
 
         launch(ctx, app_state, launch_mode);
@@ -1057,8 +988,7 @@ pub(crate) fn initialize_app(
         LaunchMode::App { .. }
         | LaunchMode::Test { .. }
         | LaunchMode::RemoteServerProxy
-        | LaunchMode::RemoteServerDaemon { .. }
-        | LaunchMode::Tui => None,
+        | LaunchMode::RemoteServerDaemon { .. } => None,
     };
     let api_key = if FeatureFlag::APIKeyAuthentication.is_enabled() {
         api_key
@@ -1121,10 +1051,9 @@ pub(crate) fn initialize_app(
                 identity_key: identity_key.clone(),
             }
         }
-        LaunchMode::App { .. }
-        | LaunchMode::RemoteServerProxy
-        | LaunchMode::Test { .. }
-        | LaunchMode::Tui => persistence::PersistenceScope::App,
+        LaunchMode::App { .. } | LaunchMode::RemoteServerProxy | LaunchMode::Test { .. } => {
+            persistence::PersistenceScope::App
+        }
     };
     let (sqlite_data, writer_handles) = persistence::initialize(ctx, persistence_scope);
     timer.mark_interval_end("SQLITE_INITIALIZED");
@@ -2211,9 +2140,6 @@ fn launch(ctx: &mut warpui::AppContext, app_state: Option<AppState>, launch_mode
     ctx.set_fallback_font_fn(font_fallback::fallback_font_fn);
 
     match launch_mode {
-        // The TUI front-end runs its own init in the run closure and returns
-        // before reaching launch().
-        LaunchMode::Tui => unreachable!("LaunchMode::Tui is handled before launch()"),
         LaunchMode::App { .. } | LaunchMode::Test { .. } => {
             // Attempt to restore windows from the persisted application state.
             let arg = OpenFromRestoredArg { app_state };

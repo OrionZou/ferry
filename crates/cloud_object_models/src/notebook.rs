@@ -1,30 +1,25 @@
 #[cfg(not(target_family = "wasm"))]
 pub mod persistence;
 
-use ai::document::AIDocumentId;
 use cloud_objects::cloud_object::{
     GenericCloudObject, GenericServerObject, ObjectType, ServerObjectModel,
 };
 use cloud_objects::ids::{ServerId, SyncId};
 use serde::{Deserialize, Serialize};
 
-/// Serialized representation of a notebook for sync queue
-/// The AIDocumentID and ConversationID are stored here to avoid polluting the
-/// generic CreateObjectRequest type.
+/// Serialized representation of a notebook for sync queue.
+///
+/// Entries queued by older builds may also carry `ai_document_id` and `conversation_id`; those
+/// are ignored when read back.
 #[derive(Serialize, Deserialize)]
 pub struct SerializedNotebook {
     pub data: String,
-    pub ai_document_id: Option<String>,
-    pub conversation_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CloudNotebookModel {
     pub title: String,
     pub data: String,
-    pub ai_document_id: Option<AIDocumentId>,
-    /// This is the server-generated conversation token, not the client-side AIConversationId.
-    pub conversation_id: Option<String>,
 }
 
 impl ServerObjectModel for CloudNotebookModel {

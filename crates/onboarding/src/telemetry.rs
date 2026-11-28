@@ -18,12 +18,6 @@ pub enum OnboardingEvent {
     OnboardingSlidesCompleted,
     /// The user clicked the "Get Started" button.
     GetStartedClicked,
-    /// A callout was displayed.
-    CalloutDisplayed { callout: String },
-    /// The user clicked next on a callout.
-    CalloutNext,
-    /// The user completed the callout flow.
-    CalloutCompleted { completion_type: String },
     /// The user navigated to the next slide.
     SlideNavigatedNext,
     /// The user navigated to the previous slide.
@@ -40,9 +34,6 @@ impl TelemetryEvent for OnboardingEvent {
             OnboardingEvent::SettingChanged { .. } => "onboarding_setting_changed",
             OnboardingEvent::OnboardingSlidesCompleted => "onboarding_slides_completed",
             OnboardingEvent::GetStartedClicked => "onboarding_get_started_clicked",
-            OnboardingEvent::CalloutDisplayed { .. } => "onboarding_callout_displayed",
-            OnboardingEvent::CalloutNext => "onboarding_callout_next",
-            OnboardingEvent::CalloutCompleted { .. } => "onboarding_callout_completed",
             OnboardingEvent::SlideNavigatedNext => "onboarding_slide_navigated_next",
             OnboardingEvent::SlideNavigatedBack => "onboarding_slide_navigated_back",
             OnboardingEvent::WelcomeLoginClicked => "onboarding_welcome_login_clicked",
@@ -61,13 +52,6 @@ impl TelemetryEvent for OnboardingEvent {
             })),
             OnboardingEvent::OnboardingSlidesCompleted => None,
             OnboardingEvent::GetStartedClicked => None,
-            OnboardingEvent::CalloutDisplayed { callout } => Some(json!({
-                "callout": callout,
-            })),
-            OnboardingEvent::CalloutNext => None,
-            OnboardingEvent::CalloutCompleted { completion_type } => Some(json!({
-                "completion_type": completion_type,
-            })),
             OnboardingEvent::SlideNavigatedNext => None,
             OnboardingEvent::SlideNavigatedBack => None,
             OnboardingEvent::WelcomeLoginClicked => None,
@@ -81,9 +65,6 @@ impl TelemetryEvent for OnboardingEvent {
             OnboardingEvent::SettingChanged { .. } => "User changed a setting during onboarding",
             OnboardingEvent::OnboardingSlidesCompleted => "User completed the onboarding slides",
             OnboardingEvent::GetStartedClicked => "User clicked the Get Started button",
-            OnboardingEvent::CalloutDisplayed { .. } => "A callout was displayed to the user",
-            OnboardingEvent::CalloutNext => "User clicked next on a callout",
-            OnboardingEvent::CalloutCompleted { .. } => "User completed the callout flow",
             OnboardingEvent::SlideNavigatedNext => "User navigated to the next slide",
             OnboardingEvent::SlideNavigatedBack => "User navigated to the previous slide",
             OnboardingEvent::WelcomeLoginClicked => {
@@ -113,9 +94,6 @@ impl TelemetryEventDesc for OnboardingEventDiscriminant {
             OnboardingEventDiscriminant::SettingChanged => "onboarding_setting_changed",
             OnboardingEventDiscriminant::OnboardingSlidesCompleted => "onboarding_slides_completed",
             OnboardingEventDiscriminant::GetStartedClicked => "onboarding_get_started_clicked",
-            OnboardingEventDiscriminant::CalloutDisplayed => "onboarding_callout_displayed",
-            OnboardingEventDiscriminant::CalloutNext => "onboarding_callout_next",
-            OnboardingEventDiscriminant::CalloutCompleted => "onboarding_callout_completed",
             OnboardingEventDiscriminant::SlideNavigatedNext => "onboarding_slide_navigated_next",
             OnboardingEventDiscriminant::SlideNavigatedBack => "onboarding_slide_navigated_back",
             OnboardingEventDiscriminant::WelcomeLoginClicked => "onboarding_welcome_login_clicked",
@@ -135,9 +113,6 @@ impl TelemetryEventDesc for OnboardingEventDiscriminant {
                 "User completed the onboarding slides"
             }
             OnboardingEventDiscriminant::GetStartedClicked => "User clicked the Get Started button",
-            OnboardingEventDiscriminant::CalloutDisplayed => "A callout was displayed to the user",
-            OnboardingEventDiscriminant::CalloutNext => "User clicked next on a callout",
-            OnboardingEventDiscriminant::CalloutCompleted => "User completed the callout flow",
             OnboardingEventDiscriminant::SlideNavigatedNext => "User navigated to the next slide",
             OnboardingEventDiscriminant::SlideNavigatedBack => {
                 "User navigated to the previous slide"

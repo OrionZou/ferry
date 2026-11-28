@@ -10,7 +10,7 @@ use std::sync::Arc;
 use alt_screen::{run_find_on_alt_screen, AltScreenFindRun};
 pub use async_find::{AsyncFindController, AsyncFindStatus};
 use block_list::run_find_on_block_list;
-pub use block_list::{BlockGridMatch, BlockListFindRun, BlockListMatch};
+pub use block_list::{BlockGridMatch, BlockListFindRun};
 use parking_lot::FairMutex;
 use settings::Setting as _;
 use warpui::{AppContext, Entity, ModelContext, SingletonEntity};
@@ -146,8 +146,7 @@ impl<'a> BlockFindRenderData<'a> {
     /// Returns the focused match range if it's in the specified grid.
     pub fn focused_range_for_grid(&self, grid_type: GridType) -> Option<RangeInclusive<Point>> {
         match self {
-            Self::Sync { run, block_index } => run.focused_match().and_then(|m| {
-                let BlockListMatch::CommandBlock(grid_match) = m;
+            Self::Sync { run, block_index } => run.focused_match().and_then(|grid_match| {
                 (grid_match.block_index == *block_index && grid_match.grid_type == grid_type)
                     .then(|| grid_match.range.clone())
             }),
@@ -262,18 +261,18 @@ impl TerminalFindModel {
         self.block_list_find_run.as_ref()
     }
 
-    /// Returns the currently focused match as a `BlockListMatch`.
+    /// Returns the currently focused match as a `BlockGridMatch`.
     ///
     /// This works for both sync and async find paths.
-    pub(crate) fn focused_block_list_match(&self) -> Option<BlockListMatch> {
+    pub(crate) fn focused_block_list_match(&self) -> Option<BlockGridMatch> {
         let model = self.terminal_model.lock();
         if model.is_alt_screen_active() {
-            // Alt screen doesn't use BlockListMatch.
+            // Alt screen doesn't use BlockGridMatch.
             return None;
         }
 
         if let Some(controller) = &self.async_find_controller {
-            // Async path: synthesize a `BlockListMatch` from the focused
+            // Async path: synthesize a `BlockGridMatch` from the focused
             // terminal match so consumers don't need to know which path
             // produced the focus.
             let async_match = controller.focused_terminal_match()?;
@@ -284,12 +283,12 @@ impl TerminalFindModel {
                 _ => return None,
             };
             let range = async_match.range.to_range(grid)?;
-            Some(BlockListMatch::CommandBlock(BlockGridMatch {
+            Some(BlockGridMatch {
                 block_index: async_match.block_index,
                 grid_type: async_match.grid_type,
                 range,
                 is_filtered: false,
-            }))
+            })
         } else {
             // Sync path: get from block_list_find_run.
             self.block_list_find_run

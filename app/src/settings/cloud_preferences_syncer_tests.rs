@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -230,16 +230,6 @@ fn random_server_id() -> ServerId {
     rand::random::<i64>().into()
 }
 
-/// Creates a MockObjectClient with base expectations needed for tests that call mock_initial_load.
-fn mock_object_client_with_base_expectations() -> MockObjectClient {
-    let mut server_api = MockObjectClient::new();
-    // Mock environment timestamps fetch - called during mock_initial_load
-    server_api
-        .expect_fetch_environment_last_task_run_timestamps()
-        .returning(|| Ok(HashMap::new()));
-    server_api
-}
-
 /// Expects a bulk create request for the given number of settings and returns the client ids
 /// used to create those objects. The  reason we need to return the client ids is so the
 /// cloud prefs sycner can use them to create objects, and the mock server responses match
@@ -285,7 +275,7 @@ fn test_sync_local_pref_to_cloud_after_initial_sync_creates_prefs_setting() {
     App::test(ASSETS, |mut app| async move {
         initialize_settings(&mut app);
 
-        let mut server_api = mock_object_client_with_base_expectations();
+        let mut server_api = MockObjectClient::new();
 
         // Expect an initial create request for CloudPreferencesSetting
         let mut all_client_ids = expect_sync_preferences_setting(&mut server_api);
@@ -331,7 +321,7 @@ fn test_sync_local_pref_to_cloud_after_initial_sync() {
     App::test(ASSETS, |mut app| async move {
         initialize_settings(&mut app);
 
-        let mut server_api = mock_object_client_with_base_expectations();
+        let mut server_api = MockObjectClient::new();
         let is_mac = cfg!(all(not(target_family = "wasm"), target_os = "macos"));
         let is_linux = cfg!(all(
             not(target_family = "wasm"),
@@ -460,7 +450,7 @@ fn run_initial_sync_test(is_onboarded: bool) {
     App::test(ASSETS, |mut app| async move {
         initialize_settings(&mut app);
 
-        let mut server_api = mock_object_client_with_base_expectations();
+        let mut server_api = MockObjectClient::new();
         let is_mac = cfg!(all(not(target_family = "wasm"), target_os = "macos"));
         let is_linux = cfg!(all(
             not(target_family = "wasm"),
@@ -602,7 +592,7 @@ fn test_sync_local_pref_to_cloud_updates_existing_pref() {
     App::test(ASSETS, |mut app| async move {
         initialize_settings(&mut app);
 
-        let mut server_api = mock_object_client_with_base_expectations();
+        let mut server_api = MockObjectClient::new();
         let mut all_client_ids = expect_sync_preferences_setting(&mut server_api);
         all_client_ids.append(&mut expect_sync_server_stored_privacy_settings(
             &mut server_api,
@@ -689,7 +679,7 @@ fn test_sync_cloud_pref_to_local_on_initial_load_or_collab_update() {
     App::test(ASSETS, |mut app| async move {
         initialize_settings(&mut app);
 
-        let mut server_api = mock_object_client_with_base_expectations();
+        let mut server_api = MockObjectClient::new();
         let mut all_client_ids = expect_sync_preferences_setting(&mut server_api);
         all_client_ids.append(&mut expect_sync_server_stored_privacy_settings(
             &mut server_api,
@@ -804,7 +794,7 @@ fn test_cloud_preferences_setting_initial_load_skipped_when_setting_is_off() {
     App::test(ASSETS, |mut app| async move {
         initialize_settings(&mut app);
 
-        let mut server_api = mock_object_client_with_base_expectations();
+        let mut server_api = MockObjectClient::new();
         let settings_object_id: GenericStringObjectId = 123.into();
         let generic_object_id_1: GenericStringObjectId = 123.into();
         let generic_object_id_2: GenericStringObjectId = 345.into();
@@ -929,7 +919,7 @@ fn test_sync_local_pref_to_cloud_doesnt_update_equal_pref() {
     App::test(ASSETS, |mut app| async move {
         initialize_settings(&mut app);
 
-        let mut server_api = mock_object_client_with_base_expectations();
+        let mut server_api = MockObjectClient::new();
         let settings_object_id: GenericStringObjectId = 123.into();
 
         let mut all_client_ids = expect_sync_preferences_setting(&mut server_api);
@@ -1034,7 +1024,7 @@ fn test_cloud_preferences_setting_enabling_setting_syncs_prefs() {
         // Start with cloud prefs disabled
         initialize_settings(&mut app);
 
-        let mut server_api = mock_object_client_with_base_expectations();
+        let mut server_api = MockObjectClient::new();
         let mut all_client_ids = expect_sync_preferences_setting(&mut server_api);
         all_client_ids.append(&mut expect_sync_server_stored_privacy_settings(
             &mut server_api,
@@ -1094,7 +1084,7 @@ fn test_cloud_pref_not_synced_when_current_value_not_syncable() {
     App::test(ASSETS, |mut app| async move {
         initialize_settings(&mut app);
 
-        let mut server_api = mock_object_client_with_base_expectations();
+        let mut server_api = MockObjectClient::new();
         let mut all_client_ids = expect_sync_preferences_setting(&mut server_api);
         all_client_ids.append(&mut expect_sync_server_stored_privacy_settings(
             &mut server_api,
@@ -1156,7 +1146,7 @@ fn test_ensure_no_duplicate_cloud_prefs() {
     App::test(ASSETS, |mut app| async move {
         initialize_settings(&mut app);
 
-        let mut server_api = mock_object_client_with_base_expectations();
+        let mut server_api = MockObjectClient::new();
         let mut all_client_ids = expect_sync_preferences_setting(&mut server_api);
         all_client_ids.append(&mut expect_sync_server_stored_privacy_settings(
             &mut server_api,

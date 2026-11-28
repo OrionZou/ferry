@@ -322,7 +322,7 @@ impl TelemetryApi {
             .partition(|message| message.contains_ugc);
 
         // If we shouldn't collect UGC telemetry, forcibly clear any messages with UGC before trying to send.
-        if !settings_snapshot.should_collect_ai_ugc_telemetry() {
+        if !settings_snapshot.should_collect_ugc_telemetry() {
             messages_with_ugc.clear();
         }
 

@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use ai::diff_validation::DiffDelta;
 use warp_util::path::LineAndColumnArg;
 use warpui::elements::{DraggableState, Empty, MouseStateHandle};
 use warpui::{
@@ -142,13 +141,12 @@ impl CodeView {
         ctx: &mut ViewContext<Self>,
     ) {
         if let Some(path) = location.and_then(|loc| PathBuf::try_from(loc).ok()) {
-            self.open_local(None, path, line_col, ctx);
+            self.open_local(path, line_col, ctx);
         }
     }
 
     pub fn open_local(
         &mut self,
-        _diffs: Option<Vec<DiffDelta>>,
         _path: impl Into<PathBuf>,
         _line_col: Option<LineAndColumnArg>,
         _ctx: &mut ViewContext<Self>,

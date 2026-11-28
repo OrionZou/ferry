@@ -155,8 +155,6 @@ fn test_deduplicate_snapshots() {
         CloudNotebookModel {
             title: "Hello".to_string(),
             data: "World".to_string(),
-            ai_document_id: None,
-            conversation_id: None,
         },
         Owner::mock_current_user(),
         None,
@@ -1174,14 +1172,24 @@ fn test_sqlite_reads_code_pane_with_removed_source_without_a_source() {
     assert_eq!(*source, None);
 }
 
-/// AI-only generic string objects (e.g. rules) persisted by older builds are dropped when cloud
-/// objects are loaded, while supported kinds are kept.
+/// Rows for AI-only cloud objects written by older builds (e.g. rules, and Agent Mode "prompt"
+/// workflows) stay in the database, but are skipped when cloud objects are loaded. Supported
+/// objects next to them still load.
 #[test]
-fn test_ai_only_generic_string_objects_are_skipped_on_load() {
+fn test_sqlite_skips_ai_only_cloud_objects_from_older_builds() {
+    use diesel::prelude::*;
+
     use crate::cloud_object::model::generic_string_model::GenericStringModel;
     use crate::cloud_object::{CloudObjectMetadata, GenericCloudObject};
+    use crate::persistence::schema::{object_metadata, workflows};
     use crate::server::ids::SyncId;
+    use crate::workflows::workflow::Workflow;
     use crate::workflows::workflow_enum::WorkflowEnum;
+    use crate::workflows::{CloudWorkflow, CloudWorkflowModel};
+
+    let tempdir = tempfile::tempdir().expect("tempdir should be created");
+    let database_path = tempdir.path().join("warp.sqlite");
+    let mut conn = setup_database(&database_path).expect("database should initialize");
 
     let permissions = || CloudObjectPermissions {
         owner: Owner::mock_current_user(),
@@ -1189,34 +1197,71 @@ fn test_ai_only_generic_string_objects_are_skipped_on_load() {
         permissions_last_updated_ts: None,
         anyone_with_link: None,
     };
+    let workflow_enum = |name: &str| -> Box<dyn super::CloudStringObject> {
+        let json = format!(
+            r#"{{"name":"{name}","is_shared":false,"variants":{{"Static":["dev","prod"]}}}}"#
+        );
+        Box::new(GenericCloudObject::new(
+            SyncId::ClientId(ClientId::new()),
+            GenericStringModel::new(
+                serde_json::from_str::<WorkflowEnum>(&json)
+                    .expect("workflow enum should deserialize"),
+            ),
+            CloudObjectMetadata::mock(),
+            permissions(),
+        ))
+    };
+    let workflow = |name: &str| {
+        CloudWorkflow::new(
+            SyncId::ClientId(ClientId::new()),
+            CloudWorkflowModel::new(Workflow::new(name, "echo hi")),
+            CloudObjectMetadata::mock(),
+            permissions(),
+        )
+    };
 
-    let ai_fact = GenericCloudObject::new(
-        SyncId::ClientId(ClientId::new()),
-        GenericStringModel::new(
-            serde_json::from_str(r#"{"memory":{"content":"always use tabs"}}"#)
-                .expect("rule should deserialize"),
-        ),
-        CloudObjectMetadata::mock(),
-        permissions(),
-    );
-    assert!(super::box_persisted_generic_string_object(
-        super::PersistedGenericStringObject::AIFact(ai_fact)
+    super::upsert_generic_string_objects(
+        &mut conn,
+        vec![workflow_enum("kept"), workflow_enum("was a rule")],
     )
-    .is_none());
+    .expect("generic string objects should be saved");
+    super::workflow_persistence::upsert_workflows(
+        &mut conn,
+        vec![workflow("kept"), workflow("was a prompt")],
+    )
+    .expect("workflows should be saved");
 
-    let workflow_enum = GenericCloudObject::new(
-        SyncId::ClientId(ClientId::new()),
-        GenericStringModel::new(
-            serde_json::from_str::<WorkflowEnum>(
-                r#"{"name":"env","is_shared":false,"variants":{"Static":["dev","prod"]}}"#,
-            )
-            .expect("workflow enum should deserialize"),
-        ),
-        CloudObjectMetadata::mock(),
-        permissions(),
-    );
-    assert!(super::box_persisted_generic_string_object(
-        super::PersistedGenericStringObject::WorkflowEnum(workflow_enum)
-    )
-    .is_some());
+    // Rewrite the second object of each kind into what an older build stored for an AI rule and
+    // for an Agent Mode prompt.
+    let rule_metadata_id: i32 = object_metadata::table
+        .filter(object_metadata::object_type.like("GENERIC_STRING_%"))
+        .select(object_metadata::id)
+        .order(object_metadata::id.desc())
+        .first(&mut conn)
+        .expect("generic string object metadata should exist");
+    diesel::update(object_metadata::table.filter(object_metadata::id.eq(rule_metadata_id)))
+        .set(object_metadata::object_type.eq("GENERIC_STRING_JSON_AIFACT"))
+        .execute(&mut conn)
+        .expect("metadata should be updated");
+    let prompt_id: i32 = workflows::table
+        .select(workflows::id)
+        .order(workflows::id.desc())
+        .first(&mut conn)
+        .expect("workflow should exist");
+    diesel::update(workflows::table.filter(workflows::id.eq(prompt_id)))
+        .set(workflows::data.eq(
+            r#"{"type":"agent_mode","name":"was a prompt","query":"do something","arguments":[]}"#,
+        ))
+        .execute(&mut conn)
+        .expect("workflow should be updated");
+
+    let restored = read_sqlite_data(&mut conn, None).expect("persisted data should load");
+    // Only the kept workflow enum and the kept workflow are loaded.
+    let mut names: Vec<_> = restored
+        .cloud_objects
+        .iter()
+        .map(|object| object.display_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["WorkflowEnum".to_string(), "kept".to_string()]);
 }

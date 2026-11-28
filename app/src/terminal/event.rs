@@ -193,7 +193,6 @@ pub struct BlockCompletedEvent {
     pub block_index: BlockIndex,
     pub block_id: BlockId,
     pub session_id: Option<SessionId>,
-    pub restored_block_was_local: Option<bool>,
 }
 
 #[derive(Clone)]

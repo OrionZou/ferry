@@ -167,9 +167,7 @@ fn all_commands() -> Vec<StaticCommand> {
         OPEN_CODE_REVIEW,
     ];
 
-    if FeatureFlag::CreatingSharedSessions.is_enabled()
-        && FeatureFlag::HOARemoteControl.is_enabled()
-    {
+    if FeatureFlag::CreatingSharedSessions.is_enabled() {
         commands.push(REMOTE_CONTROL);
     }
 

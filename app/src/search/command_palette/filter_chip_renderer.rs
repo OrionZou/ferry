@@ -102,46 +102,18 @@ impl FilterChipRenderer for QueryFilter {
             | QueryFilter::Tabs
             | QueryFilter::Drive
             | QueryFilter::LaunchConfigurations
-            | QueryFilter::PromptHistory
             | QueryFilter::Files
             | QueryFilter::Commands
-            | QueryFilter::Blocks
-            | QueryFilter::Code
-            | QueryFilter::Rules
             | QueryFilter::Repos
-            | QueryFilter::DiffSets
-            | QueryFilter::StaticSlashCommands
-            | QueryFilter::Skills
-            | QueryFilter::BaseModels
-            | QueryFilter::FullTerminalUseModels
-            | QueryFilter::CurrentDirectoryConversations => appearance
-                .theme()
-                .main_text_color(appearance.theme().surface_2())
-                .into_solid(),
-            QueryFilter::Conversations => appearance
+            | QueryFilter::StaticSlashCommands => appearance
                 .theme()
                 .main_text_color(appearance.theme().surface_2())
                 .into_solid(),
             QueryFilter::Workflows => warp_drive_icon_color(appearance, DriveObjectType::Workflow),
-            QueryFilter::Notebooks => warp_drive_icon_color(
-                appearance,
-                DriveObjectType::Notebook {
-                    is_ai_document: false,
-                },
-            ),
-            QueryFilter::Plans => warp_drive_icon_color(
-                appearance,
-                DriveObjectType::Notebook {
-                    is_ai_document: true,
-                },
-            ),
+            QueryFilter::Notebooks => warp_drive_icon_color(appearance, DriveObjectType::Notebook),
             QueryFilter::EnvironmentVariables => {
                 warp_drive_icon_color(appearance, DriveObjectType::EnvVarCollection)
             }
-            QueryFilter::AgentModeWorkflows => appearance
-                .theme()
-                .main_text_color(appearance.theme().surface_2())
-                .into_solid(),
         }
     }
 }

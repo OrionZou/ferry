@@ -8,7 +8,6 @@ use crate::schema;
 pub struct Notebook {
     pub data: String,
     pub title: String,
-    pub ai_document_id: Option<String>,
     pub metadata: ObjectMetadata,
     pub permissions: ObjectPermissions,
 }

@@ -40,14 +40,6 @@ impl Message {
         }
     }
 
-    /// Sets the color override for all text items in the message.
-    pub fn with_text_color(mut self, color: ColorU) -> Self {
-        for item in &mut self.items {
-            item.set_text_color(color);
-        }
-        self
-    }
-
     /// Sets the color override for all items in the message.
     pub fn with_color(mut self, color: ColorU) -> Self {
         self.set_color(color);

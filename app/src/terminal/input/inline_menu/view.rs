@@ -11,11 +11,10 @@ use warp_core::ui::Icon;
 use warpui::color::ColorU;
 use warpui::elements::drag_resize::drag_resize_handle;
 use warpui::elements::{
-    ChildAnchor, Clipped, DispatchEventResult, DragResizeElement, DragResizeHandle, EventHandler,
-    Expanded, Hoverable, MainAxisAlignment, MainAxisSize, MouseInBehavior, MouseStateHandle,
-    OffsetPositioning, ParentAnchor, ParentElement, ParentOffsetBounds, ResizeEndFn,
-    ScrollStateHandle, Scrollable, ScrollableElement, ScrollbarWidth, SizeConstraintCondition,
-    SizeConstraintSwitch, Stack, UniformList, UniformListState,
+    ChildAnchor, Clipped, DragResizeElement, DragResizeHandle, Hoverable, MainAxisAlignment,
+    MainAxisSize, MouseStateHandle, OffsetPositioning, ParentAnchor, ParentElement,
+    ParentOffsetBounds, ResizeEndFn, ScrollStateHandle, Scrollable, ScrollableElement,
+    ScrollbarWidth, Stack, UniformList, UniformListState,
 };
 use warpui::platform::Cursor;
 use warpui::prelude::{
@@ -70,15 +69,6 @@ pub struct InlineMenuHeaderConfig {
     pub label: String,
     /// Optional trailing element rendered on the right side of the header.
     pub trailing_element: Option<TrailingElementFn>,
-}
-
-/// Determines which item's details are shown in the details pane:
-/// the keyboard-selected item or the mouse-hovered item.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum DetailsPaneTarget {
-    #[default]
-    Selection,
-    Hover,
 }
 
 #[derive(Default)]
@@ -235,21 +225,6 @@ impl<A: InlineMenuAction> QueryResultRendererExt for QueryResultRenderer<A> {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct DetailsRenderConfig {
-    /// The minimum amount of width required to render the detail.
-    ///
-    /// If `Some()` and the available space to render the details is less than this, no details
-    /// are rendered.
-    pub min_required_details_width: Option<f32>,
-
-    // If not provided, the details pane will be rendered with half the width of the menu.
-    //
-    // Else, this is used to apply a max constraint on the result items, and the details pane will
-    // take up the rest of the space.
-    pub max_result_width: Option<f32>,
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum InlineMenuClickBehavior {
     #[default]
@@ -269,12 +244,6 @@ pub trait InlineMenuAction: Action + Clone {
     /// Default implementation that just returns navigation/dismiss hints.
     fn produce_inline_menu_message(args: InlineMenuMessageArgs<'_, Self>) -> Option<Message> {
         Some(Message::new(default_navigation_message_items(&args)))
-    }
-
-    /// If `Some()`, and the selected item has details, will render details on the right side of
-    /// the menu.
-    fn details_render_config(_app: &AppContext) -> Option<DetailsRenderConfig> {
-        None
     }
 
     /// Determines whether clicking this item should accept it (like pressing Enter) or
@@ -301,8 +270,6 @@ pub struct InlineMenuView<A: InlineMenuAction> {
     model: ModelHandle<InlineMenuModel<A>>,
     state_handles: StateHandles,
     selected_idx: Option<usize>,
-    hovered_idx: Option<usize>,
-    details_pane_target: DetailsPaneTarget,
     // This is ordered by increasing score (the top match is the last item), per the `SearchMixer`
     // API.
     result_renderers: Vec<QueryResultRenderer<A>>,
@@ -357,8 +324,6 @@ impl<A: InlineMenuAction> InlineMenuView<A> {
                 let InputSuggestionsModeEvent::ModeChanged { .. } = event;
                 if suggestions_model.as_ref(ctx).is_closed() {
                     me.selected_idx = None;
-                    me.hovered_idx = None;
-                    me.details_pane_target = DetailsPaneTarget::default();
                     me.model.update(ctx, |model, ctx| {
                         model.clear_selected_item(ctx);
                     });
@@ -376,8 +341,6 @@ impl<A: InlineMenuAction> InlineMenuView<A> {
                 if me.mixer.as_ref(ctx).are_results_empty() {
                     me.result_renderers.clear();
                     me.selected_idx = None;
-                    me.hovered_idx = None;
-                    me.details_pane_target = DetailsPaneTarget::default();
                     me.model.update(ctx, |model, ctx| {
                         model.clear_selected_item(ctx);
                     });
@@ -416,8 +379,6 @@ impl<A: InlineMenuAction> InlineMenuView<A> {
                     })
                     .collect();
 
-                me.hovered_idx = None;
-                me.details_pane_target = DetailsPaneTarget::default();
                 if me.mixer.as_ref(ctx).are_results_empty() {
                     me.selected_idx = None;
                 } else {
@@ -452,8 +413,6 @@ impl<A: InlineMenuAction> InlineMenuView<A> {
             positioner,
             message_bar,
             selected_idx: None,
-            hovered_idx: None,
-            details_pane_target: DetailsPaneTarget::default(),
             result_renderers: vec![],
             state_handles: Default::default(),
             weak_handle: ctx.handle(),
@@ -532,8 +491,6 @@ impl<A: InlineMenuAction> InlineMenuView<A> {
         }
 
         self.selected_idx = Some(idx);
-        self.hovered_idx = None;
-        self.details_pane_target = DetailsPaneTarget::Selection;
         self.scroll_to_selected_idx(ctx);
         if let Some(result_renderer) = self.result_renderers.get(idx) {
             let item = result_renderer.search_result.accept_result();
@@ -719,26 +676,11 @@ impl<A: InlineMenuAction> InlineMenuView<A> {
                             let result_renderer = me.result_renderers.get(logical_idx)?;
                             Some(
                                 SavePosition::new(
-                                    EventHandler::new(result_renderer.render_inline(
+                                    result_renderer.render_inline(
                                         logical_idx,
                                         selected_idx == Some(logical_idx),
                                         app,
-                                    ))
-                                    .on_mouse_in(
-                                        move |ctx, _, _| {
-                                            ctx.dispatch_typed_action(
-                                                InlineMenuRowAction::<A>::HoverItem {
-                                                    result_index: logical_idx,
-                                                },
-                                            );
-                                            DispatchEventResult::PropagateToParent
-                                        },
-                                        Some(MouseInBehavior {
-                                            fire_on_synthetic_events: false,
-                                            fire_when_covered: true,
-                                        }),
-                                    )
-                                    .finish(),
+                                    ),
                                     result_renderer.position_id.as_str(),
                                 )
                                 .finish(),
@@ -771,15 +713,6 @@ impl<A: InlineMenuAction> InlineMenuView<A> {
         let horizontal_padding =
             *terminal::view::PADDING_LEFT - QUERY_RESULT_RENDERER_STYLES.result_horizontal_padding;
         self.render_results_only(should_reverse, horizontal_padding, app)
-    }
-
-    fn details_display_idx(&self) -> Option<usize> {
-        if self.details_pane_target == DetailsPaneTarget::Hover {
-            if let Some(idx) = self.hovered_idx {
-                return Some(idx);
-            }
-        }
-        self.selected_idx
     }
 
     fn render_no_results_state(&self, message: String, app: &AppContext) -> Box<dyn Element> {
@@ -817,110 +750,15 @@ impl<A: InlineMenuAction> View for InlineMenuView<A> {
             .as_ref(app)
             .should_render_inline_menu_below_input();
 
-        let content: Box<dyn Element>;
-        if self.result_renderers.is_empty() {
-            content = if self.mixer.as_ref(app).is_loading() {
+        let content = if self.result_renderers.is_empty() {
+            if self.mixer.as_ref(app).is_loading() {
                 self.render_no_results_state("Loading...".into(), app)
             } else {
                 self.render_no_results_state("No results".into(), app)
-            };
-        } else {
-            let results_list = self.render_results_list(app);
-
-            if let Some((details_config, rendered_details)) = A::details_render_config(app).zip(
-                self.details_display_idx()
-                    .and_then(|idx| self.result_renderers.get(idx))
-                    .and_then(|renderer| renderer.search_result.render_details(app)),
-            ) {
-                let mut split_view =
-                    Flex::row().with_cross_axis_alignment(CrossAxisAlignment::Stretch);
-
-                let aligned_results = if is_rendering_below_input {
-                    results_list
-                } else {
-                    Align::new(results_list).bottom_center().finish()
-                };
-                if let Some(max_result_width) = details_config.max_result_width {
-                    split_view.add_child(
-                        ConstrainedBox::new(aligned_results)
-                            .with_max_width(max_result_width)
-                            .finish(),
-                    );
-                } else {
-                    split_view.add_child(Expanded::new(1., aligned_results).finish());
-                }
-
-                const DETAILS_MARGIN_LEFT: f32 = 20.;
-                let laid_out_details = Container::new(
-                    Container::new(Align::new(rendered_details).bottom_left().finish())
-                        .with_horizontal_margin(styles::DETAILS_PANE_PADDING)
-                        .with_vertical_margin(styles::DETAILS_PANE_PADDING)
-                        .with_margin_left(DETAILS_MARGIN_LEFT)
-                        .finish(),
-                )
-                .with_border(Border::left(1.0).with_border_fill(theme.outline()))
-                .finish();
-
-                if let Some(min_required_width) = details_config.min_required_details_width {
-                    let min_details_total_width = min_required_width
-                        + DETAILS_MARGIN_LEFT
-                        + styles::DETAILS_PANE_PADDING * 2.;
-
-                    if let Some(max_result_width) = details_config.max_result_width {
-                        // When max_result_width is set, the results are a
-                        // non-flex child that won't expand when details are
-                        // hidden. Use an outer SizeConstraintSwitch to swap in
-                        // a full-width results list when the container is too
-                        // narrow for the details panel.
-                        split_view.add_child(Expanded::new(1., laid_out_details).finish());
-
-                        let narrow_results = self.render_results_list(app);
-                        let narrow_aligned = if is_rendering_below_input {
-                            narrow_results
-                        } else {
-                            Align::new(narrow_results).bottom_center().finish()
-                        };
-                        content = SizeConstraintSwitch::new(
-                            split_view.finish(),
-                            vec![(
-                                SizeConstraintCondition::WidthLessThan(
-                                    max_result_width + min_details_total_width,
-                                ),
-                                narrow_aligned,
-                            )],
-                        )
-                        .finish();
-                    } else {
-                        // Without max_result_width, results are Expanded and
-                        // will naturally reclaim space. Use the inner
-                        // SizeConstraintSwitch to hide the details panel when
-                        // squeezed.
-                        split_view.add_child(
-                            Expanded::new(
-                                1.,
-                                SizeConstraintSwitch::new(
-                                    laid_out_details,
-                                    vec![(
-                                        SizeConstraintCondition::WidthLessThan(
-                                            min_details_total_width,
-                                        ),
-                                        Empty::new().finish(),
-                                    )],
-                                )
-                                .finish(),
-                            )
-                            .finish(),
-                        );
-                        content = split_view.finish();
-                    }
-                } else {
-                    split_view.add_child(Expanded::new(1., laid_out_details).finish());
-                    content = split_view.finish();
-                }
-            } else {
-                content = results_list;
             }
-        }
+        } else {
+            self.render_results_list(app)
+        };
 
         let aligned_content = if is_rendering_below_input {
             content
@@ -988,7 +826,6 @@ enum ScanDirection {
 pub enum InlineMenuRowAction<A: Action + Clone> {
     Accept { item: A },
     Select { result_index: usize, item: A },
-    HoverItem { result_index: usize },
     Dismiss,
     ResizeUpdate { delta: f32 },
     ResizeEnd,
@@ -1013,14 +850,6 @@ impl<A: InlineMenuAction> TypedActionView for InlineMenuView<A> {
                 });
                 ctx.emit(InlineMenuEvent::SelectedItem { item: item.clone() });
                 ctx.notify();
-            }
-            InlineMenuRowAction::HoverItem { result_index } => {
-                let idx = *result_index;
-                if idx < self.result_renderers.len() && self.hovered_idx != Some(idx) {
-                    self.hovered_idx = Some(idx);
-                    self.details_pane_target = DetailsPaneTarget::Hover;
-                    ctx.notify();
-                }
             }
             InlineMenuRowAction::Dismiss => {
                 ctx.emit(InlineMenuEvent::Dismissed);
@@ -1060,8 +889,4 @@ impl<A: InlineMenuAction> TypedActionView for InlineMenuView<A> {
 
 impl<A: InlineMenuAction> Entity for InlineMenuView<A> {
     type Event = InlineMenuEvent<A>;
-}
-
-mod styles {
-    pub const DETAILS_PANE_PADDING: f32 = 8.;
 }

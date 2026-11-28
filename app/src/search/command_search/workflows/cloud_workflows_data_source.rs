@@ -68,10 +68,6 @@ pub(crate) fn fuzzy_match_cloud_workflows(
         // short strings), so we use a medium chunk size.
         for chunk in snapshot.candidates.chunks(256) {
             for candidate in chunk {
-                if candidate.model.data.is_agent_mode_workflow() {
-                    continue;
-                }
-
                 if let Some(match_result) = FuzzyMatchWorkflowResult::try_match(
                     &snapshot.query_text,
                     &candidate.model.data,

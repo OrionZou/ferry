@@ -50,7 +50,6 @@ use crate::terminal::view::{
     PromptPart,
 };
 use crate::terminal::ShareBlockType;
-use crate::tips::WelcomeTipFeature;
 #[cfg(feature = "local_fs")]
 use crate::util::file::external_editor::settings::EditorLayout;
 #[cfg(feature = "local_fs")]
@@ -324,7 +323,6 @@ pub enum PaletteSource {
     IntegrationTest,
     ContextChip,
     PaneHeader,
-    AgentTip,
     TitleBarSearchBar,
 }
 
@@ -400,8 +398,6 @@ pub enum PtySpawnMode {
 pub enum SaveAsWorkflowModalSource {
     Block,
     Input,
-    WarpAIWorkflowCard,
-    WarpAIPanel,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -493,14 +489,6 @@ pub enum ImageProtocol {
     ITerm,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum InputUXChangeOrigin {
-    #[default]
-    Settings,
-    ADELaunchModal,
-}
-
 #[derive(Clone, Copy, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LoginEventSource {
@@ -569,9 +557,6 @@ pub enum TelemetryEvent {
     ContextMenuCopyPrompt {
         part: PromptPart,
     },
-    ContextMenuToggleGitPromptDirtyIndicator {
-        enabled: bool,
-    },
     ContextMenuInsertSelectedText,
     ContextMenuCopySelectedText,
     /// The user opened the prompt editor modal.
@@ -629,7 +614,6 @@ pub enum TelemetryEvent {
     AutoupdateRelaunchAttempt {
         new_version: String,
     },
-    SkipOnboardingSurvey,
     ToggleRestoreSession(bool),
     DatabaseStartUpError(String),
     DatabaseReadError(String),
@@ -666,11 +650,6 @@ pub enum TelemetryEvent {
     OpenWorkflowSearch,
     OpenQuakeModeWindow,
     OpenWelcomeTips,
-    CompleteWelcomeTipFeature {
-        total_completed_count: usize,
-        tip_name: WelcomeTipFeature,
-    },
-    DismissWelcomeTips,
     ShowNotificationsDiscoveryBanner,
     NotificationsDiscoveryBannerAction(NotificationsDiscoveryBannerAction),
     ShowNotificationsErrorBanner,
@@ -722,12 +701,6 @@ pub enum TelemetryEvent {
         filter: Option<QueryFilter>,
         buffer_length: usize,
     },
-    AuthCommonQuestionClicked {
-        question: &'static str,
-    },
-    AuthToggleFAQ {
-        open: bool,
-    },
     OpenAuthPrivacySettings {
         source: LoginEventSource,
     },
@@ -770,7 +743,6 @@ pub enum TelemetryEvent {
     CommandXRayTriggered {
         trigger: CommandXRayTrigger,
     },
-    OpenLaunchConfigSaveModal,
     SaveLaunchConfig {
         state: SaveState,
     },
@@ -779,17 +751,10 @@ pub enum TelemetryEvent {
         ui_location: LaunchConfigUiLocation,
         open_in_active_window: bool,
     },
-    TeamCreated,
-    TeamJoined,
-    TeamLeft,
     ToggleSettingsSync {
         is_settings_sync_enabled: bool,
     },
     TeamLinkCopied,
-    RemovedUserFromTeam,
-    DeletedWorkflow,
-    DeletedNotebook,
-    ToggleApprovalsModal,
     ChangedInviteViewOption(TeamsInviteOption),
     SendEmailInvites,
     CommandCorrection {
@@ -939,7 +904,6 @@ pub enum TelemetryEvent {
     EnableVimKeybindingsFromBanner,
     DismissVimKeybindingsBanner,
     InitiateReauth,
-    AnonymousUserExpirationLockout,
     AnonymousUserLinkedFromBrowser,
     AnonymousUserAttemptLoginGatedFeature {
         feature: LoginGatedFeature,
@@ -950,7 +914,6 @@ pub enum TelemetryEvent {
     ToggleSecretRedaction {
         enabled: bool,
     },
-    CustomSecretRegexAdded,
     ToggleObfuscateSecret {
         interaction: SecretInteraction,
     },
@@ -1009,10 +972,6 @@ pub enum TelemetryEvent {
     },
     LogOut,
     SettingsImportInitiated,
-    InviteTeammates {
-        num_teammates: usize,
-        team_uid: ServerId,
-    },
     OpenAndWarpifyDockerSubshell {
         /// Some variant if we support this shell type, and None otherwise.
         shell_type: Option<ShellType>,
@@ -1170,7 +1129,6 @@ pub enum TelemetryEvent {
     /// User changed the input UX mode (e.g. Universal Developer Input, UDI, mode or Classic)
     InputUXModeChanged {
         is_udi_enabled: bool,
-        origin: InputUXChangeOrigin,
     },
     /// User interacted with context chips (git branch, working directory, etc.)
     ContextChipInteracted {
@@ -1191,12 +1149,6 @@ pub enum TelemetryEvent {
     /// From the first-time user "get started" page, skip straight to terminal without
     /// creating/opening a project/repository.
     GetStartedSkipToTerminal,
-
-    /// User selected an item from the "Recent" list on the new tab zero state
-    RecentMenuItemSelected {
-        // The kind of recent menu item selected
-        kind: &'static str,
-    },
 
     /// User selected a folder to open as a repo from the "Open repository" button
     OpenRepoFolderSubmitted {
@@ -1427,9 +1379,6 @@ impl TelemetryEvent {
             TelemetryEvent::ReinputCommands(cardinality) => {
                 Some(json!({ "cardinality": cardinality }))
             }
-            TelemetryEvent::ContextMenuToggleGitPromptDirtyIndicator { enabled } => {
-                Some(json!({ "enabled": enabled }))
-            }
             TelemetryEvent::BlockSelection(details) => Some(json!(details)),
             TelemetryEvent::OpenSuggestionsMenu(mode) => Some(json!(mode)),
             TelemetryEvent::ConfirmSuggestion { mode, match_type } => {
@@ -1465,12 +1414,6 @@ impl TelemetryEvent {
             }
             TelemetryEvent::WorkflowExecuted(metadata) => Some(json!(metadata)),
             TelemetryEvent::WorkflowSelected(metadata) => Some(json!(metadata)),
-            TelemetryEvent::CompleteWelcomeTipFeature {
-                total_completed_count,
-                tip_name,
-            } => Some(
-                json!({ "total_completed_count": total_completed_count, "tip_name": tip_name }),
-            ),
             TelemetryEvent::NotificationsDiscoveryBannerAction(action) => {
                 Some(json!({ "action": action }))
             }
@@ -1508,11 +1451,6 @@ impl TelemetryEvent {
                 filter: mode,
                 buffer_length,
             } => Some(json!({ "mode": mode, "buffer_length": buffer_length })),
-            TelemetryEvent::AuthCommonQuestionClicked { question } => Some(json!(question)),
-            TelemetryEvent::AuthToggleFAQ { open } => {
-                let payload = if *open { "open" } else { "close" };
-                Some(json!(payload))
-            }
             TelemetryEvent::TabRenamed(rename_event) => Some(json!(rename_event)),
             TelemetryEvent::MoveActiveTab { direction } => Some(json!({ "direction": direction })),
             TelemetryEvent::MoveTab { direction } => Some(json!({ "direction": direction })),
@@ -1753,10 +1691,6 @@ impl TelemetryEvent {
             TelemetryEvent::PaneDropped { drop_location } => {
                 Some(json!({ "location": drop_location }))
             }
-            TelemetryEvent::InviteTeammates {
-                num_teammates,
-                team_uid,
-            } => Some(json!({"num_teammates": num_teammates, "team_uid": team_uid})),
             TelemetryEvent::ResourceUsageStats { cpu, mem } => Some(json!({
                 "cpu": cpu,
                 "mem": {
@@ -1882,12 +1816,10 @@ impl TelemetryEvent {
                 "long_os_version": long_os_version,
                 "exit_reason": exit_reason,
             })),
-            TelemetryEvent::InputUXModeChanged {
-                is_udi_enabled,
-                origin,
-            } => Some(json!({
+            TelemetryEvent::InputUXModeChanged { is_udi_enabled } => Some(json!({
                 "is_udi_enabled": is_udi_enabled,
-                "origin": origin,
+                // The settings page is the only place that changes the input mode.
+                "origin": "settings",
             })),
             TelemetryEvent::ContextChipInteracted {
                 chip_type,
@@ -1915,12 +1847,10 @@ impl TelemetryEvent {
             | TelemetryEvent::DeleteCustomTheme
             | TelemetryEvent::SplitPane
             | TelemetryEvent::UnableToAutoUpdateToNewVersion
-            | TelemetryEvent::SkipOnboardingSurvey
             | TelemetryEvent::LoggedOutStartup
             | TelemetryEvent::OpenWorkflowSearch
             | TelemetryEvent::OpenQuakeModeWindow
             | TelemetryEvent::OpenWelcomeTips
-            | TelemetryEvent::DismissWelcomeTips
             | TelemetryEvent::ShowNotificationsDiscoveryBanner
             | TelemetryEvent::ShowNotificationsErrorBanner
             | TelemetryEvent::NotificationClicked
@@ -1935,16 +1865,8 @@ impl TelemetryEvent {
             | TelemetryEvent::JumpToBookmark
             | TelemetryEvent::JumpToBottomofBlockButtonClicked
             | TelemetryEvent::ShowInFileExplorer
-            | TelemetryEvent::OpenLaunchConfigSaveModal
             | TelemetryEvent::OpenLaunchConfigFile
-            | TelemetryEvent::TeamCreated
-            | TelemetryEvent::TeamJoined
-            | TelemetryEvent::TeamLeft
             | TelemetryEvent::TeamLinkCopied
-            | TelemetryEvent::RemovedUserFromTeam
-            | TelemetryEvent::DeletedWorkflow
-            | TelemetryEvent::DeletedNotebook
-            | TelemetryEvent::ToggleApprovalsModal
             | TelemetryEvent::ChangedInviteViewOption(_)
             | TelemetryEvent::SendEmailInvites
             | TelemetryEvent::ResourceCenterOpened
@@ -1977,10 +1899,8 @@ impl TelemetryEvent {
             | TelemetryEvent::DismissVimKeybindingsBanner
             | TelemetryEvent::InitiateReauth
             | TelemetryEvent::NeedsReauth
-            | TelemetryEvent::AnonymousUserExpirationLockout
             | TelemetryEvent::AnonymousUserLinkedFromBrowser
             | TelemetryEvent::AnonymousUserHitCloudObjectLimit
-            | TelemetryEvent::CustomSecretRegexAdded
             | TelemetryEvent::CopySecret
             | TelemetryEvent::CommandFileRun
             | TelemetryEvent::SharerGrantModalDontShowAgain
@@ -2146,9 +2066,6 @@ impl TelemetryEvent {
             TelemetryEvent::AutoupdateMinidumpCleanupFailed { exit_code } => Some(json!({
                 "exit_code": exit_code,
             })),
-            TelemetryEvent::RecentMenuItemSelected { kind } => Some(json!({
-                "kind": kind,
-            })),
             TelemetryEvent::OpenRepoFolderSubmitted { is_ftux } => Some(json!({
                 "is_ftux": is_ftux,
             })),
@@ -2183,7 +2100,6 @@ impl TelemetryEvent {
             | TelemetryEvent::ContextMenuOpenShareModal(_)
             | TelemetryEvent::ContextMenuFindWithinBlocks(_)
             | TelemetryEvent::ContextMenuCopyPrompt { .. }
-            | TelemetryEvent::ContextMenuToggleGitPromptDirtyIndicator { .. }
             | TelemetryEvent::ContextMenuInsertSelectedText
             | TelemetryEvent::ContextMenuCopySelectedText
             | TelemetryEvent::OpenPromptEditor { .. }
@@ -2209,7 +2125,6 @@ impl TelemetryEvent {
             | TelemetryEvent::SplitPane
             | TelemetryEvent::UnableToAutoUpdateToNewVersion
             | TelemetryEvent::AutoupdateRelaunchAttempt { .. }
-            | TelemetryEvent::SkipOnboardingSurvey
             | TelemetryEvent::ToggleRestoreSession(_)
             | TelemetryEvent::DatabaseStartUpError(_)
             | TelemetryEvent::DatabaseReadError(_)
@@ -2228,8 +2143,6 @@ impl TelemetryEvent {
             | TelemetryEvent::OpenWorkflowSearch
             | TelemetryEvent::OpenQuakeModeWindow
             | TelemetryEvent::OpenWelcomeTips
-            | TelemetryEvent::CompleteWelcomeTipFeature { .. }
-            | TelemetryEvent::DismissWelcomeTips
             | TelemetryEvent::ShowNotificationsDiscoveryBanner
             | TelemetryEvent::NotificationsDiscoveryBannerAction(_)
             | TelemetryEvent::ShowNotificationsErrorBanner
@@ -2251,8 +2164,6 @@ impl TelemetryEvent {
             | TelemetryEvent::PaletteSearchOpened { .. }
             | TelemetryEvent::PaletteSearchResultAccepted { .. }
             | TelemetryEvent::PaletteSearchExited { .. }
-            | TelemetryEvent::AuthCommonQuestionClicked { .. }
-            | TelemetryEvent::AuthToggleFAQ { .. }
             | TelemetryEvent::OpenAuthPrivacySettings { .. }
             | TelemetryEvent::TabRenamed(_)
             | TelemetryEvent::MoveActiveTab { .. }
@@ -2272,19 +2183,11 @@ impl TelemetryEvent {
             | TelemetryEvent::OpenChangelogLink { .. }
             | TelemetryEvent::ShowInFileExplorer
             | TelemetryEvent::CommandXRayTriggered { .. }
-            | TelemetryEvent::OpenLaunchConfigSaveModal
             | TelemetryEvent::SaveLaunchConfig { .. }
             | TelemetryEvent::OpenLaunchConfigFile
             | TelemetryEvent::OpenLaunchConfig { .. }
-            | TelemetryEvent::TeamCreated
-            | TelemetryEvent::TeamJoined
-            | TelemetryEvent::TeamLeft
             | TelemetryEvent::ToggleSettingsSync { .. }
             | TelemetryEvent::TeamLinkCopied
-            | TelemetryEvent::RemovedUserFromTeam
-            | TelemetryEvent::DeletedWorkflow
-            | TelemetryEvent::DeletedNotebook
-            | TelemetryEvent::ToggleApprovalsModal
             | TelemetryEvent::ChangedInviteViewOption(_)
             | TelemetryEvent::SendEmailInvites
             | TelemetryEvent::CommandCorrection { .. }
@@ -2348,13 +2251,11 @@ impl TelemetryEvent {
             | TelemetryEvent::EnableVimKeybindingsFromBanner
             | TelemetryEvent::DismissVimKeybindingsBanner
             | TelemetryEvent::InitiateReauth
-            | TelemetryEvent::AnonymousUserExpirationLockout
             | TelemetryEvent::AnonymousUserLinkedFromBrowser
             | TelemetryEvent::AnonymousUserAttemptLoginGatedFeature { .. }
             | TelemetryEvent::AnonymousUserHitCloudObjectLimit
             | TelemetryEvent::NeedsReauth
             | TelemetryEvent::ToggleSecretRedaction { .. }
-            | TelemetryEvent::CustomSecretRegexAdded
             | TelemetryEvent::ToggleObfuscateSecret { .. }
             | TelemetryEvent::CopySecret
             | TelemetryEvent::UndoClose { .. }
@@ -2373,7 +2274,6 @@ impl TelemetryEvent {
             | TelemetryEvent::WebCloudObjectOpenedOnDesktop { .. }
             | TelemetryEvent::UnsupportedShell { .. }
             | TelemetryEvent::LogOut
-            | TelemetryEvent::InviteTeammates { .. }
             | TelemetryEvent::OpenAndWarpifyDockerSubshell { .. }
             | TelemetryEvent::UpdateBlockFilterQuery
             | TelemetryEvent::UpdateBlockFilterQueryContextLines { .. }
@@ -2417,7 +2317,6 @@ impl TelemetryEvent {
             | TelemetryEvent::TabCloseButtonPositionUpdated { .. }
             | TelemetryEvent::SlashCommandAccepted { .. }
             | TelemetryEvent::GetStartedSkipToTerminal
-            | TelemetryEvent::RecentMenuItemSelected { .. }
             | TelemetryEvent::OpenRepoFolderSubmitted { .. }
             | TelemetryEvent::DetectedIsolationPlatform { .. }
             | TelemetryEvent::RemoteServerBinaryCheck { .. }
@@ -2490,7 +2389,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::ToggleFocusPaneOnHover { .. } => EnablementState::Always,
             Self::LoginLaterButtonClicked
             | Self::LoginLaterConfirmationButtonClicked
-            | Self::AnonymousUserExpirationLockout
             | Self::AnonymousUserLinkedFromBrowser
             | Self::AnonymousUserAttemptLoginGatedFeature
             | Self::AnonymousUserHitCloudObjectLimit => EnablementState::Always,
@@ -2518,7 +2416,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::ContextMenuOpenShareModal => EnablementState::Always,
             Self::ContextMenuFindWithinBlocks => EnablementState::Always,
             Self::ContextMenuCopyPrompt => EnablementState::Always,
-            Self::ContextMenuToggleGitPromptDirtyIndicator => EnablementState::Always,
             Self::ContextMenuInsertSelectedText => EnablementState::Always,
             Self::ContextMenuCopySelectedText => EnablementState::Always,
             Self::OpenPromptEditor => EnablementState::Always,
@@ -2546,7 +2443,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::UnableToAutoUpdateToNewVersion | Self::AutoupdateRelaunchAttempt => {
                 EnablementState::Always
             }
-            Self::SkipOnboardingSurvey => EnablementState::Always,
             Self::ToggleRestoreSession => EnablementState::Always,
             Self::DatabaseStartUpError => EnablementState::Always,
             Self::DatabaseReadError => EnablementState::Always,
@@ -2565,8 +2461,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::OpenWorkflowSearch => EnablementState::Always,
             Self::OpenQuakeModeWindow => EnablementState::Always,
             Self::OpenWelcomeTips => EnablementState::Always,
-            Self::CompleteWelcomeTipFeature => EnablementState::Always,
-            Self::DismissWelcomeTips => EnablementState::Always,
             Self::ShowNotificationsDiscoveryBanner => EnablementState::Always,
             Self::NotificationsDiscoveryBannerAction => EnablementState::Always,
             Self::ShowNotificationsErrorBanner => EnablementState::Always,
@@ -2586,8 +2480,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::PaletteSearchResultAccepted => EnablementState::Always,
             Self::PaletteSearchExited => EnablementState::Always,
             Self::SelectNavigationPaletteItem => EnablementState::Always,
-            Self::AuthCommonQuestionClicked => EnablementState::Always,
-            Self::AuthToggleFAQ => EnablementState::Always,
             Self::OpenAuthPrivacySettings => EnablementState::Always,
             Self::TabRenamed => EnablementState::Always,
             Self::MoveActiveTab => EnablementState::Always,
@@ -2606,18 +2498,10 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::OpenChangelogLink => EnablementState::Always,
             Self::ShowInFileExplorer => EnablementState::Always,
             Self::CommandXRayTriggered => EnablementState::Always,
-            Self::OpenLaunchConfigSaveModal => EnablementState::Always,
             Self::SaveLaunchConfig => EnablementState::Always,
             Self::OpenLaunchConfigFile => EnablementState::Always,
             Self::OpenLaunchConfig => EnablementState::Always,
-            Self::TeamCreated => EnablementState::Always,
-            Self::TeamJoined => EnablementState::Always,
-            Self::TeamLeft => EnablementState::Always,
             Self::TeamLinkCopied => EnablementState::Always,
-            Self::RemovedUserFromTeam => EnablementState::Always,
-            Self::DeletedWorkflow => EnablementState::Always,
-            Self::DeletedNotebook => EnablementState::Always,
-            Self::ToggleApprovalsModal => EnablementState::Always,
             Self::ChangedInviteViewOption => EnablementState::Always,
             Self::SendEmailInvites => EnablementState::Always,
             Self::CommandCorrection => EnablementState::Always,
@@ -2683,7 +2567,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::InitiateReauth => EnablementState::Always,
             Self::NeedsReauth => EnablementState::Always,
             Self::ToggleSecretRedaction => EnablementState::Always,
-            Self::CustomSecretRegexAdded => EnablementState::Always,
             Self::ToggleObfuscateSecret => EnablementState::Always,
             Self::CopySecret => EnablementState::Always,
             Self::UndoClose => EnablementState::Always,
@@ -2692,7 +2575,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::UnsupportedShell => EnablementState::Always,
             Self::LogOut => EnablementState::Always,
             Self::SettingsImportInitiated => EnablementState::Always,
-            Self::InviteTeammates => EnablementState::Always,
             Self::OpenAndWarpifyDockerSubshell => EnablementState::Always,
             Self::UpdateBlockFilterQuery => EnablementState::Always,
             Self::UpdateBlockFilterQueryContextLines => EnablementState::Always,
@@ -2755,7 +2637,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::UserMenuUpgradeClicked => EnablementState::Always,
             Self::TabCloseButtonPositionUpdated { .. } => EnablementState::Always,
             Self::SlashCommandAccepted { .. } => EnablementState::Always,
-            Self::RecentMenuItemSelected => EnablementState::Always,
             Self::OpenRepoFolderSubmitted => EnablementState::Always,
             Self::DetectedIsolationPlatform { .. } => EnablementState::Always,
             Self::RemoteServerBinaryCheck
@@ -2802,7 +2683,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::BootstrappingSlowContents => "Bootstrap Slow Contents",
             Self::ObjectLinkCopied => "Object Link Copied",
             Self::GetStartedSkipToTerminal => "Get Started Skip to Terminal",
-            Self::AnonymousUserExpirationLockout => "Anonymous User Expiration Lockout",
             Self::AnonymousUserLinkedFromBrowser => "Anonymous User Linked from Browser",
             Self::AnonymousUserAttemptLoginGatedFeature => {
                 "Anonymous User Attempted Login-Gated Feature"
@@ -2822,9 +2702,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::ContextMenuInsertSelectedText => "Context Menu Insert Selected Text into Input",
             Self::ContextMenuCopySelectedText => "Context Menu Copy Selected Text",
             Self::ContextMenuCopyPrompt => "Context Menu Copy Prompt",
-            Self::ContextMenuToggleGitPromptDirtyIndicator => {
-                "Context Menu Toggle Git Prompt Dirty Indicator"
-            }
             Self::EditorUnhandledModifierKey => "Unhandled Editor Modifier Key",
             Self::CopyInviteLink => "Copy Invite Link",
             Self::OpenThemeChooser => "Open Theme Chooser",
@@ -2837,7 +2714,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::UnableToAutoUpdateToNewVersion => "Unable to Update To New Version",
             Self::AutoupdateRelaunchAttempt => "Attempting to Relaunch for Update",
             Self::SplitPane => "Split Pane",
-            Self::SkipOnboardingSurvey => "Skip Onboarding Survey",
             Self::ToggleRestoreSession => "Toggle Restore Session",
             Self::DatabaseStartUpError => "Database Startup Error",
             Self::DatabaseWriteError => "Database Write Error",
@@ -2859,8 +2735,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::FeaturesPageAction => "Features Page Action",
             Self::OpenQuakeModeWindow => "Open Quake Mode Window",
             Self::OpenWelcomeTips => "Open Welcome Tips",
-            Self::CompleteWelcomeTipFeature => "Complete Welcome Tip",
-            Self::DismissWelcomeTips => "Dismiss Welcome Tips",
             Self::ShowNotificationsDiscoveryBanner => "ShowNotificationsDiscoveryBanner",
             Self::NotificationsDiscoveryBannerAction => "Notifications Discovery Banner Action",
             Self::ShowNotificationsErrorBanner => "ShowNotificationsErrorBanner",
@@ -2881,8 +2755,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::PaletteSearchOpened => "Open Palette",
             Self::PaletteSearchResultAccepted => "Command Palette Search Accepted",
             Self::PaletteSearchExited => "Command Palette Search Exited",
-            Self::AuthCommonQuestionClicked => "Auth Common Question Clicked in App",
-            Self::AuthToggleFAQ => "Auth: Toggle Common Questions",
             Self::OpenAuthPrivacySettings => "Auth: Open Privacy Settings Overlay",
             Self::TabRenamed => "Tab Renamed",
             Self::MoveActiveTab => "Move Active Tab",
@@ -2900,7 +2772,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::OpenChangelogLink => "Opened Changelog Link",
             Self::ShowInFileExplorer => "Showed File in File Explorer",
             Self::CommandXRayTriggered => "Triggered Command XRay",
-            Self::OpenLaunchConfigSaveModal => "Open Save Config Modal",
             Self::SaveLaunchConfig => "Save Launch Config",
             Self::OpenLaunchConfigFile => "Open Launch Config File",
             Self::OpenLaunchConfig => "Open Launch Config",
@@ -2972,7 +2843,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::InitiateReauth => "Initiate Reauth",
             Self::NeedsReauth => "Needs Reauth",
             Self::ToggleSecretRedaction => "Toggle Secret Redaction",
-            Self::CustomSecretRegexAdded => "Custom Secret Regex Added",
             Self::ToggleObfuscateSecret => "Toggle Obfuscate Secret",
             Self::CopySecret => "Copy Obfuscated Secret",
             Self::UndoClose => "Undo Close",
@@ -2993,7 +2863,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::WebCloudObjectOpenedOnDesktop { .. } => "Warp Drive object opened on desktop",
             Self::UnsupportedShell => "Unsupported Shell",
             Self::SettingsImportInitiated => "Settings Import Initiated",
-            Self::InviteTeammates => "Invited Teammates",
             Self::OpenAndWarpifyDockerSubshell => "OpenAndWarpifyDockerSubshell",
             Self::UpdateBlockFilterQuery => "Update Block Filter Query",
             Self::ToggleBlockFilterQuery => "Toggle Block Filter Query",
@@ -3010,14 +2879,7 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::ToggleSnackbarInActivePane => "Toggle Sticky Command Header in Active Pane",
             Self::PaneDragInitiated => "Pane Drag Inititiated",
             Self::PaneDropped => "Pane Drag Ended",
-            Self::TeamCreated => "Team Created",
-            Self::TeamJoined => "Team Joined",
-            Self::TeamLeft => "Team Left",
             Self::TeamLinkCopied => "Team Link Copied",
-            Self::RemovedUserFromTeam => "Removed user from team",
-            Self::DeletedWorkflow => "Deleted Workflow",
-            Self::DeletedNotebook => "Deleted Notebook",
-            Self::ToggleApprovalsModal => "Toggle Approvals Modal",
             Self::ChangedInviteViewOption => "Changed invite view option",
             Self::SendEmailInvites => "Sent email invites",
             Self::ResourceUsageStats => "perf_metrics.resource_usage",
@@ -3077,7 +2939,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::UserMenuUpgradeClicked => "User Menu Upgrade Clicked",
             Self::TabCloseButtonPositionUpdated { .. } => "Update Tab Close Button Position",
             Self::SlashCommandAccepted { .. } => "Slash Command Accepted",
-            Self::RecentMenuItemSelected { .. } => "Recent Menu Item Selected",
             Self::OpenRepoFolderSubmitted { .. } => "Open Repo Folder Submitted",
             Self::DetectedIsolationPlatform { .. } => "Isolation.DetectedIsolationPlatform",
         }
@@ -3089,9 +2950,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::BlockCompleted => "Created Block",
             Self::BlockCompletedOnDogfoodOnly => {
                 "Completed a block, with extra information for dogfood only"
-            }
-            Self::AnonymousUserExpirationLockout => {
-                "An anonymous user opened Warp after their conversion deadline and was locked out"
             }
             Self::AnonymousUserLinkedFromBrowser => {
                 "Received an auth payload from anonymous user after linking in browser"
@@ -3130,9 +2988,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::ContextMenuOpenShareModal => "Opened \"Share\" modal via context menu",
             Self::ContextMenuFindWithinBlocks => "Clicked \"find within blocks\" in context menu",
             Self::ContextMenuCopyPrompt => "Clicked  \"Copy Prompt\" in context menu",
-            Self::ContextMenuToggleGitPromptDirtyIndicator => {
-                "Toggled indicator of dirty git prompt"
-            }
             Self::ContextMenuInsertSelectedText => "Clicked \"insert into input\" in context menu",
             Self::ContextMenuCopySelectedText => "Clicked \"Copy selected text\" in context menu",
             Self::OpenPromptEditor => "Opened the prompt editor",
@@ -3175,7 +3030,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::AutoupdateRelaunchAttempt => {
                 "Attempted to relaunch the app after installing an update"
             }
-            Self::SkipOnboardingSurvey => "Skipped onboarding survey as a whole",
             Self::ToggleRestoreSession => {
                 "Toggled session restoration (\"Restore windows, tabs, panes, on startup\")"
             }
@@ -3206,8 +3060,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
                 "Toggled quake mode window when previously hidden or closed"
             }
             Self::OpenWelcomeTips => "Opened welcome tips in app",
-            Self::CompleteWelcomeTipFeature => "Completed all welcome tips items",
-            Self::DismissWelcomeTips => "Dismissed Welcome tips",
             Self::ShowNotificationsDiscoveryBanner => {
                 "Showed notifications discovery banner in the block list"
             }
@@ -3241,8 +3093,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::SelectNavigationPaletteItem => {
                 "Selected session from the Session Navigation Palette (search across panes, tabs, and windows)"
             }
-            Self::AuthCommonQuestionClicked => "Clicked on \"Common Question\" when logging in",
-            Self::AuthToggleFAQ => "Toggled FAQ Page when logging in",
             Self::OpenAuthPrivacySettings => "Privacy settings are open during sign-in",
             Self::TabRenamed => "Changed tab title",
             Self::MoveActiveTab => "Move active tab left or right",
@@ -3274,7 +3124,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::CommandXRayTriggered => {
                 "Triggered Command X-Ray (hovering over a command for explanation)"
             }
-            Self::OpenLaunchConfigSaveModal => "Opened save launch configuration modal",
             Self::SaveLaunchConfig => {
                 "Saved current launch configuration of windows, tabs, and panes"
             }
@@ -3282,14 +3131,7 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
                 "Opened the launch config YAML file from modal once saved successfully"
             }
             Self::OpenLaunchConfig => "Opened launch config for a session",
-            Self::TeamCreated => "Created a Warp Drive team",
-            Self::TeamJoined => "Joined a Warp Drive team",
-            Self::TeamLeft => "Left a Warp Drive team",
             Self::TeamLinkCopied => "Copied a Warp Drive team link",
-            Self::RemovedUserFromTeam => "Remove user from Warp Drive team",
-            Self::DeletedWorkflow => "Deleted workflow from Warp Drive team",
-            Self::DeletedNotebook => "Deleted notebook from Warp Drive team",
-            Self::ToggleApprovalsModal => "Opened or closed teams modal",
             Self::ChangedInviteViewOption => "Toggled between link and invite for invite",
             Self::SendEmailInvites => "Sent email invites for Warp Drive team",
             Self::CommandCorrection => "Accepted command correction",
@@ -3440,7 +3282,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::ToggleSecretRedaction => {
                 "Toggled on/off the setting for Secret Redaction - attempts to redact secrets and sensitive information"
             }
-            Self::CustomSecretRegexAdded => "Custom Secret Regex Added",
             Self::ToggleObfuscateSecret => "Revealed or hid a secret",
             Self::CopySecret => "Copied a secret's obfuscated contents to clipboard",
             Self::UndoClose => "Re-opened a closed tab or window (undo closing a tab or window)",
@@ -3478,7 +3319,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::UnsupportedShell => "Booted Warp with a shell that isn't supported",
             Self::LogOut => "Logged out of the Warp client",
             Self::SettingsImportInitiated => "Started the import settings flow for new users",
-            Self::InviteTeammates => "Sent emails to invite teammates to join Warp Drive team",
             Self::OpenAndWarpifyDockerSubshell => {
                 "Warpifying a docker subshell from using the docker extension"
             }
@@ -3574,9 +3414,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::UserMenuUpgradeClicked => "Clicked the 'Upgrade' menu item in the user menu",
             Self::TabCloseButtonPositionUpdated { .. } => "Updated the tab close button position",
             Self::SlashCommandAccepted { .. } => "User accepted a slash command",
-            Self::RecentMenuItemSelected { .. } => {
-                "User selected an item from the recents list on the new tab zero state"
-            }
             Self::OpenRepoFolderSubmitted { .. } => {
                 "User selected a folder to open as a repo from the \"Open repository\" button"
             }

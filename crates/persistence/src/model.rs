@@ -1,23 +1,16 @@
 //! These types are named after the database tables, and are used to represent specific queries.
 
-use std::collections::{HashMap, HashSet};
-
 use chrono::NaiveDateTime;
 use diesel::prelude::*;
-use serde::{Deserialize, Deserializer, Serialize};
-use warp_multi_agent_api::response_event::stream_finished;
-use warp_multi_agent_api::{self as api};
 
 use super::schema::{
-    active_mcp_servers, agent_conversations, agent_tasks, ai_document_panes, ai_memory_panes,
-    ambient_agent_panes, app, blocks, cloud_objects_refreshes, code_pane_tabs, code_panes,
-    code_review_panes, commands, current_user_information, env_var_collection_panes, folders,
-    generic_string_objects, ignored_suggestions, mcp_environment_variables,
-    mcp_server_installations, mcp_server_panes, notebook_panes, notebooks, object_actions,
-    object_metadata, object_permissions, pane_branches, pane_leaves, pane_nodes, panels,
-    project_rules, projects, server_experiments, settings_panes, tab_groups, tabs, team_members,
-    team_settings, teams, terminal_panes, user_profiles, windows, workflow_panes, workflows,
-    workspace_language_server, workspace_metadata, workspace_teams, workspaces,
+    app, blocks, cloud_objects_refreshes, code_pane_tabs, code_panes, code_review_panes, commands,
+    current_user_information, env_var_collection_panes, folders, generic_string_objects,
+    ignored_suggestions, notebook_panes, notebooks, object_actions, object_metadata,
+    object_permissions, pane_branches, pane_leaves, pane_nodes, panels, projects,
+    server_experiments, settings_panes, tab_groups, tabs, team_members, team_settings, teams,
+    terminal_panes, user_profiles, windows, workflow_panes, workflows, workspace_language_server,
+    workspace_metadata, workspace_teams, workspaces,
 };
 
 #[derive(Insertable)]
@@ -76,6 +69,7 @@ pub struct Notebook {
     pub id: i32,
     pub title: Option<String>,
     pub data: Option<String>,
+    /// Unused; kept because the struct must match the columns of the `notebooks` table.
     pub ai_document_id: Option<String>,
 }
 
@@ -84,7 +78,6 @@ pub struct Notebook {
 pub struct NewNotebook {
     pub title: Option<String>,
     pub data: Option<String>,
-    pub ai_document_id: Option<String>,
 }
 
 #[derive(Insertable, Identifiable, Queryable)]
@@ -166,21 +159,6 @@ pub struct TeamSetting {
 pub struct NewTeamSettings {
     pub team_id: i32,
     pub settings_json: String,
-}
-
-#[derive(Clone, Identifiable, Insertable, Queryable, AsChangeset)]
-#[diesel(table_name = project_rules)]
-pub struct ProjectRules {
-    pub id: i32,
-    pub path: String,
-    pub project_root: String,
-}
-
-#[derive(Clone, Debug, Insertable, AsChangeset)]
-#[diesel(table_name = project_rules)]
-pub struct NewProjectRules {
-    pub path: String,
-    pub project_root: String,
 }
 
 #[derive(Clone, Identifiable, Queryable, AsChangeset)]
@@ -492,16 +470,6 @@ pub struct SettingsPane {
     pub current_page: String,
 }
 
-/// Maps to the `ai_memory_panes` table
-/// (where table name is historical and not worth a migration to change).
-#[derive(Identifiable, Queryable, Selectable)]
-#[diesel(table_name = ai_memory_panes)]
-#[diesel(primary_key(id))]
-pub struct AIFactPane {
-    pub id: i32,
-    pub kind: String,
-}
-
 /// Subset of the [`terminal_panes`] table needed to retrieve per-session block lists.
 ///
 /// The true primary key of the table is [`terminal_panes::id`]. However, Diesel's associations API
@@ -592,14 +560,6 @@ pub struct NewTerminalPane {
     pub is_active: bool,
     /// This is serialized JSON data for a ShellLaunchData struct.
     pub shell_launch_data: Option<String>,
-    /// This is serialized JSON data for an InputConfig struct.
-    pub input_config: Option<String>,
-    pub llm_model_override: Option<String>,
-    pub active_profile_id: Option<String>,
-    /// This is serialized JSON data for a Vec<AIConversationId>.
-    pub conversation_ids: Option<String>,
-    /// The active conversation ID if the agent view was open in fullscreen mode.
-    pub active_conversation_id: Option<String>,
 }
 
 #[derive(Insertable)]
@@ -656,36 +616,6 @@ pub struct NewSettingsPane {
 }
 
 #[derive(Insertable)]
-#[diesel(table_name = ai_memory_panes)]
-pub struct NewAIFactPane {
-    pub id: i32,
-}
-
-#[derive(Insertable)]
-#[diesel(table_name = mcp_server_panes)]
-pub struct NewMCPServerPane {
-    pub id: i32,
-}
-
-#[derive(Identifiable, Queryable, Selectable)]
-#[diesel(table_name = ambient_agent_panes)]
-#[diesel(primary_key(id))]
-pub struct AmbientAgentPane {
-    pub id: i32,
-    pub kind: String,
-    pub uuid: Vec<u8>,
-    pub task_id: Option<String>,
-}
-
-#[derive(Insertable)]
-#[diesel(table_name = ambient_agent_panes)]
-pub struct NewAmbientAgentPane {
-    pub id: i32,
-    pub uuid: Vec<u8>,
-    pub task_id: Option<String>,
-}
-
-#[derive(Insertable)]
 #[diesel(table_name = pane_branches)]
 pub struct NewPaneBranch {
     pub pane_node_id: i32,
@@ -730,9 +660,7 @@ pub struct NewBlock<'a> {
     pub user: Option<&'a str>,
     pub host: Option<&'a str>,
     pub prompt_snapshot: Option<&'a String>,
-    pub ai_metadata: Option<&'a String>,
     pub is_local: Option<bool>,
-    pub agent_view_visibility: Option<String>,
 }
 
 #[derive(Identifiable, Queryable, Selectable, Associations)]
@@ -783,7 +711,6 @@ pub struct NewCommand {
     pub git_branch: Option<String>,
     pub cloud_workflow_id: Option<String>,
     pub workflow_command: Option<String>,
-    pub is_agent_executed: Option<bool>,
 }
 
 #[derive(Identifiable, Queryable, Default, Clone)]
@@ -874,639 +801,12 @@ pub struct CurrentUserInformation {
     pub email: String,
 }
 
-#[derive(Debug, Insertable, Queryable, AsChangeset)]
-#[diesel(table_name = mcp_environment_variables)]
-pub struct MCPEnvironmentVariables {
-    pub mcp_server_uuid: Vec<u8>,
-    pub environment_variables: String,
-}
-
-#[derive(Debug, Insertable, Queryable)]
-#[diesel(table_name = active_mcp_servers)]
-pub struct ActiveMCPServer {
-    pub id: i32,
-    pub mcp_server_uuid: String,
-}
-
-#[derive(Debug, Insertable)]
-#[diesel(table_name = active_mcp_servers)]
-pub struct NewActiveMCPServer {
-    pub mcp_server_uuid: String,
-}
-
-// Queryable structs for reading from the database
-#[derive(Debug, PartialEq, Default, Queryable, Selectable, Clone)]
-#[diesel(table_name = agent_conversations)]
-#[diesel(primary_key(id))]
-pub struct AgentConversationRecord {
-    pub id: i32,
-    pub conversation_id: String,
-    pub conversation_data: String,
-    pub last_modified_at: NaiveDateTime,
-}
-
-#[derive(Debug, PartialEq, Queryable, Selectable)]
-#[diesel(table_name = agent_tasks)]
-#[diesel(primary_key(id))]
-pub struct AgentTaskRecord {
-    pub id: i32,
-    pub conversation_id: String,
-    pub task_id: String,
-    pub task: Vec<u8>,
-    pub last_modified_at: NaiveDateTime,
-}
-
-#[derive(Debug, PartialEq, Queryable, Selectable, Clone)]
-#[diesel(table_name = ai_document_panes)]
-#[diesel(primary_key(id))]
-pub struct AIDocumentPane {
-    pub id: i32,
-    pub kind: String,
-    pub document_id: String,
-    pub version: i32,
-    pub content: Option<String>,
-    pub title: Option<String>,
-}
-
-#[derive(Debug, Insertable)]
-#[diesel(table_name = ai_document_panes)]
-pub struct NewAIDocumentPane {
-    pub id: i32,
-    pub document_id: String,
-    pub version: i32,
-    pub content: Option<String>,
-    pub title: Option<String>,
-}
-
-#[derive(Debug, PartialEq, Default, Clone)]
-pub struct AgentConversation {
-    pub conversation: AgentConversationRecord,
-    pub tasks: Vec<api::Task>,
-}
-
-impl AgentConversation {
-    /// Returns `true` if the conversation is restorable.
-    ///
-    /// A conversation is restorable if:
-    /// - It contains a single task or fewer, OR
-    /// - It has exactly one parentless (root) task, OR
-    /// - It has multiple parentless tasks but exactly one of them has
-    ///   non-empty `messages`. This permits restoring conversations whose
-    ///   persisted state was corrupted by the pre-QUALITY-774 optimistic-root
-    ///   writer bug, where a stub root row co-existed with the real server
-    ///   root row. `AIConversation::new_restored` deterministically picks
-    ///   the real root in that shape via its restore-side dedupe.
-    ///
-    /// Non-root tasks need not be validated here: any task that does not
-    /// match the parentless predicate has, by construction, a non-empty
-    /// `parent_task_id`.
-    pub fn is_restorable(&self) -> bool {
-        if self.tasks.len() <= 1 {
-            return true;
-        }
-
-        // Find parentless (root) tasks - tasks with no dependencies or with an
-        // empty parent_task_id.
-        let root_tasks: Vec<_> = self
-            .tasks
-            .iter()
-            .filter(|task| {
-                task.dependencies
-                    .as_ref()
-                    .map(|deps| deps.parent_task_id.is_empty())
-                    .unwrap_or(true)
-            })
-            .collect();
-
-        match root_tasks.len() {
-            // Malformed: no parentless task means no root to anchor restore on.
-            0 => false,
-            // Single root: the normal happy path.
-            1 => true,
-            // Multi-root: only permit the specific [stub + real] shape
-            // produced by the pre-QUALITY-774 optimistic-root writer bug,
-            // where exactly one parentless row carries the real conversation
-            // content. The restore-side dedupe in
-            // `AIConversation::new_restored` will pick that real root.
-            _ => root_tasks.iter().filter(|t| !t.messages.is_empty()).count() == 1,
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PersistedAutoexecuteMode {
-    #[default]
-    RespectUserSettings,
-    RunToCompletion,
-}
-
-impl<'de> Deserialize<'de> for PersistedAutoexecuteMode {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = String::deserialize(deserializer)?;
-        Ok(match value.as_str() {
-            "RespectUserSettings" => Self::RespectUserSettings,
-            "RunToCompletion" => Self::RunToCompletion,
-            _ => Self::default(),
-        })
-    }
-}
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-
-// Serializes to `conversation_data` column in `agent_conversations`.
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct AgentConversationData {
-    pub server_conversation_token: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub conversation_usage_metadata: Option<ConversationUsageMetadata>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reverted_action_ids: Option<HashSet<AIAgentActionId>>,
-    /// The server conversation ID of the source conversation if this conversation was forked.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub forked_from_server_conversation_token: Option<String>,
-    /// Serialized Vec<Artifact> for local artifact tracking.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub artifacts_json: Option<String>,
-    /// Server-side identifier of the parent agent that spawned this child.
-    /// In v1 this is the parent's conversation token; in v2 it is the parent's run_id.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_agent_id: Option<String>,
-    /// The display name for this agent, assigned by the orchestrator.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_name: Option<String>,
-    /// Harness type used to render the child agent's shared icon in orchestration UI.
-    #[serde(
-        default,
-        alias = "orchestration_avatar_id",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub orchestration_harness_type: Option<String>,
-    /// The local conversation ID of the parent conversation.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_conversation_id: Option<String>,
-    /// True when this conversation is a parent-side placeholder for a child
-    /// agent executing on a remote worker.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub is_remote_child: bool,
-    /// Legacy marker that previously recorded whether the root task was still
-    /// optimistic when this conversation was persisted. Retained on the struct
-    /// for backward-compatible deserialization of rows written by older builds;
-    /// new writes always emit `None` and restore code ignores the value.
-    ///
-    // TODO: Remove this field once no live local DBs still contain
-    // `Some(true)` rows that legacy code paths might trip over.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub root_task_is_optimistic: Option<bool>,
-    /// The server-assigned run identifier (`ai_tasks.id`) for v2 orchestration.
-    /// For local agents this arrives via StreamInit; for cloud agents it will
-    /// come from SpawnAgentResponse once the local→cloud spawn path is wired.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub autoexecute_override: Option<PersistedAutoexecuteMode>,
-    /// The last event sequence number from the v2 orchestration event log
-    /// that this conversation has observed. Used on restore to resume event
-    /// delivery without re-delivering already-processed events.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_event_sequence: Option<i64>,
-    /// Whether the user has pinned this child agent in the orchestration
-    /// pill bar. Orchestrator conversations always serialize as `false`.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub pinned: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct AIAgentActionId(pub String);
-
-pub type TokenUsageCategory = String;
-
-pub const PRIMARY_AGENT_CATEGORY: &str = "primary_agent";
-pub const FULL_TERMINAL_USE_CATEGORY: &str = "full_terminal_use";
-
-pub fn token_usage_category_display_name(category: &str) -> String {
-    category
-        .split('_')
-        .map(|word| {
-            let mut chars = word.chars();
-            match chars.next() {
-                Some(first) => first.to_uppercase().chain(chars).collect(),
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
-pub struct ModelTokenUsage {
-    /// Identifier used for both display and replay. For warp/byok rows this is the
-    /// server-known model id; for custom endpoint rows this is the resolved alias
-    /// (or fallback label) — the upstream `config_key` is translated into this
-    /// label once at ingestion time and is not retained separately.
-    pub model_id: String,
-    /// Alias for backward compat: old persisted data used `total_tokens` for warp usage.
-    #[serde(default, alias = "total_tokens")]
-    pub warp_tokens: u32,
-    #[serde(default)]
-    pub byok_tokens: u32,
-    #[serde(default)]
-    pub custom_endpoint_tokens: u32,
-    #[serde(default)]
-    pub warp_token_usage_by_category: HashMap<TokenUsageCategory, u32>,
-    #[serde(default)]
-    pub byok_token_usage_by_category: HashMap<TokenUsageCategory, u32>,
-    #[serde(default)]
-    pub custom_endpoint_token_usage_by_category: HashMap<TokenUsageCategory, u32>,
-}
-
-impl ModelTokenUsage {
-    #[allow(deprecated)]
-    fn to_proto_usage(
-        &self,
-        total_tokens: u32,
-        usage_by_category: &HashMap<TokenUsageCategory, u32>,
-    ) -> Option<(String, stream_finished::ModelTokenUsage)> {
-        if total_tokens == 0 {
-            return None;
-        }
-        Some((
-            self.model_id.clone(),
-            stream_finished::ModelTokenUsage {
-                model_id: self.model_id.clone(),
-                total_tokens,
-                token_usage_by_category: usage_by_category
-                    .iter()
-                    .map(|(cat, tokens)| (cat.clone(), *tokens))
-                    .collect(),
-            },
-        ))
-    }
-
-    pub fn to_proto_warp_usage(&self) -> Option<(String, stream_finished::ModelTokenUsage)> {
-        self.to_proto_usage(self.warp_tokens, &self.warp_token_usage_by_category)
-    }
-
-    pub fn to_proto_byok_usage(&self) -> Option<(String, stream_finished::ModelTokenUsage)> {
-        self.to_proto_usage(self.byok_tokens, &self.byok_token_usage_by_category)
-    }
-    #[allow(deprecated)]
-    pub fn to_proto_custom_endpoint_usage(
-        &self,
-    ) -> Option<(String, stream_finished::ModelTokenUsage)> {
-        if self.custom_endpoint_tokens == 0 {
-            return None;
-        }
-        Some((
-            self.model_id.clone(),
-            stream_finished::ModelTokenUsage {
-                model_id: self.model_id.clone(),
-                total_tokens: self.custom_endpoint_tokens,
-                token_usage_by_category: self
-                    .custom_endpoint_token_usage_by_category
-                    .iter()
-                    .map(|(cat, tokens)| (cat.clone(), *tokens))
-                    .collect(),
-            },
-        ))
-    }
-
-    #[allow(deprecated)]
-    pub fn to_proto_combined(&self) -> stream_finished::ModelTokenUsage {
-        stream_finished::ModelTokenUsage {
-            model_id: self.model_id.clone(),
-            total_tokens: self.warp_tokens + self.byok_tokens + self.custom_endpoint_tokens,
-            token_usage_by_category: self
-                .warp_token_usage_by_category
-                .iter()
-                .chain(self.byok_token_usage_by_category.iter())
-                .chain(self.custom_endpoint_token_usage_by_category.iter())
-                .fold(HashMap::new(), |mut acc, (cat, tokens)| {
-                    *acc.entry(cat.clone()).or_insert(0) += tokens;
-                    acc
-                }),
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
-pub struct ToolCallStats {
-    pub count: i32,
-}
-
-impl From<&ToolCallStats> for stream_finished::ToolCallStats {
-    fn from(stats: &ToolCallStats) -> Self {
-        Self { count: stats.count }
-    }
-}
-
-impl From<&stream_finished::ToolCallStats> for ToolCallStats {
-    fn from(tool_call_stats: &stream_finished::ToolCallStats) -> Self {
-        Self {
-            count: tool_call_stats.count,
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
-pub struct RunCommandStats {
-    pub count: i32,
-    pub commands_executed: i32,
-}
-
-impl From<&RunCommandStats> for stream_finished::RunCommandStats {
-    fn from(stats: &RunCommandStats) -> Self {
-        Self {
-            count: stats.count,
-            command_executed: stats.commands_executed,
-        }
-    }
-}
-
-impl From<&stream_finished::RunCommandStats> for RunCommandStats {
-    fn from(stats: &stream_finished::RunCommandStats) -> Self {
-        Self {
-            count: stats.count,
-            commands_executed: stats.command_executed,
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
-pub struct ApplyFileDiffStats {
-    pub count: i32,
-    pub lines_added: i32,
-    pub lines_removed: i32,
-    pub files_changed: i32,
-}
-
-impl From<&ApplyFileDiffStats> for stream_finished::ApplyFileDiffStats {
-    fn from(stats: &ApplyFileDiffStats) -> Self {
-        Self {
-            count: stats.count,
-            lines_added: stats.lines_added,
-            lines_removed: stats.lines_removed,
-            files_changed: stats.files_changed,
-        }
-    }
-}
-
-impl From<&stream_finished::ApplyFileDiffStats> for ApplyFileDiffStats {
-    fn from(file_diff_stats: &stream_finished::ApplyFileDiffStats) -> Self {
-        Self {
-            count: file_diff_stats.count,
-            lines_added: file_diff_stats.lines_added,
-            lines_removed: file_diff_stats.lines_removed,
-            files_changed: file_diff_stats.files_changed,
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
-pub struct ToolUsageMetadata {
-    pub run_command_stats: RunCommandStats,
-    pub read_files_stats: ToolCallStats,
-    pub search_codebase_stats: ToolCallStats,
-    pub grep_stats: ToolCallStats,
-    pub file_glob_stats: ToolCallStats,
-    pub apply_file_diff_stats: ApplyFileDiffStats,
-    pub write_to_long_running_shell_command_stats: ToolCallStats,
-    pub read_mcp_resource_stats: ToolCallStats,
-    pub call_mcp_tool_stats: ToolCallStats,
-    pub suggest_plan_stats: ToolCallStats,
-    pub suggest_create_plan_stats: ToolCallStats,
-    pub read_shell_command_output_stats: ToolCallStats,
-    pub use_computer_stats: ToolCallStats,
-}
-
-impl ToolUsageMetadata {
-    pub fn total_tool_calls(&self) -> i32 {
-        self.run_command_stats.count
-            + self.read_files_stats.count
-            + self.search_codebase_stats.count
-            + self.grep_stats.count
-            + self.file_glob_stats.count
-            + self.write_to_long_running_shell_command_stats.count
-            + self.read_mcp_resource_stats.count
-            + self.call_mcp_tool_stats.count
-            + self.suggest_plan_stats.count
-            + self.suggest_create_plan_stats.count
-            + self.apply_file_diff_stats.count
-            + self.read_shell_command_output_stats.count
-            + self.use_computer_stats.count
-    }
-}
-
-impl From<&ToolUsageMetadata> for stream_finished::ToolUsageMetadata {
-    fn from(metadata: &ToolUsageMetadata) -> Self {
-        Self {
-            run_command_stats: Some((&metadata.run_command_stats).into()),
-            read_files_stats: Some((&metadata.read_files_stats).into()),
-            search_codebase_stats: Some((&metadata.search_codebase_stats).into()),
-            grep_stats: Some((&metadata.grep_stats).into()),
-            file_glob_stats: Some((&metadata.file_glob_stats).into()),
-            apply_file_diff_stats: Some((&metadata.apply_file_diff_stats).into()),
-            write_to_long_running_shell_command_stats: Some(
-                (&metadata.write_to_long_running_shell_command_stats).into(),
-            ),
-            read_mcp_resource_stats: Some((&metadata.read_mcp_resource_stats).into()),
-            call_mcp_tool_stats: Some((&metadata.call_mcp_tool_stats).into()),
-            suggest_plan_stats: Some((&metadata.suggest_plan_stats).into()),
-            suggest_create_plan_stats: Some((&metadata.suggest_create_plan_stats).into()),
-            read_shell_command_output_stats: Some(
-                (&metadata.read_shell_command_output_stats).into(),
-            ),
-            use_computer_stats: Some((&metadata.use_computer_stats).into()),
-        }
-    }
-}
-
-impl From<&stream_finished::ToolUsageMetadata> for ToolUsageMetadata {
-    fn from(tool_usage_metadata: &stream_finished::ToolUsageMetadata) -> Self {
-        let convert = |opt: &Option<_>| opt.as_ref().map(Into::into).unwrap_or_default();
-
-        Self {
-            run_command_stats: tool_usage_metadata
-                .run_command_stats
-                .as_ref()
-                .map(Into::into)
-                .unwrap_or_default(),
-            read_files_stats: convert(&tool_usage_metadata.read_files_stats),
-            search_codebase_stats: convert(&tool_usage_metadata.search_codebase_stats),
-            grep_stats: convert(&tool_usage_metadata.grep_stats),
-            file_glob_stats: convert(&tool_usage_metadata.file_glob_stats),
-            apply_file_diff_stats: tool_usage_metadata
-                .apply_file_diff_stats
-                .as_ref()
-                .map(Into::into)
-                .unwrap_or_default(),
-            write_to_long_running_shell_command_stats: convert(
-                &tool_usage_metadata.write_to_long_running_shell_command_stats,
-            ),
-            read_mcp_resource_stats: convert(&tool_usage_metadata.read_mcp_resource_stats),
-            call_mcp_tool_stats: convert(&tool_usage_metadata.call_mcp_tool_stats),
-            suggest_plan_stats: convert(&tool_usage_metadata.suggest_plan_stats),
-            suggest_create_plan_stats: convert(&tool_usage_metadata.suggest_create_plan_stats),
-            read_shell_command_output_stats: convert(
-                &tool_usage_metadata.read_shell_command_output_stats,
-            ),
-            use_computer_stats: convert(&tool_usage_metadata.use_computer_stats),
-        }
-    }
-}
-
-/// The kind of a context-window segment, mirroring the proto
-/// `ContextWindowSegmentType` enum.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum ContextWindowSegmentType {
-    #[default]
-    Unknown,
-    SystemPrompt,
-    ToolDefinitions,
-    ConversationHistory,
-    LatestInput,
-    Images,
-    Other,
-}
-
-impl ContextWindowSegmentType {
-    /// Snake-case identifier used for display-name lookup.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            ContextWindowSegmentType::Unknown => "unknown",
-            ContextWindowSegmentType::SystemPrompt => "system_prompt",
-            ContextWindowSegmentType::ToolDefinitions => "tool_definitions",
-            ContextWindowSegmentType::ConversationHistory => "conversation_history",
-            ContextWindowSegmentType::LatestInput => "latest_input",
-            ContextWindowSegmentType::Images => "images",
-            ContextWindowSegmentType::Other => "other",
-        }
-    }
-}
-
-impl From<i32> for ContextWindowSegmentType {
-    fn from(value: i32) -> Self {
-        match stream_finished::ContextWindowSegmentType::try_from(value) {
-            Ok(stream_finished::ContextWindowSegmentType::SystemPrompt) => Self::SystemPrompt,
-            Ok(stream_finished::ContextWindowSegmentType::ToolDefinitions) => Self::ToolDefinitions,
-            Ok(stream_finished::ContextWindowSegmentType::ConversationHistory) => {
-                Self::ConversationHistory
-            }
-            Ok(stream_finished::ContextWindowSegmentType::LatestInput) => Self::LatestInput,
-            Ok(stream_finished::ContextWindowSegmentType::Images) => Self::Images,
-            Ok(stream_finished::ContextWindowSegmentType::Other) => Self::Other,
-            // Unknown (0) and any unrecognized value map to Unknown.
-            _ => Self::Unknown,
-        }
-    }
-}
-
-impl From<ContextWindowSegmentType> for i32 {
-    fn from(value: ContextWindowSegmentType) -> Self {
-        match value {
-            ContextWindowSegmentType::Unknown => {
-                stream_finished::ContextWindowSegmentType::Unknown as i32
-            }
-            ContextWindowSegmentType::SystemPrompt => {
-                stream_finished::ContextWindowSegmentType::SystemPrompt as i32
-            }
-            ContextWindowSegmentType::ToolDefinitions => {
-                stream_finished::ContextWindowSegmentType::ToolDefinitions as i32
-            }
-            ContextWindowSegmentType::ConversationHistory => {
-                stream_finished::ContextWindowSegmentType::ConversationHistory as i32
-            }
-            ContextWindowSegmentType::LatestInput => {
-                stream_finished::ContextWindowSegmentType::LatestInput as i32
-            }
-            ContextWindowSegmentType::Images => {
-                stream_finished::ContextWindowSegmentType::Images as i32
-            }
-            ContextWindowSegmentType::Other => {
-                stream_finished::ContextWindowSegmentType::Other as i32
-            }
-        }
-    }
-}
-
-/// A single portion of the context window, described by its kind and an
-/// estimated token count. Segment token counts add up to the token total
-/// represented by `context_window_usage`.
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
-pub struct ContextWindowSegment {
-    pub segment_type: ContextWindowSegmentType,
-    /// Estimated number of tokens this segment occupies in the context window.
-    pub token_count: u32,
-}
-
-impl From<&stream_finished::ContextWindowSegment> for ContextWindowSegment {
-    fn from(segment: &stream_finished::ContextWindowSegment) -> Self {
-        Self {
-            segment_type: segment.segment_type.into(),
-            token_count: segment.token_count,
-        }
-    }
-}
-
-impl From<&ContextWindowSegment> for stream_finished::ContextWindowSegment {
-    fn from(segment: &ContextWindowSegment) -> Self {
-        Self {
-            segment_type: segment.segment_type.into(),
-            token_count: segment.token_count,
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
-pub struct ConversationUsageMetadata {
-    pub was_summarized: bool,
-    pub context_window_usage: f32,
-    pub credits_spent: f32,
-    #[serde(default)]
-    pub platform_credits_spent: f32,
-    #[serde(default)]
-    pub credits_spent_for_last_block: Option<f32>,
-    #[serde(default)]
-    pub token_usage: Vec<ModelTokenUsage>,
-    #[serde(default)]
-    pub tool_usage_metadata: ToolUsageMetadata,
-    #[serde(default)]
-    pub context_window_segments: Vec<ContextWindowSegment>,
-}
-
-impl ConversationUsageMetadata {
-    pub fn total_tool_calls(&self) -> i32 {
-        self.tool_usage_metadata.total_tool_calls()
-    }
-}
-
 #[derive(Debug, Insertable)]
 #[diesel(table_name = ignored_suggestions)]
 pub struct NewIgnoredSuggestion {
     pub suggestion: String,
     pub suggestion_type: String,
 }
-
-#[derive(Insertable, AsChangeset)]
-#[diesel(table_name = mcp_server_installations)]
-#[diesel(treat_none_as_null = true)]
-#[diesel(primary_key(id))]
-pub struct NewMCPServerInstallation {
-    pub id: String,
-    pub templatable_mcp_server: String,
-    pub template_version_ts: NaiveDateTime,
-    pub variable_values: String,
-    pub restore_running: bool,
-    pub last_modified_at: NaiveDateTime,
-}
-
-#[cfg(test)]
-#[path = "model_tests.rs"]
-mod tests;
 
 #[derive(Insertable)]
 #[diesel(table_name = panels)]

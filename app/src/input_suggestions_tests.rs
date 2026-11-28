@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use chrono::Local;
 use warp_completer::completer::{
     EngineFileType, Match, MatchStrategy, MatchedSuggestion, Priority, Suggestion,
@@ -10,8 +8,8 @@ use warp_core::ui::appearance::Appearance;
 use warpui::platform::WindowStyle;
 use warpui::App;
 
-use super::{HistoryInputSuggestion, InputSuggestions, TabCompletionsPreselectOption};
-use crate::input_suggestions::{filter_tab_suggestions, HistoryOrder};
+use super::{InputSuggestions, TabCompletionsPreselectOption};
+use crate::input_suggestions::{filter_tab_suggestions, history_order, HistoryOrder};
 use crate::terminal::model::session::SessionId;
 use crate::terminal::HistoryEntry;
 
@@ -317,61 +315,49 @@ fn test_unchanged_preselect_option() {
 
 #[test]
 fn test_history_order() {
-    let mut live_sessions = HashSet::new();
     let current_session_id = SessionId::from(3);
-    live_sessions.insert(SessionId::from(1));
-    live_sessions.insert(SessionId::from(2));
-    live_sessions.insert(current_session_id);
     let now = Local::now();
 
     // Commands in current session
-    let current_session_cmd = HistoryInputSuggestion::Command {
-        entry: &HistoryEntry::command_at_time(
-            "echo current session".to_string(),
-            now,
-            Some(current_session_id),
-            false,
-        ),
-    };
+    let current_session_cmd = HistoryEntry::command_at_time(
+        "echo current session".to_string(),
+        now,
+        Some(current_session_id),
+        false,
+    );
     assert_eq!(
-        current_session_cmd.history_order(Some(current_session_id), &live_sessions,),
+        history_order(&current_session_cmd, Some(current_session_id)),
         HistoryOrder::CurrentSession
     );
 
     // Commands in different live session
-    let different_session_cmd = HistoryInputSuggestion::Command {
-        entry: &HistoryEntry::command_at_time(
-            "echo different session".to_string(),
-            now,
-            Some(SessionId::from(1)),
-            false,
-        ),
-    };
+    let different_session_cmd = HistoryEntry::command_at_time(
+        "echo different session".to_string(),
+        now,
+        Some(SessionId::from(1)),
+        false,
+    );
     assert_eq!(
-        different_session_cmd.history_order(Some(current_session_id), &live_sessions,),
+        history_order(&different_session_cmd, Some(current_session_id)),
         HistoryOrder::DifferentSession
     );
 
     // Restored commands in current session are treated as CurrentSession
-    let restored_cmd = HistoryInputSuggestion::Command {
-        entry: &HistoryEntry::command_at_time("echo restored".to_string(), now, None, true),
-    };
+    let restored_cmd = HistoryEntry::command_at_time("echo restored".to_string(), now, None, true);
     assert_eq!(
-        restored_cmd.history_order(Some(current_session_id), &live_sessions,),
+        history_order(&restored_cmd, Some(current_session_id)),
         HistoryOrder::CurrentSession
     );
 
     // Commands with no session are treated as DifferentSession
-    let no_session_cmd = HistoryInputSuggestion::Command {
-        entry: &HistoryEntry::command_at_time(
-            "echo no session".to_string(),
-            now - chrono::Duration::seconds(10),
-            None,
-            false,
-        ),
-    };
+    let no_session_cmd = HistoryEntry::command_at_time(
+        "echo no session".to_string(),
+        now - chrono::Duration::seconds(10),
+        None,
+        false,
+    );
     assert_eq!(
-        no_session_cmd.history_order(Some(current_session_id), &live_sessions,),
+        history_order(&no_session_cmd, Some(current_session_id)),
         HistoryOrder::DifferentSession
     );
 }

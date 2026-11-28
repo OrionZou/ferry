@@ -89,7 +89,6 @@ impl DataSourceStore {
             if WarpDriveSettings::is_warp_drive_enabled(ctx) {
                 let mut warp_drive_filters = HashSet::from([
                     QueryFilter::Notebooks,
-                    QueryFilter::Plans,
                     QueryFilter::Drive,
                     QueryFilter::Workflows,
                 ]);

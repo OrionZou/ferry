@@ -1234,11 +1234,6 @@ impl ansi::Handler for GridHandler {
 
         self.reset_dirty_cells_range_to_cursor_point();
 
-        // Update bottommost visible content row for content_len() trimming.
-        if self.track_content_length {
-            self.bottommost_visible_content_row = self.bottommost_visible_content_row_backward();
-        }
-
         if self.ansi_handler_state.is_alt_screen {
             debug_assert_eq!(
                 self.flat_storage.total_rows(),

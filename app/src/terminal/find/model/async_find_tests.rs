@@ -12,7 +12,6 @@ use super::{
 use crate::terminal::block_list_element::GridType;
 use crate::terminal::find::model::block_list::run_find_on_block_list;
 use crate::terminal::find::model::{FindOptions, TerminalFindModel};
-use crate::terminal::find::BlockListMatch;
 use crate::terminal::model::grid::grid_handler::AbsolutePoint;
 use crate::terminal::model::index::Point;
 use crate::terminal::model::terminal_model::{BlockIndex, BlockSortDirection};
@@ -124,8 +123,7 @@ fn test_async_find_produces_same_results_as_sync_find() {
 
         // Verify the matches are in the expected blocks and grids.
         let model = terminal_model.lock();
-        for sync_match in sync_run.matches() {
-            let BlockListMatch::CommandBlock(grid_match) = sync_match;
+        for grid_match in sync_run.matches() {
             let async_matches = test_model.update(&mut app, |m, _ctx| {
                 m.async_find_controller
                     .as_ref()
@@ -677,8 +675,7 @@ fn assert_async_focused_order_matches_sync(block_sort_direction: BlockSortDirect
                 block_sort_direction,
             )
             .matches()
-            .map(|m| {
-                let BlockListMatch::CommandBlock(grid_match) = m;
+            .map(|grid_match| {
                 (
                     grid_match.block_index,
                     grid_match.grid_type,

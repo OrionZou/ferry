@@ -5,7 +5,6 @@ use std::sync::MutexGuard;
 use pathfinder_geometry::vector::Vector2F;
 use serde::{Deserialize, Serialize};
 use sum_tree::{Cursor, SeekBias};
-use warp_core::features::FeatureFlag;
 use warpui::elements::ClippedScrollStateHandle;
 use warpui::units::{IntoLines, IntoPixels, Lines, Pixels};
 use warpui::{AppContext, ModelHandle};
@@ -1934,10 +1933,7 @@ impl Iterator for ViewportIter<'_> {
                 }
             }
 
-            if matches!(item, BlockHeightItem::RichContent(_))
-                || !FeatureFlag::AgentView.is_enabled()
-                || block_height.as_f64() > 0.
-            {
+            if matches!(item, BlockHeightItem::RichContent(_)) || block_height.as_f64() > 0. {
                 return next;
             }
         }

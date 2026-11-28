@@ -1,10 +1,8 @@
 use std::cmp::Ordering;
-use std::collections::HashSet;
 use std::ops::Range;
 use std::{cmp, vec};
 
 use async_channel::Sender;
-use chrono::{DateTime, Local};
 use fuzzy_match::match_indices;
 use itertools::Itertools;
 use pathfinder_geometry::vector::vec2f;
@@ -432,7 +430,7 @@ impl InputSuggestions {
 
     /// Filters down the set of options to those that have the given prefix. If prefix is only
     /// whitespace, then the input suggestions are simply all the options.
-    pub(crate) fn history_prefix_search<'a, I: IntoIterator<Item = HistoryInputSuggestion<'a>>>(
+    pub(crate) fn history_prefix_search<'a, I: IntoIterator<Item = &'a HistoryEntry>>(
         prefix: &str,
         options: I,
     ) -> Vec<Item> {
@@ -440,11 +438,11 @@ impl InputSuggestions {
         options
             .into_iter()
             .filter_map(|entry| {
-                if entry.text().starts_with(trimmed_prefix) {
+                if entry.command.starts_with(trimmed_prefix) {
                     Some(Item {
-                        text: entry.text().trim().to_string(),
+                        text: entry.command.trim().to_string(),
                         display: None,
-                        details: entry.details(),
+                        details: entry.has_metadata().then(|| entry.clone().into()),
                         matches: Some((0..trimmed_prefix.len()).collect()),
                         icon_type: None,
                         match_type: MatchType::Prefix {
@@ -1082,77 +1080,41 @@ impl PartialOrd for HistoryOrder {
     }
 }
 
-/// Types of input that can be suggested.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum HistoryInputSuggestion<'a> {
-    Command { entry: &'a HistoryEntry },
+/// Where the up-arrow history places `entry` relative to the session with `current_session_id`.
+pub(crate) fn history_order(
+    entry: &HistoryEntry,
+    current_session_id: Option<SessionId>,
+) -> HistoryOrder {
+    // Restored blocks are always treated as CurrentSession
+    if entry.is_for_restored_block {
+        return HistoryOrder::CurrentSession;
+    }
+    // Check if this entry belongs to the current session
+    if let (Some(entry_session_id), Some(current_session_id)) =
+        (entry.session_id, current_session_id)
+    {
+        if entry_session_id == current_session_id {
+            return HistoryOrder::CurrentSession;
+        }
+    }
+    // Other live session, or past session
+    HistoryOrder::DifferentSession
 }
 
-impl HistoryInputSuggestion<'_> {
-    /// The timestamp this history entry was created. Useful for sorting.
-    pub fn start_time(&self) -> DateTime<Local> {
-        match self {
-            HistoryInputSuggestion::Command { entry } => {
-                entry.start_ts.unwrap_or(DateTime::default())
-            }
-        }
-    }
-
-    /// Text to display for the suggestion.
-    pub fn text(&self) -> &str {
-        match self {
-            HistoryInputSuggestion::Command { entry } => entry.command.as_str(),
-        }
-    }
-
-    /// Which type of detail panel to show for this suggestion, if any.
-    fn details(&self) -> Option<DetailContent> {
-        match self {
-            HistoryInputSuggestion::Command { entry } => {
-                entry.has_metadata().then(|| ((*entry).clone()).into())
-            }
-        }
-    }
-
-    pub fn cmp(
-        &self,
-        other: &Self,
-        current_session_id: Option<SessionId>,
-        all_live_session_ids: &HashSet<SessionId>,
-    ) -> Ordering {
-        let ordering = self
-            .history_order(current_session_id, all_live_session_ids)
-            .cmp(&other.history_order(current_session_id, all_live_session_ids));
-        if ordering == Ordering::Equal {
-            self.start_time().cmp(&other.start_time())
-        } else {
-            ordering
-        }
-    }
-
-    pub fn history_order(
-        &self,
-        current_session_id: Option<SessionId>,
-        _all_live_session_ids: &HashSet<SessionId>,
-    ) -> HistoryOrder {
-        match self {
-            HistoryInputSuggestion::Command { entry } => {
-                // Restored blocks are always treated as CurrentSession
-                if entry.is_for_restored_block {
-                    return HistoryOrder::CurrentSession;
-                }
-                // Check if this entry belongs to the current session
-                if let (Some(entry_session_id), Some(current_session_id)) =
-                    (entry.session_id, current_session_id)
-                {
-                    if entry_session_id == current_session_id {
-                        return HistoryOrder::CurrentSession;
-                    }
-                }
-                // Other live session, or past session
-                HistoryOrder::DifferentSession
-            }
-        }
+/// Orders history entries for the up-arrow history: entries from other sessions first, then the
+/// current session's, each group sorted by the time the entry was created.
+pub(crate) fn cmp_history_entries(
+    a: &HistoryEntry,
+    b: &HistoryEntry,
+    current_session_id: Option<SessionId>,
+) -> Ordering {
+    let ordering = history_order(a, current_session_id).cmp(&history_order(b, current_session_id));
+    if ordering == Ordering::Equal {
+        a.start_ts
+            .unwrap_or_default()
+            .cmp(&b.start_ts.unwrap_or_default())
+    } else {
+        ordering
     }
 }
 

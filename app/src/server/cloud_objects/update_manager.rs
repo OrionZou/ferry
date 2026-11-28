@@ -869,17 +869,6 @@ impl UpdateManager {
                         ctx,
                     ));
                 }
-                // AI-only object types are no longer supported; anything the server still
-                // sends for them is ignored.
-                GenericStringObjectFormat::Json(
-                    JsonObjectType::AIFact
-                    | JsonObjectType::MCPServer
-                    | JsonObjectType::AIExecutionProfile
-                    | JsonObjectType::TemplatableMCPServer
-                    | JsonObjectType::CloudEnvironment
-                    | JsonObjectType::ScheduledAmbientAgent
-                    | JsonObjectType::CloudAgentConfig,
-                ) => {}
             }
         }
 
@@ -1634,15 +1623,7 @@ impl UpdateManager {
                 }
             }
             // folders and preferences are last-write-wins, no need to do anything here
-            ServerCloudObject::Folder(_)
-            | ServerCloudObject::Preference(_)
-            | ServerCloudObject::AIExecutionProfile(_)
-            | ServerCloudObject::AIFact(_)
-            | ServerCloudObject::MCPServer(_)
-            | ServerCloudObject::TemplatableMCPServer(_)
-            | ServerCloudObject::AmbientAgentEnvironment(_)
-            | ServerCloudObject::ScheduledAmbientAgent(_)
-            | ServerCloudObject::CloudAgentConfig(_) => {}
+            ServerCloudObject::Folder(_) | ServerCloudObject::Preference(_) => {}
         }
     }
 
@@ -1729,8 +1710,6 @@ impl UpdateManager {
             let new_notebook = CloudNotebookModel {
                 title: notebook.model().title.to_owned(),
                 data: data.to_string(),
-                ai_document_id: notebook.model().ai_document_id,
-                conversation_id: notebook.model().conversation_id.clone(),
             };
             self.update_object(new_notebook, notebook_id, revision, ctx);
         } else {
@@ -1750,8 +1729,6 @@ impl UpdateManager {
             let new_notebook = CloudNotebookModel {
                 title: title.to_string(),
                 data: notebook.model().data.to_owned(),
-                ai_document_id: notebook.model().ai_document_id,
-                conversation_id: notebook.model().conversation_id.clone(),
             };
             self.update_object(new_notebook, notebook_id, revision, ctx);
         } else {

@@ -15,9 +15,8 @@ use commands::{
     run_tab_command, run_theme_command, run_window_command,
 };
 use completions::generate_completions_to_stdout;
+pub use output::OutputFormat;
 use output::write_control_error;
-
-use crate::agent::OutputFormat;
 
 /// Hidden flag used by the channel-specific Warp app binary to enter `warpctrl` mode.
 pub const CONTROL_MODE_FLAG: &str = "--warpctrl";
@@ -65,7 +64,7 @@ impl ControlArgs {
 
     /// Parse Warp Control arguments only when the wrapper-injected mode flag is present.
     ///
-    /// Startup calls this before the normal Warp/Oz parser. Arguments through
+    /// Startup calls this before the normal Warp parser. Arguments through
     /// `--warpctrl` are removed, and the remaining arguments are parsed as if
     /// the standalone command name were `warpctrl`.
     pub fn from_control_mode_env() -> Option<Self> {

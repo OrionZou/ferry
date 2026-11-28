@@ -17,8 +17,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use settings_value::SettingsValue;
 pub use view::{
-    DetailsRenderConfig, InlineMenuAction, InlineMenuClickBehavior, InlineMenuEvent,
-    InlineMenuHeaderConfig, InlineMenuRowAction, InlineMenuView, QueryResultRendererExt,
+    InlineMenuAction, InlineMenuClickBehavior, InlineMenuEvent, InlineMenuHeaderConfig,
+    InlineMenuRowAction, InlineMenuView, QueryResultRendererExt,
 };
 
 use super::InputSuggestionsMode;

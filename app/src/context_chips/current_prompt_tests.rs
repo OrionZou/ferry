@@ -381,7 +381,7 @@ fn test_invalidating_command_count_unaffected_for_chips_without_invalidate_on_co
 }
 
 #[test]
-fn test_disabling_chips() {
+fn test_chips_keep_running_when_honoring_ps1() {
     App::test((), |mut app| async move {
         let session_id = SessionId::from(123);
         app.add_singleton_model(|_| {
@@ -430,7 +430,7 @@ fn test_disabling_chips() {
         });
         let current_prompt = app.add_model(move |ctx| CurrentPrompt::new(sessions, ctx));
 
-        // Context chips can only be disabled in Classic mode.
+        // Classic mode is the only input type in which the PS1 can be honored.
         app.update(|ctx| {
             crate::settings::InputSettings::handle(ctx).update(ctx, |settings, ctx| {
                 let _ = settings
@@ -458,7 +458,8 @@ fn test_disabling_chips() {
         // twice due to how periodically-refreshing chips are implemented.
         assert!(!executor.commands.lock().is_empty());
 
-        // If PS1 is enabled, the command should not run.
+        // Chips are run regardless of the prompt (e.g. for tab metadata), so if PS1 is enabled,
+        // the command should still run.
         app.update(|ctx| {
             SessionSettings::handle(ctx).update(ctx, |settings, ctx| {
                 let _ = settings.honor_ps1.set_value(true, ctx);
@@ -468,16 +469,19 @@ fn test_disabling_chips() {
         // CurrentPrompt model has processed the change.
         executor.clear();
 
-        current_prompt.update(&mut app, |current_prompt, ctx| {
-            // Ensure that, if the model were going to run generators, it had a chance to.
-            current_prompt.update_states_with_new_context(ctx);
-            // There may be some shell generators still pending in the background, which won't be
-            // directly cancelled. Instead of asserting that no commands run, assert that the
-            // CurrentPrompt model is not still trying to run generators.
-            assert!(!current_prompt.are_any_generators_running());
-        });
+        current_prompt
+            .update(&mut app, |current_prompt, ctx| {
+                // Ensure that the model has a chance to run generators.
+                current_prompt.update_states_with_new_context(ctx);
+                assert!(current_prompt.are_any_generators_running());
+                current_prompt.await_generators(ctx)
+            })
+            .await;
 
-        // If context chips are re-enabled, generator commands should start running again.
+        assert!(!executor.commands.lock().is_empty());
+        executor.clear();
+
+        // Switching back to the Warp prompt restarts the generators as well.
         app.update(|ctx| {
             SessionSettings::handle(ctx).update(ctx, |settings, ctx| {
                 let _ = settings.honor_ps1.set_value(false, ctx);

@@ -102,26 +102,6 @@ impl PhenomenonStyle {
         ColorU::from_u32(PHENOMENON_MODAL_CLOSE_BUTTON_HOVER)
     }
 
-    pub fn tinted_surface() -> Fill {
-        Fill::Solid(Self::background()).blend(&Fill::Solid(Self::blue()).with_opacity(50))
-    }
-
-    pub fn surface_border() -> ColorU {
-        Self::blue()
-    }
-
-    pub fn primary_button_background(hovered: bool) -> Fill {
-        Fill::Solid(if hovered {
-            Self::blue()
-        } else {
-            Self::accent()
-        })
-    }
-
-    pub fn primary_button_text() -> ColorU {
-        Self::foreground()
-    }
-
     pub fn modal_button_background_fill(hovered: bool) -> Fill {
         if hovered {
             Fill::Solid(Self::modal_button_background())
@@ -129,10 +109,6 @@ impl PhenomenonStyle {
         } else {
             Fill::Solid(Self::modal_button_background())
         }
-    }
-
-    pub fn segmented_control_background() -> Fill {
-        Fill::Solid(Self::foreground()).with_opacity(8)
     }
 
     pub fn selected_chip_background() -> Fill {

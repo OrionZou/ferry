@@ -232,9 +232,6 @@ pub struct Block {
     /// track the count of discarded newlines here in order to correct the row number.
     leading_linefeeds_ignored: usize,
 
-    /// Only set on restored blocks. Indicates whether the block was local or from a remote session.
-    restored_block_was_local: Option<bool>,
-
     visible_bootstrap_block_event_sent: bool,
 }
 
@@ -782,7 +779,6 @@ impl Block {
             has_received_user_input: false,
             hidden: false,
             leading_linefeeds_ignored: 0,
-            restored_block_was_local: None,
             visible_bootstrap_block_event_sent: false,
         }
     }
@@ -793,18 +789,6 @@ impl Block {
 
     pub fn size(&self) -> SizeInfo {
         self.size
-    }
-
-    pub fn set_restored_block_was_local(&mut self, was_local: bool) {
-        debug_assert!(
-            self.bootstrap_stage == BootstrapStage::RestoreBlocks,
-            "set_restored_block_was_local should only be called for restored blocks"
-        );
-        self.restored_block_was_local = Some(was_local);
-    }
-
-    pub fn restored_block_was_local(&self) -> Option<bool> {
-        self.restored_block_was_local
     }
 
     pub(super) fn receiving_chars_for_prompt(&self) -> Option<ansi::PromptKind> {
@@ -1196,7 +1180,6 @@ impl Block {
                 block_index: self.block_index,
                 block_id: self.id.clone(),
                 session_id: self.session_id,
-                restored_block_was_local: self.restored_block_was_local,
             }));
     }
 

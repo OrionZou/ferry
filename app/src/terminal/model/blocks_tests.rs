@@ -642,7 +642,7 @@ pub fn test_restore_completed_blocks() {
 }
 
 #[test]
-pub fn test_restore_blocks_with_local_status() {
+pub fn test_restore_blocks_ignores_persisted_local_status() {
     let (events_tx, events_rx) = async_channel::unbounded();
     let channel_event_proxy = ChannelEventListener::builder_for_test()
         .with_terminal_events_tx(events_tx)
@@ -673,11 +673,6 @@ pub fn test_restore_blocks_with_local_status() {
 
     // We should have 3 restored blocks plus the WarpInput block
     assert_eq!(block_list.blocks.len(), 4);
-
-    // Check that the local status was preserved
-    assert_eq!(block_list.blocks[0].restored_block_was_local(), Some(true));
-    assert_eq!(block_list.blocks[1].restored_block_was_local(), Some(false));
-    assert_eq!(block_list.blocks[2].restored_block_was_local(), None);
 
     // Ensure the event stream is populated correctly
     let mut block_completed_events = Vec::new();

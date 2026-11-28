@@ -77,27 +77,15 @@ pub fn should_render_prompt_on_same_line(
     terminal_model: &TerminalModel,
     app: &AppContext,
 ) -> bool {
-    // We render the prompt on the same line, in the input editor, if:
-    // 1. The user is using a custom prompt (PS1)
-    // 2. The user has the same line prompt setting enabled for their Warp prompt.
+    // We render the prompt on the same line, in the input editor, if the user is using a custom
+    // prompt (PS1).
 
     // If universal developer input is enabled, ignore PS1 rendering logic
     if is_universal_developer_input {
         return false;
     }
 
-    let should_render_ps1 = should_render_ps1_prompt(terminal_model, app);
-
-    if FeatureFlag::AgentView.is_enabled() {
-        should_render_ps1
-    } else {
-        let session_settings = SessionSettings::as_ref(app);
-        should_render_ps1
-            || session_settings
-                .saved_prompt
-                .value()
-                .same_line_prompt_enabled()
-    }
+    should_render_ps1_prompt(terminal_model, app)
 }
 
 pub(in crate::terminal) struct PromptAndPadding {

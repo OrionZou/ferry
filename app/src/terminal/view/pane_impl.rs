@@ -89,9 +89,7 @@ impl TerminalView {
         let new_pane_title = self.terminal_title.clone();
         self.pane_configuration.update(ctx, |pane_config, ctx| {
             pane_config.set_title(new_pane_title, ctx);
-            if FeatureFlag::AgentView.is_enabled() {
-                pane_config.refresh_pane_header_overflow_menu_items(ctx);
-            }
+            pane_config.refresh_pane_header_overflow_menu_items(ctx);
             pane_config.notify_header_content_changed(ctx);
         });
         self.update_pane_shareable_object(ctx);
@@ -99,11 +97,6 @@ impl TerminalView {
 
     /// Returns the shareable object for this pane, if any.
     fn shareable_object(&self, ctx: &ViewContext<Self>) -> Option<ShareableObject> {
-        // Only set shareable object if CloudConversations feature is enabled
-        if !FeatureFlag::CloudConversations.is_enabled() {
-            return None;
-        }
-
         // If we're in a shared session, that is what can be shared.
         let shared_session = self.shared_session.as_ref()?;
         Some(ShareableObject::Session {
@@ -115,10 +108,6 @@ impl TerminalView {
 
     /// Updates the pane header's shareable object.
     pub(super) fn update_pane_shareable_object(&mut self, ctx: &mut ViewContext<Self>) {
-        if !FeatureFlag::AgentView.is_enabled() {
-            return;
-        }
-
         let shareable_object = self.shareable_object(ctx);
         self.pane_configuration.update(ctx, |pane_config, ctx| {
             pane_config.set_shareable_object(shareable_object, ctx);
@@ -382,9 +371,7 @@ impl BackingView for TerminalView {
             .lock()
             .shared_session_status()
             .is_sharer_or_viewer();
-        is_shared
-            || FeatureFlag::ContextWindowUsageV2.is_enabled()
-                && self.split_pane_state(app).is_in_split_pane()
+        is_shared || self.split_pane_state(app).is_in_split_pane()
     }
 
     fn render_header_content(

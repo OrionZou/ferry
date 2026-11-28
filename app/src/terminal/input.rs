@@ -11,7 +11,6 @@ pub mod slash_commands;
 mod suggestions_mode_menu;
 pub mod suggestions_mode_model;
 mod terminal;
-mod universal;
 
 use std::any::Any;
 use std::borrow::Cow;
@@ -77,7 +76,6 @@ use warpui::{
 
 use self::decorations::InputBackgroundJobOptions;
 use super::alias::is_expandable_alias;
-use super::block_list_viewport::InputMode;
 use super::event::{BlockCompletedEvent, BlockType, UserBlockCompleted};
 #[cfg(feature = "local_fs")]
 use super::history::autosuggestions::commands_run_after_same_command;
@@ -94,7 +92,7 @@ use super::safe_mode_settings::{
     get_secret_obfuscation_mode, SafeModeSettings, SafeModeSettingsChangedEvent,
 };
 use super::session_settings::{SessionSettings, SessionSettingsChangedEvent};
-use super::settings::{SpacingMode, TerminalSettings, TerminalSettingsChangedEvent};
+use super::settings::{TerminalSettings, TerminalSettingsChangedEvent};
 use super::shared_session::presence_manager::PresenceManager;
 use super::shared_session::viewer::history_model::SharedSessionHistoryModel;
 use super::shared_session::SharedSessionStatus;
@@ -127,8 +125,7 @@ use crate::editor::{
 use crate::env_vars::EnvVarCollectionExt;
 use crate::features::FeatureFlag;
 use crate::input_suggestions::{
-    Event as InputSuggestionsEvent, HistoryInputSuggestion, InputSuggestions,
-    TabCompletionsPreselectOption,
+    Event as InputSuggestionsEvent, InputSuggestions, TabCompletionsPreselectOption,
 };
 use crate::pane_group::focus_state::PaneFocusHandle;
 use crate::pane_group::PaneGroupAction;
@@ -245,7 +242,6 @@ const COMPLETIONS_START_OF_REPLACEMENT_SPAN_POSITION_ID: &str =
 const HISTORY_DETAILS_VIEW_WIDTH_REQUIREMENT: f32 = 1100.;
 
 const MIN_BUFFER_LEN_TO_SHOW_COMPLETIONS_WHILE_TYPING: usize = 2;
-const VIM_STATUS_BAR_BOTTOM_PADDING: f32 = 20.;
 
 const DYNAMIC_ENUM_GENERATE_MESSAGE: &str = "Run the following command to generate variants:";
 const DYNAMIC_ENUM_RUN_MESSAGE: &str = "Run command";
@@ -594,7 +590,8 @@ pub enum Event {
     },
     Copy,
     UnhandledModifierKeyOnEditor(Arc<String>),
-    ClearSelectionsWhenShellMode,
+    /// The terminal view should focus the input box (the editor was clicked).
+    FocusInputBox,
     InputStateChanged(InputState),
     Escape,
     /// note: Terminal Inputs should only emit the variant
@@ -4620,7 +4617,7 @@ impl Input {
                 ctx.emit(Event::UnhandledModifierKeyOnEditor(keystroke.clone()))
             }
             EditorEvent::ClearParentSelections => {
-                ctx.emit(Event::ClearSelectionsWhenShellMode);
+                ctx.emit(Event::FocusInputBox);
             }
             EditorEvent::HideXRay => {
                 self.hide_x_ray(ctx);
@@ -4895,19 +4892,13 @@ impl Input {
 
     /// Returns the shell command history for the active session, in order from oldest to most
     /// recent.
-    fn command_history<'a>(
-        &'a self,
-        ctx: &'a ViewContext<Self>,
-    ) -> Vec<HistoryInputSuggestion<'a>> {
+    fn command_history<'a>(&'a self, ctx: &'a ViewContext<Self>) -> Vec<&'a HistoryEntry> {
         History::as_ref(ctx).up_arrow_suggestions(self.active_block_session_id(), ctx)
     }
 
     /// Returns a collection of history entries that are shell commands from
     /// the shared session (run on the sharer's machine).
-    fn shared_session_history<'b>(
-        &'b self,
-        ctx: &'b ViewContext<Self>,
-    ) -> Vec<HistoryInputSuggestion<'b>> {
+    fn shared_session_history<'b>(&'b self, ctx: &'b ViewContext<Self>) -> Vec<&'b HistoryEntry> {
         let Some(history_model) = self
             .shared_session_input_state
             .as_ref()
@@ -4916,13 +4907,8 @@ impl Input {
             return Vec::new();
         };
 
-        let commands = history_model
-            .as_ref(ctx)
-            .entries()
-            .map(|entry| HistoryInputSuggestion::Command { entry })
-            .collect();
         // TODO: append viewer's local shell history
-        commands
+        history_model.as_ref(ctx).entries().collect()
     }
 
     fn update_last_word_insertion_state(&mut self) {
@@ -6190,9 +6176,8 @@ impl Input {
     }
 
     /// Inserts the given text into the input buffer. Note that this requires a TerminalModel lock
-    /// because we clear all active selections when inserting text into the editor (unless
-    /// `FeatureFlag::AgentView` is enabled)! Any upstream caller should NOT be holding a lock on
-    /// the TerminalModel when calling this method, to avoid a deadlock.
+    /// when the edit is user-typed, to mark the input as dirty! Any upstream caller should NOT be
+    /// holding a lock on the TerminalModel when calling this method, to avoid a deadlock.
     fn insert_internal(
         &mut self,
         text: &str,
@@ -6202,13 +6187,6 @@ impl Input {
         if matches!(edit_origin, EditOrigin::UserTyped) {
             self.model.lock().set_is_input_dirty(true);
         }
-        // Clear any active text selections in the blocklist when inserting new text. Note that the
-        // TerminalModel lock is instantly dropped after this expression, since it's stored in a
-        // temporary variable.
-        if !FeatureFlag::AgentView.is_enabled() {
-            self.model.lock().block_list_mut().clear_selection();
-        }
-
         ctx.focus(&self.editor);
         self.editor.update(ctx, |editor, ctx| match edit_origin {
             EditOrigin::UserTyped => editor.user_insert(text, ctx),
@@ -6680,12 +6658,7 @@ impl Input {
         })
     }
 
-    fn render_input_box(
-        &self,
-        show_vim_status: bool,
-        appearance: &Appearance,
-        app: &AppContext,
-    ) -> Box<dyn Element> {
+    fn render_input_box(&self, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
         // Set editor height to be half of the terminal view height
         let editor_height = self.size_info(app).pane_height_px() / 2.0.into_pixels();
 
@@ -6701,25 +6674,8 @@ impl Input {
         let terminal_settings = TerminalSettings::as_ref(app);
         let terminal_spacing =
             terminal_settings.terminal_input_spacing(appearance.line_height_ratio(), app);
-        let mut bottom_padding = terminal_spacing.editor_bottom_padding;
-
-        // When `FeatureFlag::AgentView` is enabled, always render with UDI-style spacing values,
-        // regardless of the prompt setting.
-        let is_udi_style_spacing =
-            self.should_show_universal_developer_input(app) || FeatureFlag::AgentView.is_enabled();
-
-        let is_compact_mode =
-            matches!(terminal_settings.spacing_mode.value(), SpacingMode::Compact)
-                && !is_udi_style_spacing;
-
-        // In compact mode, allocate some extra padding for the Vim status bar.
-        if is_compact_mode && show_vim_status {
-            bottom_padding = VIM_STATUS_BAR_BOTTOM_PADDING;
-        }
-
-        if is_udi_style_spacing {
-            bottom_padding = terminal_spacing.editor_bottom_padding - 4.;
-        }
+        // Always render with UDI-style spacing values, regardless of the prompt setting.
+        let bottom_padding = terminal_spacing.editor_bottom_padding - 4.;
 
         let input_box = Container::new(
             ConstrainedBox::new(Clipped::new(ChildView::new(&self.editor).finish()).finish())
@@ -6820,15 +6776,6 @@ impl Input {
 
     pub fn should_show_universal_developer_input(&self, app: &AppContext) -> bool {
         InputSettings::as_ref(app).is_universal_developer_input_enabled(app)
-    }
-
-    /// Returns whether the input box is currently pinned to the top of the screen.
-    fn is_input_at_top(&self, model: &TerminalModel, ctx: &AppContext) -> bool {
-        match InputModeSettings::as_ref(ctx).input_mode.value() {
-            InputMode::PinnedToBottom => false,
-            InputMode::PinnedToTop => true,
-            InputMode::Waterfall => model.is_block_list_empty(),
-        }
     }
 }
 
@@ -6997,16 +6944,10 @@ impl View for Input {
     }
 
     fn render(&self, app: &AppContext) -> Box<dyn Element> {
-        if FeatureFlag::AgentView.is_enabled() {
-            if should_render_ps1_prompt(&self.model.lock(), app) {
-                self.render_classic_input(app)
-            } else {
-                self.render_terminal_input(app)
-            }
-        } else if self.should_show_universal_developer_input(app) {
-            self.render_universal_developer_input(app)
-        } else {
+        if should_render_ps1_prompt(&self.model.lock(), app) {
             self.render_classic_input(app)
+        } else {
+            self.render_terminal_input(app)
         }
     }
 }

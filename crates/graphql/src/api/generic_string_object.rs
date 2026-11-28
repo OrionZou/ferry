@@ -18,6 +18,8 @@ pub enum GenericStringObjectFormat {
     JsonPreference,
     #[cynic(rename = "JsonWorkflowEnum")]
     JsonWorkflowEnum,
+    // The formats from here to `JsonScheduledAmbientAgent` are not used by this client; cynic
+    // requires every schema variant to be listed. They are skipped like unknown formats.
     #[cynic(rename = "JsonAIFact")]
     JsonAIFact,
     #[cynic(rename = "JsonMCPServer")]
