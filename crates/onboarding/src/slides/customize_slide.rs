@@ -96,7 +96,7 @@ impl CustomizeUISlide {
     fn render_header(&self, appearance: &Appearance) -> Box<dyn Element> {
         let title = appearance
             .ui_builder()
-            .paragraph("Customize your Warp")
+            .paragraph(i18n::tr("Customize your Warp"))
             .with_style(UiComponentStyles {
                 font_size: Some(36.),
                 font_weight: Some(Weight::Medium),
@@ -106,7 +106,7 @@ impl CustomizeUISlide {
             .finish();
 
         let subtitle = FormattedTextElement::from_str(
-            "Tailor your features and UI to your working style.",
+            i18n::tr("Tailor your features and UI to your working style."),
             appearance.ui_font_family(),
             16.,
         )
@@ -165,11 +165,11 @@ impl CustomizeUISlide {
         render_toggle_card(
             appearance,
             ToggleCardSpec {
-                title: "Tab styling",
+                title: i18n::tr("Tab styling"),
                 is_expanded: is_selected,
                 is_left_selected: ui.use_vertical_tabs,
-                left_label: "Vertical",
-                right_label: "Horizontal",
+                left_label: i18n::tr("Vertical"),
+                right_label: i18n::tr("Horizontal"),
                 card_mouse_state: self.tab_styling_mouse_state.clone(),
                 on_expand: Box::new(|ctx, _, _| {
                     ctx.dispatch_typed_action(CustomizeSlideAction::SelectSettingCard {
@@ -202,11 +202,11 @@ impl CustomizeUISlide {
         render_toggle_card(
             appearance,
             ToggleCardSpec {
-                title: "Code review",
+                title: i18n::tr("Code review"),
                 is_expanded: is_selected,
                 is_left_selected: ui.show_code_review_button,
-                left_label: "Enabled",
-                right_label: "Disabled",
+                left_label: i18n::tr("Enabled"),
+                right_label: i18n::tr("Disabled"),
                 card_mouse_state: self.code_review_mouse_state.clone(),
                 on_expand: Box::new(|ctx, _, _| {
                     ctx.dispatch_typed_action(CustomizeSlideAction::SelectSettingCard {
@@ -235,7 +235,7 @@ impl CustomizeUISlide {
         let back_button = self.back_button.render(
             appearance,
             button::Params {
-                content: button::Content::Label("Back".into()),
+                content: button::Content::Label(i18n::tr("Back").into()),
                 theme: &button::themes::Naked,
                 options: button::Options {
                     on_click: Some(Box::new(|ctx, _app, _pos| {
@@ -250,7 +250,7 @@ impl CustomizeUISlide {
         let next_button = self.next_button.render(
             appearance,
             button::Params {
-                content: button::Content::Label("Next".into()),
+                content: button::Content::Label(i18n::tr_ctx("onboarding", "Next").into()),
                 theme: &button::themes::Primary,
                 options: button::Options {
                     keystroke: Some(enter),

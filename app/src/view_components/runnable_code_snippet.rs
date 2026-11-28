@@ -84,7 +84,7 @@ pub fn render_runnable_code_snippet(
     let copy_button = render_button(
         appearance,
         Icon::Copy,
-        "Copy",
+        i18n::tr("Copy"),
         mouse_handles.copy_button,
         code_snippet.to_owned(),
         on_copy,
@@ -93,7 +93,7 @@ pub fn render_runnable_code_snippet(
     let run_button = render_button(
         appearance,
         Icon::TerminalInput,
-        "Run in terminal",
+        i18n::tr("Run in terminal"),
         mouse_handles.run_button,
         code_snippet.to_owned(),
         on_execute,

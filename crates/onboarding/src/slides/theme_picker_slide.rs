@@ -119,7 +119,7 @@ impl ThemePickerSlide {
         self.theme_options
             .get(index)
             .and_then(|option| option.theme.name())
-            .unwrap_or_else(|| format!("Theme {}", index + 1))
+            .unwrap_or_else(|| i18n::tr!("Theme {index}", index = index + 1))
     }
 
     fn render_theme_picker_content(
@@ -174,7 +174,7 @@ impl ThemePickerSlide {
     fn render_header_text(&self, appearance: &Appearance) -> Box<dyn Element> {
         let title = appearance
             .ui_builder()
-            .paragraph("Choose a theme")
+            .paragraph(i18n::tr("Choose a theme"))
             .with_style(UiComponentStyles {
                 font_size: Some(36.),
                 font_weight: Some(Weight::Medium),
@@ -184,7 +184,7 @@ impl ThemePickerSlide {
             .finish();
 
         let subtitle = FormattedTextElement::from_str(
-            "Click or use arrow keys to select, Enter to confirm.",
+            i18n::tr("Click or use arrow keys to select, Enter to confirm."),
             appearance.ui_font_family(),
             16.,
         )
@@ -241,7 +241,7 @@ impl ThemePickerSlide {
         let back_button = self.back_button.render(
             appearance,
             button::Params {
-                content: button::Content::Label("Back".into()),
+                content: button::Content::Label(i18n::tr("Back").into()),
                 theme: &button::themes::Naked,
                 options: button::Options {
                     on_click: Some(Box::new(|ctx, _app, _pos| {
@@ -252,7 +252,7 @@ impl ThemePickerSlide {
             },
         );
 
-        let next_label = "Get Warping";
+        let next_label = i18n::tr("Get Warping");
 
         let enter = Keystroke::parse("enter").unwrap_or_default();
         let next_button = self.next_button.render(
@@ -473,7 +473,7 @@ impl ThemePickerSlide {
             .finish();
 
         let label = Text::new(
-            "Sync light/dark theme with OS",
+            i18n::tr("Sync light/dark theme with OS"),
             appearance.ui_font_family(),
             14.0,
         )
@@ -517,7 +517,9 @@ impl ThemePickerSlide {
         let privacy_line = Flex::row()
             .with_child(
                 ui_builder
-                    .span("If you'd like to opt out of analytics, you can adjust your ")
+                    .span(i18n::tr(
+                        "If you'd like to opt out of analytics, you can adjust your ",
+                    ))
                     .with_style(disclaimer_styles)
                     .build()
                     .finish(),
@@ -525,7 +527,7 @@ impl ThemePickerSlide {
             .with_child(
                 ui_builder
                     .link(
-                        "Privacy Settings".into(),
+                        i18n::tr("Privacy Settings").into(),
                         None,
                         Some(Box::new(|ctx| {
                             ctx.dispatch_typed_action(
@@ -544,7 +546,7 @@ impl ThemePickerSlide {
         let tos_line = Flex::row()
             .with_child(
                 ui_builder
-                    .span("By continuing, you agree to Warp's ")
+                    .span(i18n::tr("By continuing, you agree to Warp's "))
                     .with_style(disclaimer_styles)
                     .build()
                     .finish(),
@@ -552,7 +554,7 @@ impl ThemePickerSlide {
             .with_child(
                 ui_builder
                     .link(
-                        "Terms of Service".into(),
+                        i18n::tr("Terms of Service").into(),
                         Some(TOS_URL.into()),
                         None,
                         self.tos_mouse_state.clone(),

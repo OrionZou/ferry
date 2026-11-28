@@ -59,7 +59,7 @@ impl ThemeCreatorModal {
 
         let theme_creator_modal = ctx.add_typed_action_view(|ctx| {
             Modal::new(
-                Some(THEME_CREATOR_MODAL_HEADER.to_string()),
+                Some(i18n::tr(THEME_CREATOR_MODAL_HEADER).to_string()),
                 theme_creator_body,
                 ctx,
             )

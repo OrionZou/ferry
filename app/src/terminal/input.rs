@@ -446,8 +446,8 @@ impl InputSuggestionsMode {
     /// Returns the placeholder text for this mode, if it has a custom one.
     pub fn placeholder_text(&self) -> Option<&'static str> {
         match self {
-            InputSuggestionsMode::SlashCommands => Some("Search commands"),
-            InputSuggestionsMode::IndexedReposMenu => Some("Search indexed repos"),
+            InputSuggestionsMode::SlashCommands => Some(i18n::tr("Search commands")),
+            InputSuggestionsMode::IndexedReposMenu => Some(i18n::tr("Search indexed repos")),
             InputSuggestionsMode::HistoryUp { .. }
             | InputSuggestionsMode::CompletionSuggestions { .. }
             | InputSuggestionsMode::StaticWorkflowEnumSuggestions { .. }
@@ -2401,8 +2401,9 @@ impl Input {
                 let window_id = ctx.window_id();
                 ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
                     toast_stack.add_ephemeral_toast(
-                        DismissibleToast::error(format!(
-                            "Cannot run `{truncated_command}` (command already running)."
+                        DismissibleToast::error(i18n::tr!(
+                            "Cannot run `{command}` (command already running).",
+                            command = truncated_command
                         )),
                         window_id,
                         ctx,

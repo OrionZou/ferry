@@ -90,7 +90,10 @@ impl KeybindingsView {
 
         search_editor.update(ctx, |editor, ctx| {
             editor.clear_buffer_and_reset_undo_stack(ctx);
-            editor.set_placeholder_text(settings_view::keybindings::SEARCH_PLACEHOLDER, ctx);
+            editor.set_placeholder_text(
+                i18n::tr(settings_view::keybindings::SEARCH_PLACEHOLDER),
+                ctx,
+            );
         });
 
         let search_bar = {
@@ -346,7 +349,11 @@ impl KeybindingsView {
                         .build()
                         .finish(),
                 )
-                .with_child(self.render_text("To toggle this panel".into(), None, appearance))
+                .with_child(self.render_text(
+                    i18n::tr("To toggle this panel").into(),
+                    None,
+                    appearance,
+                ))
                 .with_cross_axis_alignment(CrossAxisAlignment::Center)
                 .finish();
 
@@ -383,11 +390,16 @@ impl KeybindingsView {
 
         Container::new(
             column
-                .with_child(self.render_text(
-                    "Go to settings > keyboard shortcuts to configure custom keybindings".into(),
-                    None,
-                    appearance,
-                ))
+                .with_child(
+                    self.render_text(
+                        i18n::tr(
+                            "Go to settings > keyboard shortcuts to configure custom keybindings",
+                        )
+                        .into(),
+                        None,
+                        appearance,
+                    ),
+                )
                 .with_child(settings_link)
                 .finish(),
         )
@@ -412,11 +424,11 @@ impl KeybindingsView {
             Flex::column().with_cross_axis_alignment(CrossAxisAlignment::Stretch);
 
         let title = match section {
-            KeybindingSection::Essentials => "Essentials",
-            KeybindingSection::Blocks => "Blocks",
-            KeybindingSection::InputEditor => "Input Editor",
-            KeybindingSection::Terminal => "Terminal",
-            KeybindingSection::Fundamentals => "Fundamentals",
+            KeybindingSection::Essentials => i18n::tr("Essentials"),
+            KeybindingSection::Blocks => i18n::tr("Blocks"),
+            KeybindingSection::InputEditor => i18n::tr("Input Editor"),
+            KeybindingSection::Terminal => i18n::tr("Terminal"),
+            KeybindingSection::Fundamentals => i18n::tr("Fundamentals"),
         };
 
         let mut section_header = self.render_text(

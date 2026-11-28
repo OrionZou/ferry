@@ -166,7 +166,7 @@ impl NodeVersionPopupView {
 
         col.add_child(
             Text::new(
-                "Install nvm to enable version switching",
+                i18n::tr("Install nvm to enable version switching"),
                 styles.ui_font_family,
                 styles.detail_font_size + 2.,
             )
@@ -178,7 +178,7 @@ impl NodeVersionPopupView {
         col.add_child(
             Container::new(
                 Text::new(
-                    "This menu helps you switch between Node.js versions — but it requires nvm to be installed.",
+                    i18n::tr("This menu helps you switch between Node.js versions — but it requires nvm to be installed."),
                     styles.ui_font_family,
                     styles.detail_font_size,
                 )
@@ -225,7 +225,7 @@ impl NodeVersionPopupView {
         // Heading
         col.add_child(
             Text::new(
-                "No node versions installed",
+                i18n::tr("No node versions installed"),
                 styles.ui_font_family,
                 styles.detail_font_size + 2.,
             )
@@ -238,7 +238,7 @@ impl NodeVersionPopupView {
         col.add_child(
             Container::new(
                 Text::new(
-                    "Try installing versions with nvm",
+                    i18n::tr("Try installing versions with nvm"),
                     styles.ui_font_family,
                     styles.detail_font_size,
                 )
@@ -269,10 +269,14 @@ impl NodeVersionPopupView {
 
         col.add_child(
             Container::new(
-                Text::new("Installed", styles.ui_font_family, styles.detail_font_size)
-                    .with_style(Properties::default())
-                    .with_color(styles.secondary_text_color)
-                    .finish(),
+                Text::new(
+                    i18n::tr("Installed"),
+                    styles.ui_font_family,
+                    styles.detail_font_size,
+                )
+                .with_style(Properties::default())
+                .with_color(styles.secondary_text_color)
+                .finish(),
             )
             .with_horizontal_padding(12.)
             .finish(),

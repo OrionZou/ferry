@@ -111,7 +111,7 @@ impl AvailableShell {
 
     pub fn short_name(&self) -> Cow<'_, str> {
         match self.state.as_ref() {
-            Config::SystemDefault => Cow::from("Default"),
+            Config::SystemDefault => Cow::from(i18n::tr("Default")),
             Config::KnownLocal(LocalConfig { command, .. })
             | Config::MSYS2(LocalConfig { command, .. }) => match command.as_str() {
                 "bash" => Cow::from("Bash"),
@@ -122,14 +122,14 @@ impl AvailableShell {
                 _ => Cow::from(command),
             },
             Config::Wsl { distro } => Cow::from(distro),
-            Config::Custom(_) => Cow::from("Custom"),
-            Config::DockerSandbox { .. } => Cow::from("Docker Sandbox"),
+            Config::Custom(_) => Cow::from(i18n::tr("Custom")),
+            Config::DockerSandbox { .. } => Cow::from(i18n::tr("Docker Sandbox")),
         }
     }
 
     pub fn details(&self) -> Cow<'_, str> {
         match self.state.as_ref() {
-            Config::SystemDefault => Cow::from("System default shell"),
+            Config::SystemDefault => Cow::from(i18n::tr("System default shell")),
             Config::KnownLocal(LocalConfig {
                 executable_path, ..
             })
@@ -139,8 +139,11 @@ impl AvailableShell {
             Config::Wsl { .. } => Cow::from("Windows Subsystem for Linux"),
             Config::Custom(LocalConfig {
                 executable_path, ..
-            }) => Cow::from(format!("Custom: {}", executable_path.display())),
-            Config::DockerSandbox { .. } => Cow::from("Docker Sandbox"),
+            }) => Cow::from(i18n::tr!(
+                "Custom: {path}",
+                path = executable_path.display()
+            )),
+            Config::DockerSandbox { .. } => Cow::from(i18n::tr("Docker Sandbox")),
         }
     }
 

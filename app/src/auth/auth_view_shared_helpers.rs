@@ -53,7 +53,7 @@ where
         ..Default::default()
     };
 
-    let text = "You are currently offline. An internet connection is required to use Warp for the first time.";
+    let text = i18n::tr("You are currently offline. An internet connection is required to use Warp for the first time.");
 
     let (button_color, button_variant) = action_button_color_and_variant(appearance);
     let button_styles = UiComponentStyles {
@@ -93,7 +93,7 @@ where
             Some(click_button_style),
             None,
         )
-        .with_centered_text_label("Learn more".into())
+        .with_centered_text_label(i18n::tr("Learn more").into())
         .build()
         .on_click(move |ctx, _, _| {
             ctx.dispatch_typed_action(action.clone());
@@ -167,9 +167,9 @@ where
         ..Default::default()
     };
 
-    let paragraph_1 = "All of Warp’s non-cloud features work offline.";
-    let paragraph_2 = "However, we require users to be online when using Warp for the first time in order to enable Warp's cloud features.";
-    let paragraph_3 = "We offer cloud features to all users, and so we need an internet connection to prevent abuse and associate cloud objects with users. If you opt to use Warp logged-out, a unique ID will be attached to an anonymous user account in order to support these features.";
+    let paragraph_1 = i18n::tr("All of Warp’s non-cloud features work offline.");
+    let paragraph_2 = i18n::tr("However, we require users to be online when using Warp for the first time in order to enable Warp's cloud features.");
+    let paragraph_3 = i18n::tr("We offer cloud features to all users, and so we need an internet connection to prevent abuse and associate cloud objects with users. If you opt to use Warp logged-out, a unique ID will be attached to an anonymous user account in order to support these features.");
 
     Container::new(
         Flex::column()
@@ -183,7 +183,7 @@ where
                 Container::new(
                     appearance
                         .ui_builder()
-                        .span("Using Warp Offline")
+                        .span(i18n::tr("Using Warp Offline"))
                         .with_style(header_styles)
                         .build()
                         .finish(),
@@ -230,7 +230,7 @@ where
             .with_child(render_close_overlay_button(
                 appearance,
                 appearance.ui_builder(),
-                "Dismiss".into(),
+                i18n::tr("Dismiss").into(),
                 mouse_state_handle,
                 action,
             ))
@@ -353,7 +353,7 @@ pub fn render_privacy_settings_overlay_body<A: Action + Clone + 'static>(
             .with_child(
                 Container::new(
                     ui_builder
-                        .span("Privacy Settings")
+                        .span(i18n::tr("Privacy Settings"))
                         .with_style(header_styles)
                         .build()
                         .finish(),
@@ -367,7 +367,7 @@ pub fn render_privacy_settings_overlay_body<A: Action + Clone + 'static>(
             .with_child(render_close_overlay_button(
                 appearance,
                 ui_builder,
-                "Done".into(),
+                i18n::tr("Done").into(),
                 handles.close_button_mouse.clone(),
                 actions.hide_overlay.clone(),
             ))
@@ -432,7 +432,8 @@ pub fn render_privacy_settings_toggles<A: Action + Clone + 'static>(
         .with_child(
             Shrinkable::new(
                 1.,
-                render_privacy_settings_section_header("Help improve Warp", appearance).finish(),
+                render_privacy_settings_section_header(i18n::tr("Help improve Warp"), appearance)
+                    .finish(),
             )
             .finish(),
         )
@@ -451,7 +452,8 @@ pub fn render_privacy_settings_toggles<A: Action + Clone + 'static>(
 
     let telemetry_description = render_description(
         appearance,
-        "High-level feature usage data helps Warp's product team prioritize the roadmap.".into(),
+        i18n::tr("High-level feature usage data helps Warp's product team prioritize the roadmap.")
+            .into(),
     );
 
     let telemetry_link = Flex::row()
@@ -459,7 +461,7 @@ pub fn render_privacy_settings_toggles<A: Action + Clone + 'static>(
             appearance
                 .ui_builder()
                 .link(
-                    "Learn more".into(),
+                    i18n::tr("Learn more").into(),
                     Some(PRIVACY_URL.into()),
                     None,
                     handles.telemetry_docs_mouse.clone(),
@@ -477,7 +479,8 @@ pub fn render_privacy_settings_toggles<A: Action + Clone + 'static>(
         .with_child(
             Shrinkable::new(
                 1.,
-                render_privacy_settings_section_header("Send crash reports", appearance).finish(),
+                render_privacy_settings_section_header(i18n::tr("Send crash reports"), appearance)
+                    .finish(),
             )
             .finish(),
         )
@@ -496,7 +499,7 @@ pub fn render_privacy_settings_toggles<A: Action + Clone + 'static>(
 
     let crash_reporting_description = render_description(
         appearance,
-        "Crash reporting helps Warp's engineering team understand stability and improve performance.".into(),
+        i18n::tr("Crash reporting helps Warp's engineering team understand stability and improve performance.").into(),
     );
 
     let mut col = Flex::column().with_cross_axis_alignment(CrossAxisAlignment::Stretch);

@@ -79,9 +79,9 @@ pub(super) fn new_state(
     // whether or not the branch already has an upstream — but the label
     // and icon flip to communicate the user-visible difference.
     let (push_label, push_icon) = if has_upstream {
-        ("Commit and push", Icon::ArrowUp)
+        (i18n::tr("Commit and push"), Icon::ArrowUp)
     } else {
-        ("Commit and publish", Icon::UploadCloud)
+        (i18n::tr("Commit and publish"), Icon::UploadCloud)
     };
     let message_editor = ctx.add_typed_action_view(|ctx| {
         let appearance = Appearance::as_ref(ctx);
@@ -100,7 +100,7 @@ pub(super) fn new_state(
         };
 
         let mut editor = EditorView::new(options, ctx);
-        editor.set_placeholder_text(PLACEHOLDER_TEXT, ctx);
+        editor.set_placeholder_text(i18n::tr(PLACEHOLDER_TEXT), ctx);
         editor
     });
 
@@ -109,7 +109,7 @@ pub(super) fn new_state(
     });
 
     let commit_button = ctx.add_typed_action_view(|_ctx| {
-        ActionButton::new("Commit", SecondaryTheme)
+        ActionButton::new(i18n::tr("Commit"), SecondaryTheme)
             .with_size(ButtonSize::XSmall)
             .with_height(32.)
             .with_icon(Icon::GitCommit)
@@ -133,7 +133,7 @@ pub(super) fn new_state(
 
     let commit_and_create_pr_button = if allow_create_pr {
         Some(ctx.add_typed_action_view(|_ctx| {
-            ActionButton::new("Commit and create PR", SecondaryTheme)
+            ActionButton::new(i18n::tr("Commit and create PR"), SecondaryTheme)
                 .with_size(ButtonSize::XSmall)
                 .with_height(32.)
                 .with_icon(Icon::Github)
@@ -213,7 +213,7 @@ pub(super) fn confirm_tooltip(state: &CommitState, app: &AppContext) -> Option<&
     // Only nudge for a missing message; an empty Changes box is self-evident,
     // and gating a tooltip on it would also flash during the open-time load.
     if has_committable_changes(state) && commit_message(state, app).is_none() {
-        return Some("Enter a commit message");
+        return Some(i18n::tr("Enter a commit message"));
     }
     None
 }
@@ -296,7 +296,7 @@ pub(super) fn start_confirm(me: &mut GitDialog, ctx: &mut ViewContext<GitDialog>
     let message_editor = state.message_editor.clone();
     let branch_name = me.branch_name().to_string();
 
-    me.set_loading(LOADING_LABEL, ctx);
+    me.set_loading(i18n::tr(LOADING_LABEL), ctx);
 
     // Lock the commit message editor while the async op is in flight.
     message_editor.update(ctx, |editor, ctx| {
@@ -329,9 +329,9 @@ pub(super) fn finish_commit_chain(
         Ok(Some(pr)) => show_pr_created_toast(pr, ctx),
         Ok(None) => {
             let msg = if matches!(intent, CommitChainMode::CommitOnly) {
-                "Changes successfully committed."
+                i18n::tr("Changes successfully committed.")
             } else {
-                "Changes committed and pushed."
+                i18n::tr("Changes committed and pushed.")
             };
             show_toast(msg, ctx);
         }
@@ -454,7 +454,7 @@ fn render_changes_section(state: &CommitState, appearance: &Appearance) -> Box<d
     let sub_color = theme.sub_text_color(theme.surface_1()).into_solid();
 
     let changes_label = Text::new(
-        "Changes",
+        i18n::tr("Changes"),
         appearance.ui_font_family(),
         appearance.ui_font_size(),
     )
@@ -462,7 +462,7 @@ fn render_changes_section(state: &CommitState, appearance: &Appearance) -> Box<d
     .finish();
 
     let include_label = Text::new(
-        "Include unstaged",
+        i18n::tr("Include unstaged"),
         appearance.ui_font_family(),
         appearance.ui_font_size(),
     )
@@ -516,7 +516,7 @@ fn render_message_editor(
     app: &AppContext,
 ) -> Box<dyn Element> {
     let label = Text::new(
-        "Commit message",
+        i18n::tr("Commit message"),
         appearance.ui_font_family(),
         appearance.ui_font_size(),
     )

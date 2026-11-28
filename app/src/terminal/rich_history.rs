@@ -40,7 +40,7 @@ pub fn render_rich_history(entry: &HistoryEntry, ctx: &AppContext) -> Box<dyn El
         flex_column.add_child(
             Container::new(render_row_with_icon_and_paragraph(
                 icon.into(),
-                format!("Exit code {}", exit_code.value()),
+                i18n::tr!("Exit code {code}", code = exit_code.value()),
                 appearance,
             ))
             .with_margin_top(DETAILS_PARAGRAPH_SPACING)
@@ -76,9 +76,9 @@ pub fn render_rich_history(entry: &HistoryEntry, ctx: &AppContext) -> Box<dyn El
         flex_column.add_child(
             Container::new(
                 ui_builder
-                    .paragraph(format!(
-                        "Finished in {}",
-                        human_readable_precise_duration((completed_ts).sub(start_ts))
+                    .paragraph(i18n::tr!(
+                        "Finished in {duration}",
+                        duration = human_readable_precise_duration((completed_ts).sub(start_ts))
                     ))
                     .build()
                     .finish(),
@@ -92,9 +92,9 @@ pub fn render_rich_history(entry: &HistoryEntry, ctx: &AppContext) -> Box<dyn El
         flex_column.add_child(
             Container::new(
                 ui_builder
-                    .paragraph(format!(
-                        "Last ran {}",
-                        format_approx_duration_from_now(start_ts)
+                    .paragraph(i18n::tr!(
+                        "Last ran {time}",
+                        time = format_approx_duration_from_now(start_ts)
                     ))
                     .build()
                     .finish(),

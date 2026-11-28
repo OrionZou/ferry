@@ -124,15 +124,17 @@ where
     match redaction {
         TooltipRedaction::RedactedSecret { secret_level } => {
             let theme = appearance.theme();
-            let title = "This won't be included in shared blocks.";
+            let title = i18n::tr("This won't be included in shared blocks.");
 
             // Generate the appropriate message based on secret level
             let secret_message = match secret_level {
                 Some(SecretLevel::Enterprise) => {
                     "Pattern matched your organization's secret redaction regex list."
                 }
-                Some(SecretLevel::User) => "Pattern matched your secret redaction regex list.",
-                None => "Pattern matched the secret redaction regex list.",
+                Some(SecretLevel::User) => {
+                    i18n::tr("Pattern matched your secret redaction regex list.")
+                }
+                None => i18n::tr("Pattern matched the secret redaction regex list."),
             };
 
             tooltip.add_child(

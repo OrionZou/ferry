@@ -48,7 +48,7 @@ impl OpenInWarpBannerState {
 fn file_title_text(openable_path: &OpenablePath) -> String {
     match openable_path.file_type {
         OpenableFileType::Markdown => {
-            "Did you know that Warp can directly display Markdown files?".to_string()
+            i18n::tr("Did you know that Warp can directly display Markdown files?").to_string()
         }
         OpenableFileType::Code | OpenableFileType::Text => {
             cfg_if::cfg_if! {
@@ -59,13 +59,16 @@ fn file_title_text(openable_path: &OpenablePath) -> String {
 
                     match language.as_ref().map(|language| language.display_name()) {
                         Some(display_name) => {
-                            format!("Did you know that Warp can directly edit {display_name} files?")
+                            i18n::tr!(
+                                "Did you know that Warp can directly edit {language} files?",
+                                language = display_name
+                            )
                         }
-                        None => "Did you know that Warp can directly edit code?".to_string(),
+                        None => i18n::tr("Did you know that Warp can directly edit code?").to_string(),
                     }
                 } else {
                     // The `languages` crate is not available on WASM, so use a fallback message.
-                    "Did you know that Warp can directly edit code?".to_string()
+                    i18n::tr("Did you know that Warp can directly edit code?").to_string()
                 }
             }
         }
@@ -78,8 +81,8 @@ pub fn render_open_in_warp_banner(
     appearance: &Appearance,
 ) -> Box<dyn Element> {
     let button_text = match state.target.file_type {
-        OpenableFileType::Markdown => "View in Warp",
-        OpenableFileType::Code | OpenableFileType::Text => "Edit in Warp",
+        OpenableFileType::Markdown => i18n::tr("View in Warp"),
+        OpenableFileType::Code | OpenableFileType::Text => i18n::tr("Edit in Warp"),
     };
 
     let open_button = InlineBannerTextButton {
@@ -98,7 +101,7 @@ pub fn render_open_in_warp_banner(
     };
 
     let learn_more_button = InlineBannerTextButton {
-        text: "Learn more".to_string(),
+        text: i18n::tr("Learn more").to_string(),
         text_color: appearance.theme().active_ui_text_color().into_solid(),
         button_state: InlineBannerButtonState {
             on_click_event: TerminalAction::OpenInWarpBanner(OpenInWarpBannerAction::LearnMore),

@@ -117,7 +117,7 @@ impl RenderableBlock for RenderableTaskList {
         self.placeholder
             .layout(&self.viewport_item, model, ctx, app, |block| {
                 placeholder::Options {
-                    text: "To-do list",
+                    text: i18n::tr("To-do list"),
                     block_style: match block {
                         BlockItem::TaskList {
                             indent_level,

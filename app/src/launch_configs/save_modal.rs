@@ -343,7 +343,7 @@ impl LaunchConfigSaveModal {
     ) -> Box<dyn Element> {
         self.save_modal_button(
             appearance,
-            SAVE_CONFIG_BUTTON_LABEL.to_owned(),
+            i18n::tr(SAVE_CONFIG_BUTTON_LABEL).to_owned(),
             self.mouse_states.save_button_state.clone(),
             disabled,
         )
@@ -357,7 +357,7 @@ impl LaunchConfigSaveModal {
     fn render_open_file_button(&self, appearance: &Appearance) -> Box<dyn Element> {
         self.save_modal_button(
             appearance,
-            OPEN_FILE_BUTTON_LABEL.to_owned(),
+            i18n::tr(OPEN_FILE_BUTTON_LABEL).to_owned(),
             self.mouse_states.open_file_button_state.clone(),
             false,
         )
@@ -440,7 +440,7 @@ impl LaunchConfigSaveModal {
                     1.0,
                     Align::new(
                         Text::new_inline(
-                            "Save Current Configuration",
+                            i18n::tr("Save Current Configuration"),
                             appearance.header_font_family(),
                             appearance.header_font_size(),
                         )
@@ -529,7 +529,7 @@ impl LaunchConfigSaveModal {
                 appearance
                     .ui_builder()
                     .link(
-                        "Link to Documentation".to_string(),
+                        i18n::tr("Link to Documentation").to_string(),
                         Some(
                             "https://docs.warp.dev/terminal/sessions/launch-configurations"
                                 .to_string(),
@@ -551,9 +551,9 @@ impl LaunchConfigSaveModal {
             SaveState::Success => header
                 .with_child(
                     self.render_formatted_text_line(appearance, vec![
-                        FormattedTextFragment::plain_text("Saved successfully to "),
+                        FormattedTextFragment::plain_text(i18n::tr("Saved successfully to ")),
                         FormattedTextFragment::inline_code(self.file_name.clone().unwrap_or_default()),
-                        FormattedTextFragment::plain_text(".")
+                        FormattedTextFragment::plain_text(i18n::tr_ctx("sentence end", "."))
                     ])
                     .with_padding_bottom(24.)
                     .finish(),
@@ -564,22 +564,23 @@ impl LaunchConfigSaveModal {
                     appearance,
                     match failure_type {
                         FailureType::FileAlreadyExists => {
-                            "Failed to save. A launch configuration with the same name already exists.".to_string()
+                            i18n::tr("Failed to save. A launch configuration with the same name already exists.").to_string()
                         }
-                        FailureType::Other => "An issue was encountered while saving.".to_string(),
+                        FailureType::Other => i18n::tr("An issue was encountered while saving.").to_string(),
                     },
                 )
                 .with_padding_bottom(24.)
                 .finish(),
             ),
             SaveState::NotSaved => {
-                let mut text = "This will save your current configuration of windows, tabs \
-                and panes to a file so you can easily open it again".to_string();
-                if self.open_modal_keybinding_str.is_empty() {
-                    text.push('.');
+                let text = if self.open_modal_keybinding_str.is_empty() {
+                    i18n::tr("This will save your current configuration of windows, tabs and panes to a file so you can easily open it again.").to_string()
                 } else {
-                    text.push_str(&format!(" with {}.", self.open_modal_keybinding_str));
-                }
+                    i18n::tr!(
+                        "This will save your current configuration of windows, tabs and panes to a file so you can easily open it again with {keybinding}.",
+                        keybinding = self.open_modal_keybinding_str
+                    )
+                };
                 header
                     .with_child(
                         self.render_formatted_text_line(appearance, vec![
@@ -588,9 +589,9 @@ impl LaunchConfigSaveModal {
                     )
                     .with_child(
                         self.render_formatted_text_line(appearance, vec![
-                            FormattedTextFragment::plain_text("\nThe YAML file is saved to "),
+                            FormattedTextFragment::plain_text(i18n::tr("\nThe YAML file is saved to ")),
                             FormattedTextFragment::inline_code(home_relative_path(&launch_configs_dir())),
-                            FormattedTextFragment::plain_text("."),
+                            FormattedTextFragment::plain_text(i18n::tr_ctx("sentence end", ".")),
                         ])
                         .with_padding_bottom(24.)
                         .finish(),

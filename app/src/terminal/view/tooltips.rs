@@ -57,7 +57,7 @@ fn open_in_warp_tooltip(
         None
     };
     Some(GridTooltipLink {
-        text: "Open in Warp".to_string(),
+        text: i18n::tr("Open in Warp").to_string(),
         action: TerminalAction::OpenCodeInWarp {
             path,
             layout: *EditorSettings::as_ref(app).open_file_layout.value(),
@@ -76,9 +76,9 @@ fn show_in_file_explorer_tooltip(
     mouse_state: MouseStateHandle,
 ) -> GridTooltipLink {
     let text = if cfg!(target_os = "macos") {
-        "Show in Finder"
+        i18n::tr("Show in Finder")
     } else {
-        "Show containing folder"
+        i18n::tr("Show containing folder")
     }
     .to_string();
     GridTooltipLink {
@@ -121,7 +121,7 @@ impl TerminalView {
 
                 if is_redacted {
                     links.push(GridTooltipLink {
-                        text: "Reveal secret".to_string(),
+                        text: i18n::tr("Reveal secret").to_string(),
                         action: TerminalAction::ToggleGridSecret {
                             handle,
                             show_secret: true,
@@ -131,7 +131,7 @@ impl TerminalView {
                     });
                 } else {
                     links.push(GridTooltipLink {
-                        text: "Hide secret".to_string(),
+                        text: i18n::tr("Hide secret").to_string(),
                         action: TerminalAction::ToggleGridSecret {
                             handle,
                             show_secret: false,
@@ -143,7 +143,7 @@ impl TerminalView {
             }
 
             links.push(GridTooltipLink {
-                text: "Copy secret".to_string(),
+                text: i18n::tr("Copy secret").to_string(),
                 action: TerminalAction::CopyGridSecret(handle),
                 mouse_state: self.mouse_states.copy_secrets_tooltip.clone(),
                 detail: None,
@@ -155,7 +155,7 @@ impl TerminalView {
             let mut open_in_warp = None;
             let mut show_in_file_explorer = None;
             let modifier = directly_open_link_keybinding_string();
-            let mut detail = Some(format!("[{modifier} Click]"));
+            let mut detail = Some(i18n::tr!("[{modifier} Click]", modifier = modifier));
             #[cfg(feature = "local_fs")]
             {
                 if let GridHighlightedLink::File(file_link) = link {

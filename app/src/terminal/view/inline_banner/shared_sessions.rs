@@ -32,10 +32,10 @@ fn render_inline_shared_session_banner(
     let today = Local::now();
     let is_today = datetime.year() == today.year() && datetime.ordinal() == today.ordinal();
     let day_str = if is_today {
-        String::from("Today")
+        String::from(i18n::tr("Today"))
     } else {
         // Formatted as "Month Day", e.g. "October 10".
-        datetime.format("%B %e").to_string()
+        datetime.format(i18n::tr("%B %e")).to_string()
     };
 
     // TODO: look into using the OS's locale to format the time according
@@ -98,7 +98,7 @@ pub fn render_inline_shared_session_started_banner(
     appearance: &Appearance,
 ) -> Box<dyn Element> {
     let label = if is_remote_control {
-        "Remote control active"
+        i18n::tr("Remote control active")
     } else {
         i18n::tr("Sharing started")
     };
@@ -111,7 +111,7 @@ pub fn render_inline_shared_session_ended_banner(
     appearance: &Appearance,
 ) -> Box<dyn Element> {
     let label = if is_remote_control {
-        "Remote control stopped"
+        i18n::tr("Remote control stopped")
     } else {
         i18n::tr("Sharing ended")
     };

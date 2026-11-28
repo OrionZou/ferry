@@ -155,7 +155,7 @@ impl ChangelogModel {
         if markdown_sections.is_empty() {
             markdown_sections.push(MarkdownSection {
                 title: ChangelogHeader::NewFeatures.to_string(),
-                markdown: "* No notable changes this release\n".to_owned(),
+                markdown: i18n::tr("* No notable changes this release\n").to_owned(),
             });
             if ChannelState::channel() == Channel::Dev {
                 markdown_sections[0].markdown.push_str("* *Don't forget to put changelog information in your PR description, if applicable!*\n");
@@ -165,7 +165,8 @@ impl ChangelogModel {
             .all(|section| section.markdown.is_empty())
         {
             // Add this to the "New features" section (markdown_sections[0])
-            "* No notable changes this release\n".clone_into(&mut markdown_sections[0].markdown);
+            i18n::tr("* No notable changes this release\n")
+                .clone_into(&mut markdown_sections[0].markdown);
             if ChannelState::channel() == Channel::Dev {
                 markdown_sections[0].markdown.push_str("* *Don't forget to put changelog information in your PR description, if applicable!*\n");
             }

@@ -88,11 +88,11 @@ impl GridHighlightedLink {
                     .map(|path| path.is_dir())
                     .unwrap_or(false) =>
             {
-                "Open folder"
+                i18n::tr("Open folder")
             }
             #[cfg(feature = "local_fs")]
-            GridHighlightedLink::File(_) => "Open file",
-            GridHighlightedLink::Url(_) => "Open link",
+            GridHighlightedLink::File(_) => i18n::tr("Open file"),
+            GridHighlightedLink::Url(_) => i18n::tr("Open link"),
         }
     }
 }

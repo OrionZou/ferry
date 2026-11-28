@@ -70,7 +70,7 @@ impl EnvVarCommandDialog {
                 };
 
                 let mut editor = EditorView::single_line(options, ctx);
-                editor.set_placeholder_text(NAME_PLACEHOLDER_TEXT, ctx);
+                editor.set_placeholder_text(i18n::tr(NAME_PLACEHOLDER_TEXT), ctx);
                 editor
             })
         };
@@ -98,7 +98,7 @@ impl EnvVarCommandDialog {
                 };
 
                 let mut editor = EditorView::new(options, ctx);
-                editor.set_placeholder_text(COMMAND_PLACEHOLDER_TEXT, ctx);
+                editor.set_placeholder_text(i18n::tr(COMMAND_PLACEHOLDER_TEXT), ctx);
                 editor
             })
         };
@@ -254,7 +254,7 @@ impl EnvVarCommandDialog {
         Container::new(
             appearance
                 .ui_builder()
-                .span(SECRET_SPAN)
+                .span(i18n::tr(SECRET_SPAN))
                 .with_style(UiComponentStyles {
                     font_size: Some(SPAN_FONT_SIZE),
                     ..Default::default()
@@ -306,7 +306,7 @@ impl View for EnvVarCommandDialog {
                                                     .cancel_button_mouse_state_handle
                                                     .clone(),
                                                 EnvVarCommandDialogAction::Close,
-                                                CANCEL_BUTTON_LABEL,
+                                                i18n::tr(CANCEL_BUTTON_LABEL),
                                                 false,
                                                 app,
                                             ),
@@ -325,7 +325,7 @@ impl View for EnvVarCommandDialog {
                                                 .save_button_mouse_state_handle
                                                 .clone(),
                                             EnvVarCommandDialogAction::SaveCommand,
-                                            SAVE_BUTTON_LABEL,
+                                            i18n::tr(SAVE_BUTTON_LABEL),
                                             true,
                                             app,
                                         ),

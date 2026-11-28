@@ -95,7 +95,7 @@ impl InlineMenuType {
     fn display_label(&self) -> &'static str {
         match self {
             InlineMenuType::SlashCommands => "/Commands",
-            InlineMenuType::InlineHistoryMenu => "History",
+            InlineMenuType::InlineHistoryMenu => i18n::tr("History"),
             InlineMenuType::IndexedReposMenu => "/Repos",
         }
     }

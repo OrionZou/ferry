@@ -65,7 +65,7 @@ pub struct NetworkLogView {
 impl NetworkLogView {
     pub fn new(ctx: &mut ViewContext<Self>) -> Self {
         let pane_configuration =
-            ctx.add_model(|_ctx| PaneConfiguration::new(NETWORK_LOG_HEADER_TEXT));
+            ctx.add_model(|_ctx| PaneConfiguration::new(i18n::tr(NETWORK_LOG_HEADER_TEXT)));
 
         // Capture a one-shot snapshot of the model. We intentionally do not
         // subscribe to the model: new items that arrive after the pane is
@@ -153,7 +153,7 @@ impl NetworkLogView {
         )
         .with_tooltip(move || {
             ui_builder
-                .tool_tip(REFRESH_TOOLTIP.to_string())
+                .tool_tip(i18n::tr(REFRESH_TOOLTIP).to_string())
                 .build()
                 .finish()
         })
@@ -229,7 +229,7 @@ impl BackingView for NetworkLogView {
         app: &AppContext,
     ) -> HeaderContent {
         HeaderContent::Standard(StandardHeader {
-            title: NETWORK_LOG_HEADER_TEXT.to_string(),
+            title: i18n::tr(NETWORK_LOG_HEADER_TEXT).to_string(),
             title_secondary: None,
             title_style: None,
             title_clip_config: ClipConfig::start(),

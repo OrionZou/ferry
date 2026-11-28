@@ -168,7 +168,7 @@ impl<T: FindModel + Entity<Event = FindEvent> + 'static> Find<T> {
                 },
                 ctx,
             );
-            editor.set_placeholder_text(FIND_PLACEHOLDER_TEXT, ctx);
+            editor.set_placeholder_text(i18n::tr(FIND_PLACEHOLDER_TEXT), ctx);
             editor
         });
 
@@ -329,7 +329,7 @@ impl<T: FindModel + Entity<Event = FindEvent> + 'static> Find<T> {
             let label = if match_count > 0 {
                 format!("{}+ ...", match_count)
             } else {
-                "Scanning...".to_string()
+                i18n::tr("Scanning...").to_string()
             };
             return Text::new_inline(label, appearance.ui_font_family(), FIND_EDITOR_FONT_SIZE)
                 .with_color(blended_colors::text_sub(
@@ -552,7 +552,7 @@ impl<T: FindModel + Entity<Event = FindEvent> + 'static> View for Find<T> {
             self.button_mouse_states.toggle_regex_search.clone(),
             FindAction::ToggleRegexSearch,
             editor_height,
-            Some(REGEX_TOGGLE_TOOLTIP),
+            Some(i18n::tr(REGEX_TOGGLE_TOOLTIP)),
             ICON_PADDING,
         );
         let case_sensitive_icon = Container::new(
@@ -564,7 +564,7 @@ impl<T: FindModel + Entity<Event = FindEvent> + 'static> View for Find<T> {
                     self.button_mouse_states.toggle_case_sensitivity.clone(),
                     FindAction::ToggleCaseSensitivity,
                     editor_height,
-                    Some(CASE_SENSITIVE_TOOLTIP),
+                    Some(i18n::tr(CASE_SENSITIVE_TOOLTIP)),
                     ICON_PADDING,
                 ),
                 "case_sensitive_button",
@@ -581,7 +581,7 @@ impl<T: FindModel + Entity<Event = FindEvent> + 'static> View for Find<T> {
                     self.button_mouse_states.toggle_find_in_block.clone(),
                     FindAction::ToggleFindInBlock,
                     editor_height,
-                    Some(FIND_WITHIN_BLOCK_TOOLTIP),
+                    Some(i18n::tr(FIND_WITHIN_BLOCK_TOOLTIP)),
                     0.,
                 ),
                 "find_in_block_button",

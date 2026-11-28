@@ -43,6 +43,16 @@ fn untranslated_strings_fall_back_to_source() {
 }
 
 #[test]
+fn context_keys_are_only_used_with_their_context() {
+    let source = "a string that only has a contextual translation";
+    assert_eq!(tr_ctx("some context", source), source);
+    for key in ZH_CN.keys().filter(|key| key.contains('|')) {
+        let (_, source) = key.split_once('|').expect("key contains a separator");
+        assert_eq!(tr_in(Locale::English, source), source);
+    }
+}
+
+#[test]
 fn english_is_never_translated() {
     for source in ZH_CN.keys() {
         assert_eq!(tr_in(Locale::English, source), source);

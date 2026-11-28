@@ -240,7 +240,7 @@ impl WorkflowsMoreInfoView {
         cloud_workflow: &CloudWorkflow,
         appearance: &Appearance,
     ) -> Box<dyn Element> {
-        let label = "Edit workflow";
+        let label = i18n::tr("Edit workflow");
         let workflow = cloud_workflow.clone();
         render_hoverable_card_button(
             icons::Icon::Rename,
@@ -419,7 +419,7 @@ impl WorkflowsMoreInfoView {
             .with_child(
                 Container::new(
                     Text::new_inline(
-                        "Command edited.",
+                        i18n::tr("Command edited."),
                         appearance.ui_font_family(),
                         appearance.monospace_font_size(),
                     )
@@ -441,7 +441,7 @@ impl WorkflowsMoreInfoView {
                         ButtonVariant::Text,
                         self.button_mouse_states.reset_command.clone(),
                     )
-                    .with_centered_text_label(String::from("Reset"))
+                    .with_centered_text_label(String::from(i18n::tr("Reset")))
                     .with_style(UiComponentStyles {
                         font_family_id: Some(appearance.ui_font_family()),
                         font_size: Some(appearance.monospace_font_size()),
@@ -484,7 +484,7 @@ impl WorkflowsMoreInfoView {
                     1.,
                     Container::new(
                         Text::new_inline(
-                            "to cycle parameters",
+                            i18n::tr("to cycle parameters"),
                             appearance.ui_font_family(),
                             appearance.monospace_font_size(),
                         )
@@ -535,7 +535,7 @@ impl WorkflowsMoreInfoView {
             Align::new(
                 appearance
                     .ui_builder()
-                    .span(ENV_VAR_SPAN.to_string())
+                    .span(i18n::tr(ENV_VAR_SPAN).to_string())
                     .with_style(UiComponentStyles {
                         font_size: Some(ENV_VAR_SPAN_FONT_SIZE),
                         ..Default::default()
@@ -562,7 +562,7 @@ impl WorkflowsMoreInfoView {
                             ButtonVariant::Secondary,
                             self.button_mouse_states.add_env_var_collection.clone(),
                         )
-                        .with_centered_text_label(NEW_ENV_VAR_BUTTON_LABEL.to_owned())
+                        .with_centered_text_label(i18n::tr(NEW_ENV_VAR_BUTTON_LABEL).to_owned())
                         .build()
                         .on_click(|ctx, _, _| {
                             // Create envvars in personal drive for max extensibility (can be moved
@@ -893,7 +893,7 @@ impl WorkflowsMoreInfoView {
             appearance
                 .ui_builder()
                 .link(
-                    "View Context".into(),
+                    i18n::tr("View Context").into(),
                     Some(workflow_source),
                     None,
                     self.button_mouse_states.view_context.clone(),

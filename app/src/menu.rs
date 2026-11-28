@@ -2040,11 +2040,12 @@ impl<A: Action + Clone> SubMenu<A> {
         S: AsRef<str>,
     {
         let selected_item = selected_item.as_ref();
+        // Labels are stored translated, while callers select by the English name.
         if let Some(index) = self.items.iter().position(|item| match item {
             MenuItem::Item(MenuItemFields {
                 element: MenuItemLabel::Text(label) | MenuItemLabel::MultilineText { label, .. },
                 ..
-            }) => selected_item == label,
+            }) => selected_item == label || i18n::tr(selected_item) == label,
             _ => false,
         }) {
             self.select(

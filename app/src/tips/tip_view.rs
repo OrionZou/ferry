@@ -125,27 +125,27 @@ impl TipsView {
 
         let tip_items = vec![
             TipItem::new(
-                "Command Palette".to_string(),
-                "Easily discover everything you can do in Warp without your hands leaving the keyboard.".to_string(),
+                i18n::tr("Command Palette").to_string(),
+                i18n::tr("Easily discover everything you can do in Warp without your hands leaving the keyboard.").to_string(),
                 TipAction::CommandPalette,
                 ctx,
             ),
             TipItem::new(
-                "Split Pane".to_string(),
-                "Split tabs into multiple panes to make your ideal layout."
+                i18n::tr("Split Pane").to_string(),
+                i18n::tr("Split tabs into multiple panes to make your ideal layout.")
                     .to_string(),
                 TipAction::SplitPane,
                 ctx,
             ),
             TipItem::new(
-                "History Search".to_string(),
-                "Find, edit and re-run previously executed commands.".to_string(),
+                i18n::tr("History Search").to_string(),
+                i18n::tr("Find, edit and re-run previously executed commands.").to_string(),
                 TipAction::HistorySearch,
                 ctx,
             ),
             TipItem::new(
-                "Theme Picker".to_string(),
-                "Make Warp your own by choosing a built-in theme. Or create your own.".to_string(),
+                i18n::tr("Theme Picker").to_string(),
+                i18n::tr("Make Warp your own by choosing a built-in theme. Or create your own.").to_string(),
                 TipAction::ThemePicker,
                 ctx,
             ),
@@ -254,7 +254,7 @@ impl TipsView {
                 .with_child(
                     Container::new(
                         ui_builder
-                            .wrappable_text("Shortcut".to_string(), false)
+                            .wrappable_text(i18n::tr("Shortcut").to_string(), false)
                             .with_style(UiComponentStyles {
                                 font_family_id: Some(appearance.ui_font_family()),
                                 font_size: Some(appearance.monospace_font_size() * 0.8),
@@ -389,7 +389,7 @@ impl TipsView {
                         Align::new(
                             appearance
                                 .ui_builder()
-                                .paragraph("Skip Welcome Tips".to_string())
+                                .paragraph(i18n::tr("Skip Welcome Tips").to_string())
                                 .build()
                                 .finish(),
                         )
@@ -442,7 +442,7 @@ impl TipsView {
             .finish();
 
         let title = ui_builder
-            .span("Complete!")
+            .span(i18n::tr("Complete!"))
             .with_style(UiComponentStyles {
                 font_weight: Some(Weight::Bold),
                 // Set to white here as the background has 85% black overlay.
@@ -454,7 +454,7 @@ impl TipsView {
             .finish();
 
         let sub_text = ui_builder
-            .paragraph("Nice work on finishing the welcome tips!")
+            .paragraph(i18n::tr("Nice work on finishing the welcome tips!"))
             .with_style(UiComponentStyles {
                 font_size: Some(12.),
                 font_color: Some(Fill::white().into()),
@@ -474,7 +474,7 @@ impl TipsView {
                     .set_width(152.)
                     .set_height(34.),
             )
-            .with_centered_text_label("Close Welcome Tips".to_string())
+            .with_centered_text_label(i18n::tr("Close Welcome Tips").to_string())
             .build()
             .on_click(|ctx, _, _| ctx.dispatch_typed_action(TipsAction::DismissTips))
             .finish();

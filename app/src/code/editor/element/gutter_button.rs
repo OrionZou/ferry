@@ -72,9 +72,9 @@ impl GutterButton for RevertHunkButton {
 
     fn tooltip_text(&self) -> Option<&'static str> {
         if self.is_enabled {
-            Some("Revert diff hunk")
+            Some(i18n::tr("Revert diff hunk"))
         } else {
-            Some("Save changes to revert")
+            Some(i18n::tr("Save changes to revert"))
         }
     }
 

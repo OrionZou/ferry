@@ -7,6 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+i18n.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
 bounded-vec-deque.workspace = true

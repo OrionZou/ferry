@@ -120,8 +120,9 @@ impl ScriptingSettingsPageView {
                 match result {
                     Ok(()) => {
                         let command_name = ChannelState::channel().warpctrl_command_name();
-                        let message = format!(
-                            "Successfully installed the Warp Control CLI! You can now run '{command_name}' from the command line."
+                        let message = i18n::tr!(
+                            "Successfully installed the Warp Control CLI! You can now run '{command_name}' from the command line.",
+                            command_name = command_name
                         );
                         ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
                             toast_stack.add_ephemeral_toast(
@@ -132,8 +133,9 @@ impl ScriptingSettingsPageView {
                         });
                     }
                     Err(error) => {
-                        let message = format!("Failed to install Warp Control command: {error}");
-                        log::warn!("{message}");
+                        log::warn!("Failed to install Warp Control command: {error}");
+                        let message =
+                            i18n::tr!("Failed to install Warp Control command: {error}", error = error);
                         ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
                             toast_stack.add_persistent_toast(
                                 DismissibleToast::error(message),
@@ -231,11 +233,11 @@ impl SettingsWidget for WarpControlCliInstallWidget {
         let installed = cli_install::is_warpctrl_installed();
         let disabled = view.warpctrl_installing || installed;
         let label = if view.warpctrl_installing {
-            "Installing…"
+            i18n::tr("Installing…")
         } else if installed {
-            "Installed"
+            i18n::tr("Installed")
         } else {
-            "Install"
+            i18n::tr("Install")
         };
         let mut button = appearance
             .ui_builder()

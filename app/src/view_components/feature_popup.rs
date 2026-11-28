@@ -44,7 +44,7 @@ impl FeaturePopup {
         match self.badge {
             FeaturePopupBadge::New => Container::new(
                 Text::new(
-                    "NEW",
+                    i18n::tr("NEW"),
                     appearance.ui_font_family(),
                     appearance.ui_font_size(),
                 )

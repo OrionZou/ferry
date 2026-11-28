@@ -50,7 +50,7 @@ impl ThemeDeletionModal {
 
         let theme_deletion_modal = ctx.add_typed_action_view(|ctx| {
             Modal::new(
-                Some(THEME_DELETION_MODAL_HEADER.to_string()),
+                Some(i18n::tr(THEME_DELETION_MODAL_HEADER).to_string()),
                 theme_deletion_body,
                 ctx,
             )

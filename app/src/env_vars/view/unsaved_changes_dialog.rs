@@ -46,19 +46,19 @@ impl EnvVarCollectionView {
             appearance,
             self.button_mouse_states.keep_editing_state.clone(),
             EnvVarCollectionAction::CloseUnsavedChangesDialog,
-            KEEP_EDITING_TEXT,
+            i18n::tr(KEEP_EDITING_TEXT),
         );
 
         let discard_changes_button = self.render_unsaved_changes_dialog_button(
             appearance,
             self.button_mouse_states.discard_changes_state.clone(),
             EnvVarCollectionAction::ForceClose,
-            DISCARD_CHANGES_TEXT,
+            i18n::tr(DISCARD_CHANGES_TEXT),
         );
 
         Container::new(
             Dialog::new(
-                UNSAVED_CHANGES_TEXT.to_string(),
+                i18n::tr(UNSAVED_CHANGES_TEXT).to_string(),
                 None,
                 dialog_styles(appearance),
             )

@@ -89,8 +89,8 @@ pub enum VoltronItem {
 impl VoltronItem {
     pub fn as_str(&self) -> &'static str {
         match self {
-            VoltronItem::Workflows => "Workflows",
-            VoltronItem::History => "History Search",
+            VoltronItem::Workflows => i18n::tr("Workflows"),
+            VoltronItem::History => i18n::tr("History Search"),
         }
     }
 }

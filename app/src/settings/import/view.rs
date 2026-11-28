@@ -261,7 +261,7 @@ impl SettingsImportView {
                     font_size: Some(FONT_SIZE),
                     ..Default::default()
                 })
-                .with_centered_text_label("Import".to_owned())
+                .with_centered_text_label(i18n::tr("Import").to_owned())
                 .build()
                 .on_click(move |ctx, _, _| {
                     ctx.dispatch_typed_action(SettingsImportAction::ImportButtonClicked);
@@ -288,7 +288,7 @@ impl SettingsImportView {
                 background: Some(appearance.theme().outline().into()),
                 ..Default::default()
             })
-            .with_centered_text_label("Reset to Warp defaults".to_owned())
+            .with_centered_text_label(i18n::tr("Reset to Warp defaults").to_owned())
             .build()
             .on_click(move |ctx, _, _| {
                 ctx.dispatch_typed_action(SettingsImportAction::ResetButtonClicked);
@@ -307,9 +307,13 @@ impl SettingsImportView {
         let font_family = appearance.monospace_font_family();
         let font_color = blended_colors::text_sub(theme, theme.background());
         let description = Container::new(
-            Text::new_inline(setting.setting_type.get_name(), font_family, FONT_SIZE)
-                .with_color(font_color)
-                .finish(),
+            Text::new_inline(
+                i18n::tr(setting.setting_type.get_name()),
+                font_family,
+                FONT_SIZE,
+            )
+            .with_color(font_color)
+            .finish(),
         )
         .with_margin_left(CHECKBOX_SPACING);
         let setting_type = setting.setting_type.to_owned();
@@ -412,19 +416,24 @@ impl SettingsImportView {
                 .any(|setting| setting.setting_type == SettingType::Theme)
             {
                 if num_prefs == 1 {
-                    preference_text_elements.push(self.render_secondary_text(appearance, "Theme"));
+                    preference_text_elements
+                        .push(self.render_secondary_text(appearance, i18n::tr("Theme")));
                 } else {
-                    preference_text_elements.push(self.render_secondary_text(appearance, "Theme,"));
+                    preference_text_elements
+                        .push(self.render_secondary_text(appearance, i18n::tr("Theme,")));
                 }
                 theme_subtraction = 1;
             }
             match num_prefs - theme_subtraction {
                 1 => preference_text_elements
-                    .push(self.render_secondary_text(appearance, "1 other setting")),
+                    .push(self.render_secondary_text(appearance, i18n::tr("1 other setting"))),
                 0 => (),
                 _ => preference_text_elements.push(self.render_secondary_text(
                     appearance,
-                    format!("{} other settings", num_prefs - theme_subtraction),
+                    i18n::tr!(
+                        "{count} other settings",
+                        count = num_prefs - theme_subtraction
+                    ),
                 )),
             }
         }
@@ -985,7 +994,7 @@ impl View for SettingsImportView {
         if display_new_session_text {
             new_session_setting_text = Container::new(
                 Text::new(
-                    "Some settings will take effect when you open a new session.",
+                    i18n::tr("Some settings will take effect when you open a new session."),
                     font_family,
                     font_size,
                 )
@@ -1006,7 +1015,7 @@ impl View for SettingsImportView {
 
         if matches!(self.state, State::Loading) {
             return Container::new(
-                Text::new(LOADING_TEXT, font_family, font_size)
+                Text::new(i18n::tr(LOADING_TEXT), font_family, font_size)
                     .with_color(font_color.into_solid())
                     .finish(),
             )
@@ -1020,7 +1029,7 @@ impl View for SettingsImportView {
             Flex::column()
                 .with_child(
                     Container::new(
-                        Text::new(WELCOME_TEXT, font_family, font_size)
+                        Text::new(i18n::tr(WELCOME_TEXT), font_family, font_size)
                             .with_color(font_color.into_solid())
                             .with_style(Properties::default().weight(Weight::Bold))
                             .finish(),

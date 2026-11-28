@@ -115,6 +115,18 @@ pub fn tr_in(locale: Locale, source: &str) -> &str {
         .map_or(source, String::as_str)
 }
 
+/// Like [`tr`], for a source string whose translation depends on where it is used (for example
+/// "Light" as a theme mode versus a font weight).
+///
+/// The catalogue key is `"{context}|{source}"`. Falls back to [`tr`] of `source` when the current
+/// locale has no entry for that key.
+pub fn tr_ctx<'a>(context: &str, source: &'a str) -> &'a str {
+    current_locale()
+        .table()
+        .and_then(|table| table.get(&format!("{context}|{source}")))
+        .map_or_else(|| tr(source), String::as_str)
+}
+
 /// Translates `template` and substitutes each `{name}` placeholder with its value.
 ///
 /// Prefer the [`tr!`] macro, which builds `args` for you.

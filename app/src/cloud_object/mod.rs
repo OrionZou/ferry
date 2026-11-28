@@ -847,10 +847,14 @@ impl CloudObjectMetadataExt for CloudObjectMetadata {
             .map(|r| format_approx_duration_from_now_utc(r.utc()));
 
         let full_string = match (editor_string, time_ago_string) {
-            (Some(name), Some(time_ago)) if name.is_empty() => format!("Edited {time_ago}"),
-            (Some(name), Some(time_ago)) => format!("{name} edited {time_ago}"),
-            (None, Some(time_ago)) => format!("Edited {time_ago}"),
-            (Some(name), None) => format!("Last edited by {name}"),
+            (Some(name), Some(time_ago)) if name.is_empty() => {
+                i18n::tr!("Edited {time_ago}", time_ago = time_ago)
+            }
+            (Some(name), Some(time_ago)) => {
+                i18n::tr!("{name} edited {time_ago}", name = name, time_ago = time_ago)
+            }
+            (None, Some(time_ago)) => i18n::tr!("Edited {time_ago}", time_ago = time_ago),
+            (Some(name), None) => i18n::tr!("Last edited by {name}", name = name),
             _ => return None,
         };
 
@@ -881,16 +885,16 @@ pub enum Space {
 impl Space {
     pub fn name(&self, app: &AppContext) -> String {
         match self {
-            Space::Personal => "Personal".to_string(),
+            Space::Personal => i18n::tr("Personal").to_string(),
             Space::Team { team_uid, .. } => {
                 let user_workspaces = UserWorkspaces::as_ref(app);
                 if let Some(team) = user_workspaces.team_from_uid(*team_uid) {
                     team.name.clone()
                 } else {
-                    "Team".to_string()
+                    i18n::tr("Team").to_string()
                 }
             }
-            Space::Shared => "Shared with me".to_string(),
+            Space::Shared => i18n::tr("Shared with me").to_string(),
         }
     }
 }

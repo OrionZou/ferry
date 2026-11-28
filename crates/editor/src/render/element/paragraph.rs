@@ -14,9 +14,9 @@ pub(super) const PARAGRAPH_PLACEHOLDER_TEXT_WITHOUT_SLASH: &str = "Type text or 
 
 pub fn paragraph_placeholder_text(slash_menu_enabled: bool) -> &'static str {
     if slash_menu_enabled {
-        PARAGRAPH_PLACEHOLDER_TEXT
+        i18n::tr(PARAGRAPH_PLACEHOLDER_TEXT)
     } else {
-        PARAGRAPH_PLACEHOLDER_TEXT_WITHOUT_SLASH
+        i18n::tr(PARAGRAPH_PLACEHOLDER_TEXT_WITHOUT_SLASH)
     }
 }
 

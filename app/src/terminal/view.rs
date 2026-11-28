@@ -568,13 +568,13 @@ impl NotificationsTrigger {
     pub fn discovery_banner_copy(&self) -> &'static str {
         match self {
             NotificationsTrigger::LongRunningCommand(..) => {
-                "Warp can notify you when long-running commands finish."
+                i18n::tr("Warp can notify you when long-running commands finish.")
             }
             NotificationsTrigger::NeedsAttention => {
-                "Warp can notify you when a command needs your attention."
+                i18n::tr("Warp can notify you when a command needs your attention.")
             }
             NotificationsTrigger::PasswordPrompt => {
-                "Warp can notify you when you're prompted to enter a password."
+                i18n::tr("Warp can notify you when you're prompted to enter a password.")
             }
         }
     }
@@ -601,12 +601,6 @@ impl NotificationsTrigger {
 
         let (title_suffix, body_prefix) = match self {
             LongRunningCommand(command_succeeded, block_duration) => {
-                let status = if *command_succeeded {
-                    "finished"
-                } else {
-                    "failed"
-                };
-
                 let duration_seconds = block_duration.as_secs_f32();
                 let duration_seconds = if duration_seconds >= 1. {
                     format!("{}", duration_seconds.round() as usize)
@@ -614,15 +608,19 @@ impl NotificationsTrigger {
                     format!("{duration_seconds:.1}")
                 };
 
-                (
-                    format!(" {status} after {duration_seconds}s"),
-                    "Latest output: ".to_string(),
-                )
+                let title_suffix = if *command_succeeded {
+                    i18n::tr!(" finished after {seconds}s", seconds = duration_seconds)
+                } else {
+                    i18n::tr!(" failed after {seconds}s", seconds = duration_seconds)
+                };
+                (title_suffix, i18n::tr("Latest output: ").to_string())
             }
-            NotificationsTrigger::NeedsAttention => (" blocked".to_string(), "".to_string()),
+            NotificationsTrigger::NeedsAttention => {
+                (i18n::tr(" blocked").to_string(), "".to_string())
+            }
             PasswordPrompt => (
-                " is waiting for a password".to_string(),
-                "Latest output: ".to_string(),
+                i18n::tr(" is waiting for a password").to_string(),
+                i18n::tr("Latest output: ").to_string(),
             ),
         };
 
@@ -2268,13 +2266,13 @@ impl TerminalView {
         let slow_bootstrap_banner = ctx.add_typed_action_view(|_| {
             Banner::<TerminalAction>::new_with_buttons(
                 BannerTextContent::formatted_text(vec![
-                    FormattedTextFragment::plain_text(
+                    FormattedTextFragment::plain_text(i18n::tr(
                         "Seems like your shell is taking a while to start...  ",
-                    ),
-                    FormattedTextFragment::hyperlink("More info", KNOWN_ISSUES_URL),
+                    )),
+                    FormattedTextFragment::hyperlink(i18n::tr("More info"), KNOWN_ISSUES_URL),
                 ]),
                 vec![BannerTextButton::new(
-                    "Show initialization block".to_string(),
+                    i18n::tr("Show initialization block").to_string(),
                     Rc::new(|event_ctx, _ctx, _position| {
                         event_ctx.dispatch_typed_action(BannerAction::<TerminalAction>::Action(
                             TerminalAction::ShowInitializationBlock,
@@ -2294,14 +2292,16 @@ impl TerminalView {
 
         let control_master_error_banner = ctx.add_typed_action_view(|_| {
             Banner::new(BannerTextContent::formatted_text(vec![
-                FormattedTextFragment::plain_text("Seems like your completions are not working ("),
-                FormattedTextFragment::hyperlink("more info", CONTROLMASTER_ISSUES_URL),
-                FormattedTextFragment::plain_text("). Enabling the SSH extension in "),
+                FormattedTextFragment::plain_text(i18n::tr(
+                    "Seems like your completions are not working (",
+                )),
+                FormattedTextFragment::hyperlink(i18n::tr("more info"), CONTROLMASTER_ISSUES_URL),
+                FormattedTextFragment::plain_text(i18n::tr("). Enabling the SSH extension in ")),
                 FormattedTextFragment::hyperlink_action(
-                    "settings",
+                    i18n::tr("settings"),
                     TerminalAction::ShowWarpifySettings,
                 ),
-                FormattedTextFragment::plain_text(" may resolve this issue."),
+                FormattedTextFragment::plain_text(i18n::tr(" may resolve this issue.")),
             ]))
         });
 
@@ -2311,10 +2311,10 @@ impl TerminalView {
 
         let incompatible_configuration_banner = ctx.add_typed_action_view(|_| {
             Banner::new(BannerTextContent::formatted_text(vec![
-                FormattedTextFragment::plain_text(
+                FormattedTextFragment::plain_text(i18n::tr(
                     "Your shell configuration is incompatible with Warp...  ",
-                ),
-                FormattedTextFragment::hyperlink("More info", KNOWN_ISSUES_URL),
+                )),
+                FormattedTextFragment::hyperlink(i18n::tr("More info"), KNOWN_ISSUES_URL),
             ]))
         });
 
@@ -2325,18 +2325,18 @@ impl TerminalView {
         let emacs_bindings_banner = ctx.add_typed_action_view(|_| {
             Banner::new_with_buttons(
                 BannerTextContent::formatted_text(vec![
-                    FormattedTextFragment::plain_text("Did you intend "),
+                    FormattedTextFragment::plain_text(i18n::tr("Did you intend ")),
                     FormattedTextFragment::inline_code("ctrl-a"),
                     FormattedTextFragment::plain_text("/"),
                     FormattedTextFragment::inline_code("ctrl-e"),
-                    FormattedTextFragment::plain_text(" to move the cursor?"),
+                    FormattedTextFragment::plain_text(i18n::tr(" to move the cursor?")),
                 ]),
                 // Here, we use DismissalType::Temporary and DismissalType::Permanent variants
                 // as stand-ins for changing bindings vs. leaving them as-is.
                 // TODO(Linear PLAT-512): update Banner to support generic event type.
                 vec![
                     BannerTextButton::new(
-                        String::from("Yes, use Emacs-style bindings"),
+                        String::from(i18n::tr("Yes, use Emacs-style bindings")),
                         Rc::new(|event_ctx, _app_ctx, _| {
                             event_ctx.dispatch_typed_action(
                                 BannerAction::<TerminalAction>::Dismiss(DismissalType::Temporary),
@@ -2344,7 +2344,7 @@ impl TerminalView {
                         }),
                     ),
                     BannerTextButton::new(
-                        String::from("No, keep IDE bindings"),
+                        String::from(i18n::tr("No, keep IDE bindings")),
                         Rc::new(|event_ctx, _app_ctx, _| {
                             event_ctx.dispatch_typed_action(
                                 BannerAction::<TerminalAction>::Dismiss(DismissalType::Permanent),
@@ -2366,11 +2366,11 @@ impl TerminalView {
         let osc52_clipboard_blocked_banner = ctx.add_typed_action_view(|_| {
             Banner::<TerminalAction>::new_with_buttons(
                 BannerTextContent::plain_text(
-                    "A terminal program tried to access your clipboard. This is disabled by default for security reasons.",
+                    i18n::tr("A terminal program tried to access your clipboard. This is disabled by default for security reasons."),
                 ),
                 vec![
                     BannerTextButton::new(
-                        "Allow".to_string(),
+                        i18n::tr("Allow").to_string(),
                         Rc::new(|event_ctx, _ctx, _position| {
                             event_ctx.dispatch_typed_action(BannerAction::<TerminalAction>::Action(
                                 TerminalAction::Osc52AllowBlockedClipboardOperation,
@@ -2378,7 +2378,7 @@ impl TerminalView {
                         }),
                     ),
                     BannerTextButton::new(
-                        "Don't show again".to_string(),
+                        i18n::tr("Don't show again").to_string(),
                         Rc::new(|event_ctx, _ctx, _position| {
                             event_ctx.dispatch_typed_action(
                                 BannerAction::<TerminalAction>::Dismiss(DismissalType::Permanent),
@@ -2761,7 +2761,7 @@ impl TerminalView {
                             me.show_ssh_remote_server_failed_banner(
                                 *session_id,
                                 remote_server::transport::UserFacingError {
-                                    body: "Failed to start SSH extension".into(),
+                                    body: i18n::tr("Failed to start SSH extension").into(),
                                     detail: if error.is_empty() {
                                         None
                                     } else {
@@ -4658,7 +4658,7 @@ impl TerminalView {
             .error
             .as_ref()
             .map(|e| e.notifications_error_banner_title())
-            .unwrap_or("Error sending notification");
+            .unwrap_or(i18n::tr("Error sending notification"));
 
         let a11y_content = AccessibilityContent::new(
             banner_title,
@@ -6104,8 +6104,9 @@ impl TerminalView {
             }
             ModelEvent::PluggableNotification { title, body } => {
                 if self.is_navigated_away_from_window(ctx) {
-                    let notification_title =
-                        title.clone().unwrap_or_else(|| "Notification".to_string());
+                    let notification_title = title
+                        .clone()
+                        .unwrap_or_else(|| i18n::tr("Notification").to_string());
                     let notification = BlockNotification {
                         title: notification_title,
                         body: body.clone(),
@@ -6258,19 +6259,21 @@ impl TerminalView {
                     .as_ref(app)
                     .remote_server_setup_state(sid)
                     .map(|state| match state {
-                        RemoteServerSetupState::Checking => "Checking...".to_string(),
+                        RemoteServerSetupState::Checking => i18n::tr("Checking...").to_string(),
                         RemoteServerSetupState::Installing {
                             progress_percent: Some(p),
-                        } => format!("Installing... ({p}%)"),
+                        } => i18n::tr!("Installing... ({percent}%)", percent = p),
                         RemoteServerSetupState::Installing {
                             progress_percent: None,
-                        } => "Installing...".to_string(),
-                        RemoteServerSetupState::Updating => "Updating...".to_string(),
-                        RemoteServerSetupState::Initializing => "Initializing...".to_string(),
-                        _ => "Starting shell...".to_string(),
+                        } => i18n::tr("Installing...").to_string(),
+                        RemoteServerSetupState::Updating => i18n::tr("Updating...").to_string(),
+                        RemoteServerSetupState::Initializing => {
+                            i18n::tr("Initializing...").to_string()
+                        }
+                        _ => i18n::tr("Starting shell...").to_string(),
                     })
             })
-            .unwrap_or_else(|| "Starting shell...".to_string());
+            .unwrap_or_else(|| i18n::tr("Starting shell...").to_string());
 
         let shimmer_element = shimmering_warp_loading_text(
             message,
@@ -10351,7 +10354,7 @@ impl TerminalView {
                     let password_trigger = NotificationsTrigger::NeedsAttention;
                     let notification_content = password_trigger.create_notification_content(
                         active_block.command_to_string(),
-                        "Command is waiting for a password".to_string(),
+                        i18n::tr("Command is waiting for a password").to_string(),
                     );
                     ctx.emit(Event::SendNotification(notification_content));
                     send_telemetry_from_ctx!(
@@ -10766,15 +10769,15 @@ impl TerminalView {
         }
         let text = match blocked_type {
             Osc52ClipboardBlockedType::Write => {
-                "A terminal program tried to write to your clipboard. This is disabled by default for security reasons, to protect against malicious software."
+                i18n::tr("A terminal program tried to write to your clipboard. This is disabled by default for security reasons, to protect against malicious software.")
             }
             Osc52ClipboardBlockedType::Read => {
-                "A terminal program tried to read your clipboard. This is disabled by default for security reasons, to protect against malicious software."
+                i18n::tr("A terminal program tried to read your clipboard. This is disabled by default for security reasons, to protect against malicious software.")
             }
         };
         let button_label = match blocked_type {
-            Osc52ClipboardBlockedType::Write => "Allow clipboard writes",
-            Osc52ClipboardBlockedType::Read => "Allow clipboard reads and writes",
+            Osc52ClipboardBlockedType::Write => i18n::tr("Allow clipboard writes"),
+            Osc52ClipboardBlockedType::Read => i18n::tr("Allow clipboard reads and writes"),
         };
         self.osc52_clipboard_blocked_banner
             .update(ctx, |banner, ctx| {
@@ -10884,23 +10887,28 @@ impl TerminalView {
         let show_banner = if honor_ps1 {
             let banner_content = if shell_plugins.contains("p10k_unsupported") {
                 Some(BannerTextContent::formatted_text(vec![
-                    FormattedTextFragment::bold("Powerlevel10k now supports Warp!  "),
-                    FormattedTextFragment::plain_text(
+                    FormattedTextFragment::bold(i18n::tr("Powerlevel10k now supports Warp!  ")),
+                    FormattedTextFragment::plain_text(i18n::tr(
                         "You seem to be running an older (unsupported) version, please follow ",
-                    ),
+                    )),
                     FormattedTextFragment::hyperlink(
-                        "these instructions",
+                        i18n::tr("these instructions"),
                         P10K_UPDATE_INSTRUCTIONS_URL,
                     ),
-                    FormattedTextFragment::plain_text(" to update to the latest version."),
+                    FormattedTextFragment::plain_text(i18n::tr(
+                        " to update to the latest version.",
+                    )),
                 ]))
             } else if shell_plugins.contains("pure") {
                 Some(BannerTextContent::formatted_text(vec![
-                    FormattedTextFragment::plain_text(
+                    FormattedTextFragment::plain_text(i18n::tr(
                         "Pure is not yet supported in Warp. You might consider one of the \
                         supported prompts as an alternative.  ",
+                    )),
+                    FormattedTextFragment::hyperlink(
+                        i18n::tr("Learn more"),
+                        PROMPT_COMPATIBILITY_URL,
                     ),
-                    FormattedTextFragment::hyperlink("Learn more", PROMPT_COMPATIBILITY_URL),
                 ]))
             } else {
                 None
@@ -11358,10 +11366,16 @@ impl TerminalView {
         };
 
         let start = block.start_ts().map_or_else(String::new, |b| {
-            format!("Started at: {}", b.format("%a %b %-d at %-I:%M:%S %p"))
+            i18n::tr!(
+                "Started at: {time}",
+                time = b.format(i18n::tr("%a %b %-d at %-I:%M:%S %p"))
+            )
         });
         let end = block.completed_ts().map_or_else(String::new, |b| {
-            format!("\nCompleted at: {}", b.format("%a %b %-d at %-I:%M:%S %p"))
+            i18n::tr!(
+                "\nCompleted at: {time}",
+                time = b.format(i18n::tr("%a %b %-d at %-I:%M:%S %p"))
+            )
         });
         format!("{start}{end}")
     }
@@ -11534,7 +11548,7 @@ impl TerminalView {
             render_hoverable_block_button(
                 icon,
                 Some(ToolbeltButtonTooltip {
-                    label: "Filter block output".to_string(),
+                    label: i18n::tr("Filter block output").to_string(),
                     tool_tip_below_button,
                 }),
                 should_disable_filter_button,
@@ -11582,7 +11596,7 @@ impl TerminalView {
         render_hoverable_block_button(
             icon,
             Some(ToolbeltButtonTooltip {
-                label: "Bookmark this block to quickly scroll to it".to_string(),
+                label: i18n::tr("Bookmark this block to quickly scroll to it").to_string(),
                 tool_tip_below_button,
             }),
             false,
@@ -11642,9 +11656,9 @@ impl TerminalView {
                         && input_mode.is_inverted_blocklist()
                         && is_long_running_command
                     {
-                        "Lock scrolling at bottom of block".to_string()
+                        i18n::tr("Lock scrolling at bottom of block").to_string()
                     } else {
-                        "Jump to the bottom of this block".to_string()
+                        i18n::tr("Jump to the bottom of this block").to_string()
                     };
 
                     let tool_tip = appearance
@@ -11843,7 +11857,7 @@ impl TerminalView {
                 .error
                 .as_ref()
                 .map(|e| e.notifications_error_banner_title())
-                .unwrap_or("Error sending notification");
+                .unwrap_or(i18n::tr("Error sending notification"));
 
             inline_banners.insert(
                 state.banner_id,
@@ -13136,7 +13150,7 @@ impl TerminalView {
         ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
             toast_stack.add_ephemeral_toast(
                 DismissibleToast::error(
-                    "Can not invoke environment variable subshell in a non-local session"
+                    i18n::tr("Can not invoke environment variable subshell in a non-local session")
                         .to_owned(),
                 ),
                 window_id,
@@ -13230,7 +13244,7 @@ impl TerminalView {
                 env_var_collection
                     .title
                     .clone()
-                    .unwrap_or("Untitled".to_owned()),
+                    .unwrap_or(i18n::tr("Untitled").to_owned()),
                 env_var_collection
                     .vars
                     .iter()
@@ -13273,8 +13287,9 @@ impl TerminalView {
         let (shell_path_string, shell_type) = shell_session_info;
         if shell_type == ShellType::PowerShell {
             ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
-                let toast =
-                    DismissibleToast::error("PowerShell subshells not supported".to_owned());
+                let toast = DismissibleToast::error(
+                    i18n::tr("PowerShell subshells not supported").to_owned(),
+                );
                 toast_stack.add_ephemeral_toast(toast, window_id, ctx);
             });
             return;
@@ -13284,7 +13299,9 @@ impl TerminalView {
         // subshell start
         self.env_vars = env_var_collection.vars;
         self.model.lock().set_env_var_collection_name(Some(
-            env_var_collection.title.unwrap_or("Untitled".to_owned()),
+            env_var_collection
+                .title
+                .unwrap_or(i18n::tr("Untitled").to_owned()),
         ));
         self.set_and_execute_subshell_command(&shell_path_string, shell_type, ctx);
 

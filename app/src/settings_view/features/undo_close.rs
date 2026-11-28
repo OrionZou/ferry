@@ -133,7 +133,7 @@ impl UndoCloseView {
             .with_child(
                 Container::new(
                     Text::new_inline(
-                        "Grace period (seconds)",
+                        i18n::tr("Grace period (seconds)"),
                         appearance.ui_font_family(),
                         appearance.ui_font_size(),
                     )

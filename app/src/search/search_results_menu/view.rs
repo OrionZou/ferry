@@ -187,7 +187,7 @@ impl<T: Action + Clone> SearchResultsMenuView<T> {
         let theme = appearance.theme();
         Container::new(
             Text::new(
-                "No results found",
+                i18n::tr("No results found"),
                 appearance.ui_font_family(),
                 appearance.monospace_font_size(),
             )

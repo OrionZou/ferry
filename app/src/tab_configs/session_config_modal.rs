@@ -78,7 +78,7 @@ impl SessionConfigModal {
         });
 
         let submit_button = ctx.add_view(|ctx| {
-            ActionButton::new("Get Warping", PrimaryTheme)
+            ActionButton::new(i18n::tr("Get Warping"), PrimaryTheme)
                 .with_full_width(true)
                 .with_keybinding(
                     KeystrokeSource::Fixed(Keystroke::parse("enter").unwrap_or_default()),
@@ -131,7 +131,7 @@ impl SessionConfigModal {
         let theme = appearance.theme();
 
         let title = FormattedTextElement::from_str(
-            "Create your first tab config",
+            i18n::tr("Create your first tab config"),
             appearance.ui_font_family(),
             24.,
         )
@@ -139,9 +139,11 @@ impl SessionConfigModal {
         .with_weight(Weight::Semibold)
         .finish();
 
-        let subtitle_text = "Set up a reusable starting point for your tabs. \
+        let subtitle_text = i18n::tr(
+            "Set up a reusable starting point for your tabs. \
              Pick a repo, optionally attach a worktree, and \
-             use it whenever you want to open a new tab with this setup.";
+             use it whenever you want to open a new tab with this setup.",
+        );
         let subtitle =
             FormattedTextElement::from_str(subtitle_text, appearance.ui_font_family(), 14.)
                 .with_color(blended_colors::text_sub(theme, theme.background()))

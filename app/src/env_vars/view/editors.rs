@@ -363,7 +363,7 @@ impl EnvVarCollectionView {
 
         Flex::column()
             .with_child(
-                Container::new(self.render_metadata_label(TITLE_LABEL_TEXT, appearance))
+                Container::new(self.render_metadata_label(i18n::tr(TITLE_LABEL_TEXT), appearance))
                     .with_margin_bottom(METADATA_SPACING)
                     .finish(),
             )
@@ -378,9 +378,11 @@ impl EnvVarCollectionView {
             )
             .with_child(
                 SavePosition::new(
-                    Container::new(self.render_metadata_label(DESCRIPTION_LABEL_TEXT, appearance))
-                        .with_margin_bottom(METADATA_SPACING)
-                        .finish(),
+                    Container::new(
+                        self.render_metadata_label(i18n::tr(DESCRIPTION_LABEL_TEXT), appearance),
+                    )
+                    .with_margin_bottom(METADATA_SPACING)
+                    .finish(),
                     DESCRIPTION_EDITOR_POSITION,
                 )
                 .finish(),

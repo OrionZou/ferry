@@ -36,10 +36,10 @@ pub enum FeatureSection {
 impl FeatureSection {
     pub fn section_name_string(&self) -> &'static str {
         match self {
-            FeatureSection::WhatsNew => "What's New?",
-            FeatureSection::GettingStarted => "Getting Started",
-            FeatureSection::MaximizeWarp => "Maximize Warp",
-            FeatureSection::AdvancedSetup => "Advanced Setup",
+            FeatureSection::WhatsNew => i18n::tr("What's New?"),
+            FeatureSection::GettingStarted => i18n::tr("Getting Started"),
+            FeatureSection::MaximizeWarp => i18n::tr("Maximize Warp"),
+            FeatureSection::AdvancedSetup => i18n::tr("Advanced Setup"),
         }
     }
 }

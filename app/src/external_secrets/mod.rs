@@ -184,14 +184,17 @@ impl SecretManager {
     ) -> ErrorMessageAndCommand {
         match error_type {
             SecretErrorType::NotInstalled => {
-                let message = format!("{} CLI is not installed", &self);
+                let message = i18n::tr!("{manager} CLI is not installed", manager = self);
 
                 let (link, link_message) = (
                     match self {
                         SecretManager::OnePassword => Some(ONEPASSWORD_DOCS_LINK.to_owned()),
                         SecretManager::LastPass => Some(LASTPASS_DOCS_LINK.to_owned()),
                     },
-                    Some(format!("View {} CLI installation documentation", &self)),
+                    Some(i18n::tr!(
+                        "View {manager} CLI installation documentation",
+                        manager = self
+                    )),
                 );
 
                 ErrorMessageAndCommand {
@@ -204,21 +207,21 @@ impl SecretManager {
                 let (link, link_message) = match self {
                     SecretManager::OnePassword => (
                         Some(ONEPASSWORD_DOCS_LINK.to_owned()),
-                        Some("Integrate 1Password app with CLI".to_owned()),
+                        Some(i18n::tr("Integrate 1Password app with CLI").to_owned()),
                     ),
                     SecretManager::LastPass => (None, None),
                 };
                 ErrorMessageAndCommand {
-                    message: format!(
-                        "{} didn't return secrets (likely not configured or authenticated)",
-                        &self
+                    message: i18n::tr!(
+                        "{manager} didn't return secrets (likely not configured or authenticated)",
+                        manager = self
                     ),
                     link,
                     link_message,
                 }
             }
             SecretErrorType::InvalidPlatform => ErrorMessageAndCommand {
-                message: "Platform not supported".to_owned(),
+                message: i18n::tr("Platform not supported").to_owned(),
                 link: None,
                 link_message: None,
             },

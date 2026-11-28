@@ -31,10 +31,10 @@ impl fmt::Display for Direction {
             f,
             "{}",
             match self {
-                Direction::Down => "Down",
-                Direction::Right => "Right",
-                Direction::Up => "Up",
-                Direction::Left => "Left",
+                Direction::Down => i18n::tr_ctx("split direction", "Down"),
+                Direction::Right => i18n::tr_ctx("split direction", "Right"),
+                Direction::Up => i18n::tr_ctx("split direction", "Up"),
+                Direction::Left => i18n::tr_ctx("split direction", "Left"),
             }
         )
     }
@@ -83,12 +83,18 @@ impl NewSessionOption {
 impl NewSessionOption {
     pub(super) fn new(id: NewSessionOptionId, config: NewSessionConfig) -> Self {
         let description = match &config {
-            NewSessionConfig::NewTab(shell) => format!("Create New Tab: {}", shell.short_name()),
+            NewSessionConfig::NewTab(shell) => {
+                i18n::tr!("Create New Tab: {shell}", shell = shell.short_name())
+            }
             NewSessionConfig::NewWindow(shell) => {
-                format!("Create New Window: {}", shell.short_name())
+                i18n::tr!("Create New Window: {shell}", shell = shell.short_name())
             }
             NewSessionConfig::Split(direction, shell) => {
-                format!("Split Pane {direction}: {}", shell.short_name())
+                i18n::tr!(
+                    "Split Pane {direction}: {shell}",
+                    direction = direction,
+                    shell = shell.short_name()
+                )
             }
         };
         Self {

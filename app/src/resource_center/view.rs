@@ -45,9 +45,9 @@ pub enum ResourceCenterFooterItem {
 impl ResourceCenterFooterItem {
     pub fn ui_label(&self) -> &'static str {
         match self {
-            ResourceCenterFooterItem::Docs => "Docs",
-            ResourceCenterFooterItem::Slack => "Slack",
-            ResourceCenterFooterItem::Feedback => "Feedback",
+            ResourceCenterFooterItem::Docs => i18n::tr("Docs"),
+            ResourceCenterFooterItem::Slack => i18n::tr("Slack"),
+            ResourceCenterFooterItem::Feedback => i18n::tr("Feedback"),
         }
     }
 
@@ -327,12 +327,12 @@ impl ResourceCenterView {
         let current_page = self.page_views.get(self.current_view_index).map(|x| x.page);
 
         let header_text = match current_page {
-            Some(ResourceCenterPage::Keybindings) => "Keyboard Shortcuts".to_string(),
+            Some(ResourceCenterPage::Keybindings) => i18n::tr("Keyboard Shortcuts").to_string(),
             _ => {
                 if FeatureFlag::AvatarInTabBar.is_enabled() {
                     String::new()
                 } else {
-                    "Warp Essentials".to_string()
+                    i18n::tr("Warp Essentials").to_string()
                 }
             }
         };

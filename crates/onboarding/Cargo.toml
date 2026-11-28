@@ -15,6 +15,7 @@ required-features = ["bin"]
 bin = ["warpui_core/log_named_telemetry_events"]
 
 [dependencies]
+i18n.workspace = true
 anyhow.workspace = true
 cfg-if.workspace = true
 pathfinder_color.workspace = true

@@ -41,7 +41,7 @@ pub fn default_navigation_message_items<A: InlineMenuAction>(
     let mut items = vec![
         MessageItem::keystroke(navigation_keystrokes.0),
         MessageItem::keystroke(navigation_keystrokes.1),
-        MessageItem::text(" to navigate"),
+        MessageItem::text(i18n::tr(" to navigate")),
     ];
 
     items.push(MessageItem::clickable(
@@ -50,7 +50,7 @@ pub fn default_navigation_message_items<A: InlineMenuAction>(
                 key: "escape".to_owned(),
                 ..Default::default()
             }),
-            MessageItem::text(" to dismiss"),
+            MessageItem::text(i18n::tr(" to dismiss")),
         ],
         |ctx| {
             ctx.dispatch_typed_action(InlineMenuRowAction::<A>::Dismiss);

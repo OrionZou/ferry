@@ -518,9 +518,12 @@ impl InputSuggestions {
         self.get_selected_item()
             .and_then(|item| item.details.as_ref())
             .and_then(|details| match details {
-                DetailContent::RichHistory(entry) => entry
-                    .start_ts
-                    .map(|ts| format!("Last ran {}", format_approx_duration_from_now(ts))),
+                DetailContent::RichHistory(entry) => entry.start_ts.map(|ts| {
+                    i18n::tr!(
+                        "Last ran {time}",
+                        time = format_approx_duration_from_now(ts)
+                    )
+                }),
                 DetailContent::Description(desc) => Some(desc.clone()),
             })
     }
@@ -672,7 +675,7 @@ impl InputSuggestions {
                     Align::new(
                         Container::new(
                             Text::new_inline(
-                                String::from("No suggestions"),
+                                String::from(i18n::tr("No suggestions")),
                                 appearance.monospace_font_family(),
                                 appearance.monospace_font_size(),
                             )
@@ -840,7 +843,9 @@ impl InputSuggestions {
 
                                             let tooltip_element = appearance
                                                 .ui_builder()
-                                                .tool_tip("Ignore this suggestion".to_string())
+                                                .tool_tip(
+                                                    i18n::tr("Ignore this suggestion").to_string(),
+                                                )
                                                 .build()
                                                 .finish();
 

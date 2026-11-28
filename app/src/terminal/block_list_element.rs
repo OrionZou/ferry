@@ -1096,7 +1096,7 @@ impl BlockListElement {
                 render_hoverable_block_button(
                     icon,
                     Some(ToolbeltButtonTooltip {
-                        label: SAVE_AS_WORKFLOW_SECRETS_TEXT.to_owned(),
+                        label: i18n::tr(SAVE_AS_WORKFLOW_SECRETS_TEXT).to_owned(),
                         tool_tip_below_button: should_render_tooltip_below_button,
                     }),
                     false,
@@ -1116,7 +1116,7 @@ impl BlockListElement {
                 render_hoverable_block_button(
                     icon,
                     Some(ToolbeltButtonTooltip {
-                        label: SAVE_AS_WORKFLOW_TEXT.to_owned(),
+                        label: i18n::tr(SAVE_AS_WORKFLOW_TEXT).to_owned(),
                         tool_tip_below_button: should_render_tooltip_below_button,
                     }),
                     false,
@@ -3139,16 +3139,14 @@ impl Element for BlockListElement {
                     });
                     visible_height_px += height_px;
 
-                    let banner_intro_text = "Previous session".to_string();
-
                     let separator_text =
                         if let Some(ts) = (*model).block_list().restored_session_ts() {
-                            format!(
-                                "{banner_intro_text} from {}",
-                                ts.format("%a %b %-d at %-I:%M %p")
+                            i18n::tr!(
+                                "Previous session from {time}",
+                                time = ts.format(i18n::tr("%a %b %-d at %-I:%M %p"))
                             )
                         } else {
-                            banner_intro_text
+                            i18n::tr("Previous session").to_string()
                         };
                     self.restored_session_separator = Some(
                         Text::new_inline(

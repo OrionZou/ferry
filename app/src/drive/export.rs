@@ -230,9 +230,9 @@ impl ExportManager {
         if is_bulk && self.exports.is_empty() {
             ToastStack::handle(ctx).update(ctx, move |toast_stack, ctx| {
                 let link_label = if cfg!(target_os = "macos") {
-                    "Open in Finder"
+                    i18n::tr("Open in Finder")
                 } else {
-                    "Open in folder"
+                    i18n::tr("Open in folder")
                 };
 
                 let mut toast_link = ToastLink::new(link_label.to_string());
@@ -243,7 +243,7 @@ impl ExportManager {
                         .with_onclick_action(WorkspaceAction::OpenInExplorer { path: root_dir });
                 }
                 toast_stack.add_ephemeral_toast(
-                    DismissibleToast::success("Finished exporting objects".to_string())
+                    DismissibleToast::success(i18n::tr("Finished exporting objects").to_string())
                         .with_link(toast_link),
                     window_id,
                     ctx,
@@ -315,7 +315,7 @@ impl ExportManager {
         };
 
         let name = if name.is_empty() {
-            "Untitled".to_string()
+            i18n::tr("Untitled").to_string()
         } else {
             safe_filename(&name)
         };
@@ -372,8 +372,8 @@ impl ExportManager {
         let window_id = export.remove().window_id;
         ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
             let message = match id.display_name(ctx) {
-                Some(name) => format!("Failed to export {name}"),
-                None => "Export failed".to_string(),
+                Some(name) => i18n::tr!("Failed to export {name}", name = name),
+                None => i18n::tr("Export failed").to_string(),
             };
             toast_stack.add_persistent_toast(DismissibleToast::error(message), window_id, ctx);
         });
@@ -393,14 +393,14 @@ impl ExportManager {
         if !export.get().is_bulk {
             ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
                 let message = match export.key().display_name(ctx) {
-                    Some(name) => format!("Exported {name}"),
-                    None => "Exported object".to_string(),
+                    Some(name) => i18n::tr!("Exported {name}", name = name),
+                    None => i18n::tr("Exported object").to_string(),
                 };
 
                 let link_label = if cfg!(target_os = "macos") {
-                    "Open in Finder"
+                    i18n::tr("Open in Finder")
                 } else {
-                    "Open in folder"
+                    i18n::tr("Open in folder")
                 };
 
                 toast_stack.add_ephemeral_toast(
@@ -450,7 +450,7 @@ impl ExportId {
             .map(|object| {
                 let mut name = object.display_name();
                 if name.is_empty() {
-                    name.push_str("Untitled")
+                    name.push_str(i18n::tr("Untitled"))
                 }
                 name
             })

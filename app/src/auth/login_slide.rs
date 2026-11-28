@@ -263,7 +263,7 @@ impl LoginSlideView {
                 },
                 ctx,
             );
-            editor.set_placeholder_text("Auth Token", ctx);
+            editor.set_placeholder_text(i18n::tr("Auth Token"), ctx);
             editor
         });
 
@@ -447,7 +447,7 @@ impl LoginSlideView {
 
     /// Disclaimer prefix shown before the "Privacy Settings" link.
     fn privacy_disclaimer_prefix(&self) -> &'static str {
-        "If you'd like to opt out of analytics, you can adjust your "
+        i18n::tr("If you'd like to opt out of analytics, you can adjust your ")
     }
 
     fn render_select_auth_content(&self, appearance: &Appearance) -> Vec<Box<dyn Element>> {
@@ -455,9 +455,10 @@ impl LoginSlideView {
         let sub_text_color = internal_colors::text_sub(theme, theme.background().into_solid());
         let ui_builder = appearance.ui_builder();
 
-        let title_text = "Get started with Warp Drive";
-        let subtitle_text =
-            "Connect your account to save and share notebooks, workflows, and more across devices.";
+        let title_text = i18n::tr("Get started with Warp Drive");
+        let subtitle_text = i18n::tr(
+            "Connect your account to save and share notebooks, workflows, and more across devices.",
+        );
         let title = FormattedTextElement::from_str(title_text, appearance.ui_font_family(), 36.)
             .with_color(internal_colors::text_main(
                 theme,
@@ -485,7 +486,7 @@ impl LoginSlideView {
         let tos_line = Flex::row()
             .with_child(
                 ui_builder
-                    .span("By continuing, you agree to Warp's ")
+                    .span(i18n::tr("By continuing, you agree to Warp's "))
                     .with_style(disclaimer_styles)
                     .build()
                     .finish(),
@@ -493,7 +494,7 @@ impl LoginSlideView {
             .with_child(
                 ui_builder
                     .link(
-                        "Terms of Service".into(),
+                        i18n::tr("Terms of Service").into(),
                         Some(TOS_URL.into()),
                         None,
                         self.tos_mouse_state.clone(),
@@ -519,7 +520,7 @@ impl LoginSlideView {
             .with_child(
                 ui_builder
                     .link(
-                        "Privacy Settings".into(),
+                        i18n::tr("Privacy Settings").into(),
                         None,
                         Some(Box::new(|ctx| {
                             ctx.dispatch_typed_action(LoginSlideAction::ShowPrivacySettings);
@@ -560,7 +561,7 @@ impl LoginSlideView {
         let back_button = self.back_button.render(
             appearance,
             button::Params {
-                content: button::Content::Label("Back".into()),
+                content: button::Content::Label(i18n::tr("Back").into()),
                 theme: &button::themes::Naked,
                 options: button::Options {
                     on_click: Some(Box::new(|ctx, _app, _pos| {
@@ -572,7 +573,7 @@ impl LoginSlideView {
         );
 
         let cmd_enter = Keystroke::parse("cmdorctrl-enter").unwrap_or_default();
-        let skip_label = "Disable Warp Drive";
+        let skip_label = i18n::tr("Disable Warp Drive");
         let skip_button = self.skip_button.render(
             appearance,
             button::Params {
@@ -592,7 +593,7 @@ impl LoginSlideView {
         let login_button = self.login_button.render(
             appearance,
             button::Params {
-                content: button::Content::Label("Continue".into()),
+                content: button::Content::Label(i18n::tr("Continue").into()),
                 theme: &button::themes::Primary,
                 options: button::Options {
                     keystroke: Some(enter),
@@ -638,7 +639,7 @@ impl LoginSlideView {
         };
 
         let title = FormattedTextElement::from_str(
-            "Sign in on your browser to continue",
+            i18n::tr("Sign in on your browser to continue"),
             appearance.ui_font_family(),
             36.,
         )
@@ -655,7 +656,7 @@ impl LoginSlideView {
                 Flex::row()
                     .with_child(
                         ui_builder
-                            .span("If your browser hasn't launched, ")
+                            .span(i18n::tr("If your browser hasn't launched, "))
                             .with_style(sub_text_styles)
                             .build()
                             .finish(),
@@ -663,7 +664,7 @@ impl LoginSlideView {
                     .with_child(
                         ui_builder
                             .link(
-                                "copy the URL".into(),
+                                i18n::tr("copy the URL").into(),
                                 None,
                                 Some(Box::new(|ctx| {
                                     ctx.dispatch_typed_action(LoginSlideAction::CopyLoginUrl);
@@ -676,7 +677,7 @@ impl LoginSlideView {
                     )
                     .with_child(
                         ui_builder
-                            .span(" and open")
+                            .span(i18n::tr(" and open"))
                             .with_style(sub_text_styles)
                             .build()
                             .finish(),
@@ -685,7 +686,7 @@ impl LoginSlideView {
             )
             .with_child(
                 ui_builder
-                    .span("the page manually.")
+                    .span(i18n::tr("the page manually."))
                     .with_style(sub_text_styles)
                     .build()
                     .finish(),
@@ -739,7 +740,7 @@ impl LoginSlideView {
                 .with_child(
                     ui_builder
                         .link(
-                            "Click here to paste your token from the browser".into(),
+                            i18n::tr("Click here to paste your token from the browser").into(),
                             None,
                             Some(Box::new(|ctx| {
                                 ctx.dispatch_typed_action(LoginSlideAction::EnterToken);
@@ -768,7 +769,7 @@ impl LoginSlideView {
         let back_button = self.browser_back_button.render(
             appearance,
             button::Params {
-                content: button::Content::Label("Back".into()),
+                content: button::Content::Label(i18n::tr("Back").into()),
                 theme: &button::themes::Naked,
                 options: button::Options {
                     on_click: Some(Box::new(|ctx, _app, _pos| {
@@ -796,15 +797,18 @@ impl LoginSlideView {
     ) -> Vec<Box<dyn Element>> {
         let theme = appearance.theme();
 
-        let title =
-            FormattedTextElement::from_str("Privacy Settings", appearance.ui_font_family(), 36.)
-                .with_color(internal_colors::text_main(
-                    theme,
-                    theme.background().into_solid(),
-                ))
-                .with_weight(Weight::Medium)
-                .with_alignment(TextAlignment::Left)
-                .finish();
+        let title = FormattedTextElement::from_str(
+            i18n::tr("Privacy Settings"),
+            appearance.ui_font_family(),
+            36.,
+        )
+        .with_color(internal_colors::text_main(
+            theme,
+            theme.background().into_solid(),
+        ))
+        .with_weight(Weight::Medium)
+        .with_alignment(TextAlignment::Left)
+        .finish();
 
         let actions = PrivacySettingsActions {
             toggle_telemetry: LoginSlideAction::ToggleTelemetry,
@@ -826,7 +830,7 @@ impl LoginSlideView {
         let back_button = self.done_button.render(
             appearance,
             button::Params {
-                content: button::Content::Label("Back".into()),
+                content: button::Content::Label(i18n::tr("Back").into()),
                 theme: &button::themes::Naked,
                 options: button::Options {
                     on_click: Some(Box::new(|ctx, _app, _pos| {
@@ -857,10 +861,10 @@ impl LoginSlideView {
     // ------------------------------------------------------------------
 
     fn render_skip_dialog(&self, appearance: &Appearance) -> Box<dyn Element> {
-        let title = "Are you sure you want to disable Warp Drive?";
-        let body = "Warp Drive lets you save workflows and knowledge across devices and share them with your team. By continuing, you won't have access to the following features:";
+        let title = i18n::tr("Are you sure you want to disable Warp Drive?");
+        let body = i18n::tr("Warp Drive lets you save workflows and knowledge across devices and share them with your team. By continuing, you won't have access to the following features:");
         let features = WARP_DRIVE_FEATURES;
-        let cancel_label = "Enable Warp Drive";
+        let cancel_label = i18n::tr("Enable Warp Drive");
 
         // Close button with ESC keyboard-shortcut badge.
         let escape = Keystroke::parse("escape").unwrap_or_default();
@@ -897,7 +901,7 @@ impl LoginSlideView {
         let confirm_button = self.dialog_skip_button.render(
             appearance,
             button::Params {
-                content: button::Content::Label("Skip for now".into()),
+                content: button::Content::Label(i18n::tr("Skip for now").into()),
                 theme: &button::themes::Primary,
                 options: button::Options {
                     keystroke: Some(dialog_enter),

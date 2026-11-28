@@ -561,23 +561,32 @@ impl GitBranchTrackingStatus {
     fn tooltip_text(&self) -> String {
         match &self.upstream {
             Some(upstream) if self.is_rebased() => {
-                format!("Tracking {upstream} • branch was rebased")
+                i18n::tr!(
+                    "Tracking {upstream} • branch was rebased",
+                    upstream = upstream
+                )
             }
-            Some(upstream) if self.counts_available => format!(
-                "Tracking {upstream} • ahead {}, behind {}",
-                self.ahead, self.behind
+            Some(upstream) if self.counts_available => i18n::tr!(
+                "Tracking {upstream} • ahead {ahead}, behind {behind}",
+                upstream = upstream,
+                ahead = self.ahead,
+                behind = self.behind
             ),
             Some(upstream) => {
-                format!("Tracking {upstream}; ahead/behind counts are unavailable")
+                i18n::tr!(
+                    "Tracking {upstream}; ahead/behind counts are unavailable",
+                    upstream = upstream
+                )
             }
             None if self.is_rebased() => {
-                "Branch was rebased; upstream name is unavailable".to_string()
+                i18n::tr("Branch was rebased; upstream name is unavailable").to_string()
             }
-            None if self.counts_available => format!(
-                "Ahead {}, behind {}; upstream name is unavailable",
-                self.ahead, self.behind
+            None if self.counts_available => i18n::tr!(
+                "Ahead {ahead}, behind {behind}; upstream name is unavailable",
+                ahead = self.ahead,
+                behind = self.behind
             ),
-            None => "No upstream configured".to_string(),
+            None => i18n::tr("No upstream configured").to_string(),
         }
     }
 }
@@ -747,7 +756,7 @@ impl GenericMenuItem for CreateGitBranch {
     }
 
     fn name(&self) -> String {
-        format!("Create new branch \"{}\"", self.0)
+        i18n::tr!("Create new branch \"{name}\"", name = self.0)
     }
 
     fn icon(&self, _app: &AppContext) -> Option<Icon> {
@@ -859,7 +868,7 @@ impl DisplayChip {
                     DisplayChipMenu::new(
                         Vec::<DirectoryItem>::new(),
                         Some(FixedFooter::new(Arc::new(DirectoryItem {
-                            name: ".. (Parent Directory)".to_string(),
+                            name: i18n::tr(".. (Parent Directory)").to_string(),
                             directory_type: DirectoryType::NavigateToParent,
                         }))), // Show parent directory option
                         ChipMenuType::Directories,
@@ -1228,7 +1237,7 @@ impl DisplayChip {
             if state.is_hovered() && is_interactive && !menu_open {
                 let tool_tip = appearance
                     .ui_builder()
-                    .tool_tip("Change git branch".to_string())
+                    .tool_tip(i18n::tr("Change git branch").to_string())
                     .build()
                     .finish();
                 stack.add_positioned_overlay_child(tool_tip, udi_tooltip_positioning());
@@ -1286,7 +1295,7 @@ impl DisplayChip {
             if state.is_hovered() {
                 let tool_tip = appearance
                     .ui_builder()
-                    .tool_tip("View pull request".to_string())
+                    .tool_tip(i18n::tr("View pull request").to_string())
                     .build()
                     .finish();
                 stack.add_positioned_overlay_child(tool_tip, udi_tooltip_positioning());
@@ -1493,7 +1502,7 @@ impl DisplayChip {
                     let tool_tip = appearance
                         .ui_builder()
                         .tool_tip_with_sublabel(
-                            CODE_REVIEW_TOOLTIP_TEXT.to_string(),
+                            i18n::tr(CODE_REVIEW_TOOLTIP_TEXT).to_string(),
                             code_review_keybinding.clone(),
                         )
                         .build()
@@ -1557,7 +1566,7 @@ impl DisplayChip {
                 if state.is_hovered() {
                     let tool_tip = appearance
                         .ui_builder()
-                        .tool_tip("Change working directory".to_string())
+                        .tool_tip(i18n::tr("Change working directory").to_string())
                         .build()
                         .finish();
 
@@ -1587,7 +1596,7 @@ impl DisplayChip {
                 if state.is_hovered() {
                     let tool_tip = appearance
                         .ui_builder()
-                        .tool_tip("Working directory".to_string())
+                        .tool_tip(i18n::tr("Working directory").to_string())
                         .build()
                         .finish();
 

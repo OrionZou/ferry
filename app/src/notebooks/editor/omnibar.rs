@@ -441,7 +441,10 @@ impl TypedActionView for Omnibar {
                 .style_toggle_a11y(BufferTextStyle::InlineCode),
             OmnibarAction::ConvertBlock(style) => {
                 ActionAccessibilityContent::Custom(AccessibilityContent::new_without_help(
-                    format!("Convert to {}", BlockType::from(style).label()),
+                    i18n::tr!(
+                        "Convert to {name}",
+                        name = i18n::tr(BlockType::from(style).label())
+                    ),
                     WarpA11yRole::UserAction,
                 ))
             }

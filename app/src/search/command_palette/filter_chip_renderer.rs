@@ -42,7 +42,7 @@ impl FilterChipRenderer for QueryFilter {
                     .with_cross_axis_alignment(CrossAxisAlignment::Center)
                     .with_child(
                         Text::new_inline(
-                            self.display_name(),
+                            i18n::tr(self.display_name()),
                             appearance.ui_font_family(),
                             font_size,
                         )

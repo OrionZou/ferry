@@ -49,14 +49,14 @@ impl LinkTarget {
     pub fn secondary_action(&self) -> Option<SecondaryAction> {
         match self {
             LinkTarget::LocalDirectory { .. } => Some(SecondaryAction {
-                label: "New session".into(),
-                tooltip: Some("Open a new terminal session in this directory".into()),
+                label: i18n::tr("New session").into(),
+                tooltip: Some(i18n::tr("Open a new terminal session in this directory").into()),
                 accessibility_content: "Open in terminal session".into(),
             }),
             LinkTarget::LocalFile {
                 is_markdown: true, ..
             } => Some(SecondaryAction {
-                label: "Open in editor".into(),
+                label: i18n::tr("Open in editor").into(),
                 tooltip: None,
                 accessibility_content: "Edit Markdown file".into(),
             }),
@@ -428,9 +428,9 @@ impl From<std::io::Error> for ResolveError {
 impl fmt::Display for ResolveError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            ResolveError::FileNotFound => f.write_str("File not found"),
-            ResolveError::MissingContext => f.write_str("No base directory"),
-            ResolveError::Unknown => f.write_str("Broken file link"),
+            ResolveError::FileNotFound => f.write_str(i18n::tr("File not found")),
+            ResolveError::MissingContext => f.write_str(i18n::tr("No base directory")),
+            ResolveError::Unknown => f.write_str(i18n::tr("Broken file link")),
         }
     }
 }

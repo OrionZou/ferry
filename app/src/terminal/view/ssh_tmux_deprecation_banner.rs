@@ -87,7 +87,7 @@ impl View for SshTmuxDeprecationBanner {
         .finish();
 
         let title = Text::new(
-            BANNER_TITLE.to_string(),
+            i18n::tr(BANNER_TITLE).to_string(),
             appearance.ui_font_family(),
             font_size,
         )
@@ -95,7 +95,7 @@ impl View for SshTmuxDeprecationBanner {
         .finish();
 
         let body = Text::new(
-            BANNER_BODY.to_string(),
+            i18n::tr(BANNER_BODY).to_string(),
             appearance.ui_font_family(),
             small_font_size,
         )
@@ -106,7 +106,7 @@ impl View for SshTmuxDeprecationBanner {
         let learn_more = appearance
             .ui_builder()
             .link(
-                LEARN_MORE_LABEL.into(),
+                i18n::tr(LEARN_MORE_LABEL).into(),
                 None,
                 Some(Box::new(|ctx| {
                     ctx.dispatch_typed_action(SshTmuxDeprecationBannerAction::LearnMore);

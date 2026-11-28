@@ -80,87 +80,103 @@ pub fn maybe_log_out(app: &mut AppContext) {
             || num_unsaved_files > 0)
     {
         send_telemetry_sync_from_app_ctx!(TelemetryEvent::LogOutModalShown, app);
-        let mut button_data = vec![ModalButton::for_app("Yes, log out", |ctx| {
+        let mut button_data = vec![ModalButton::for_app(i18n::tr("Yes, log out"), |ctx| {
             log_out(ctx);
         })];
 
         let mut info_text_vec: Vec<String> = vec![];
         if num_long_running_commands > 0 {
-            let plural = if num_long_running_commands > 1 {
-                "processes"
+            info_text_vec.push(if num_long_running_commands > 1 {
+                i18n::tr!(
+                    "You have {count} processes running.",
+                    count = num_long_running_commands
+                )
             } else {
-                "process"
-            };
-            info_text_vec.push(format!(
-                "You have {num_long_running_commands} {plural} running."
-            ));
+                i18n::tr!(
+                    "You have {count} process running.",
+                    count = num_long_running_commands
+                )
+            });
 
-            button_data.push(ModalButton::for_app("Show running processes", move |ctx| {
-                send_telemetry_sync_from_app_ctx!(
-                    TelemetryEvent::LogOutModalCancel { nav_palette: true },
-                    ctx
-                );
-                let windowing_model = ctx.windows();
-                let window_id = if let Some(active_window_id) = windowing_model.active_window() {
-                    active_window_id
-                } else if let Some(window_id) = ctx.window_ids().collect_vec().first() {
-                    let window_id = *window_id;
-                    windowing_model.show_window_and_focus_app(window_id);
-                    window_id
-                } else {
-                    return;
-                };
+            button_data.push(ModalButton::for_app(
+                i18n::tr("Show running processes"),
+                move |ctx| {
+                    send_telemetry_sync_from_app_ctx!(
+                        TelemetryEvent::LogOutModalCancel { nav_palette: true },
+                        ctx
+                    );
+                    let windowing_model = ctx.windows();
+                    let window_id = if let Some(active_window_id) = windowing_model.active_window()
+                    {
+                        active_window_id
+                    } else if let Some(window_id) = ctx.window_ids().collect_vec().first() {
+                        let window_id = *window_id;
+                        windowing_model.show_window_and_focus_app(window_id);
+                        window_id
+                    } else {
+                        return;
+                    };
 
-                if let Some(workspaces) = ctx.views_of_type::<Workspace>(window_id) {
-                    if let Some(handle) = workspaces.first() {
-                        ctx.dispatch_typed_action_for_view(
-                            window_id,
-                            handle.id(),
-                            &WorkspaceAction::OpenPalette {
-                                mode: PaletteMode::Navigation,
-                                source: PaletteSource::LogOutModal,
-                                query: Some("running".to_owned()),
-                            },
-                        );
+                    if let Some(workspaces) = ctx.views_of_type::<Workspace>(window_id) {
+                        if let Some(handle) = workspaces.first() {
+                            ctx.dispatch_typed_action_for_view(
+                                window_id,
+                                handle.id(),
+                                &WorkspaceAction::OpenPalette {
+                                    mode: PaletteMode::Navigation,
+                                    source: PaletteSource::LogOutModal,
+                                    query: Some("running".to_owned()),
+                                },
+                            );
+                        }
                     }
-                }
-            }))
+                },
+            ))
         }
 
         if num_shared_sessions > 0 {
-            let plural = if num_shared_sessions > 1 {
-                "sessions"
+            info_text_vec.push(if num_shared_sessions > 1 {
+                i18n::tr!(
+                    "You have {count} shared sessions.",
+                    count = num_shared_sessions
+                )
             } else {
-                "session"
-            };
-            info_text_vec.push(format!("You have {num_shared_sessions} shared {plural}."));
+                i18n::tr!(
+                    "You have {count} shared session.",
+                    count = num_shared_sessions
+                )
+            });
         }
 
         if num_unsaved_objects > 0 {
-            let plural = if num_unsaved_objects > 1 {
-                "objects"
+            info_text_vec.push(if num_unsaved_objects > 1 {
+                i18n::tr!(
+                    "You have {count} unsynced Warp Drive objects. Logging out will cause you to lose the objects.",
+                    count = num_unsaved_objects
+                )
             } else {
-                "object"
-            };
-            info_text_vec.push(format!(
-                "You have {num_unsaved_objects} unsynced Warp Drive {plural}. \
-            Logging out will cause you to lose the {plural}."
-            ));
+                i18n::tr!(
+                    "You have {count} unsynced Warp Drive object. Logging out will cause you to lose the object.",
+                    count = num_unsaved_objects
+                )
+            });
         }
 
         if num_unsaved_files > 0 {
-            let plural = if num_unsaved_files > 1 {
-                "files"
+            info_text_vec.push(if num_unsaved_files > 1 {
+                i18n::tr!(
+                    "You have {count} unsaved files. Logging out will cause you to lose the files.",
+                    count = num_unsaved_files
+                )
             } else {
-                "file"
-            };
-            info_text_vec.push(format!(
-                "You have {num_unsaved_files} unsaved {plural}. \
-            Logging out will cause you to lose the {plural}."
-            ));
+                i18n::tr!(
+                    "You have {count} unsaved file. Logging out will cause you to lose the file.",
+                    count = num_unsaved_files
+                )
+            });
         }
 
-        button_data.push(ModalButton::for_app("Cancel", move |ctx| {
+        button_data.push(ModalButton::for_app(i18n::tr("Cancel"), move |ctx| {
             send_telemetry_sync_from_app_ctx!(
                 TelemetryEvent::LogOutModalCancel { nav_palette: false },
                 ctx
@@ -168,7 +184,7 @@ pub fn maybe_log_out(app: &mut AppContext) {
         }));
 
         let alert_data = AlertDialogWithCallbacks::for_app(
-            "Log out?",
+            i18n::tr("Log out?"),
             info_text_vec.join("\n"),
             button_data,
             move |ctx| {

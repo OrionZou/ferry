@@ -41,18 +41,18 @@ impl InheritanceState {
         match folder_name {
             Some(folder_name) => InheritanceDetails {
                 source_label: style::detail_text(
-                    format!("Inherited from {folder_name}"),
+                    i18n::tr!("Inherited from {folder_name}", folder_name = folder_name),
                     appearance,
                 )
                 .build()
                 .finish(),
-                tooltip_text: "Cannot edit inherited permissions",
+                tooltip_text: i18n::tr("Cannot edit inherited permissions"),
             },
             None => InheritanceDetails {
-                source_label: style::detail_text("Inherited permission", appearance)
+                source_label: style::detail_text(i18n::tr("Inherited permission"), appearance)
                     .build()
                     .finish(),
-                tooltip_text: "Cannot edit inherited permissions",
+                tooltip_text: i18n::tr("Cannot edit inherited permissions"),
             },
         }
     }

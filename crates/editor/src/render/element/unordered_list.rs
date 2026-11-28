@@ -76,7 +76,7 @@ impl RenderableBlock for RenderableBulletList {
                     _ => ListIndentLevel::One,
                 };
                 placeholder::Options {
-                    text: "List",
+                    text: i18n::tr("List"),
                     block_style: BufferBlockStyle::UnorderedList { indent_level },
                 }
             })

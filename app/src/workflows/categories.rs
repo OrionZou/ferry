@@ -149,10 +149,10 @@ impl WorkflowViewType {
 
     fn as_str<'a>(&self, category_names: &'a [String]) -> &'a str {
         match self {
-            WorkflowViewType::All => "All",
-            WorkflowViewType::LocalPersonal => "My Workflows",
-            WorkflowViewType::Project => "Repository Workflows",
-            WorkflowViewType::Team => "Team Workflows",
+            WorkflowViewType::All => i18n::tr("All"),
+            WorkflowViewType::LocalPersonal => i18n::tr("My Workflows"),
+            WorkflowViewType::Project => i18n::tr("Repository Workflows"),
+            WorkflowViewType::Team => i18n::tr("Team Workflows"),
             WorkflowViewType::Category { category_index, .. } => &category_names[*category_index],
         }
     }
@@ -750,16 +750,16 @@ impl CategoriesView {
 
     fn render_empty_list_placeholder(&self, appearance: &Appearance) -> Box<dyn Element> {
         let no_workflows_text =
-            CategoriesView::text_label("No matching workflows found.", appearance);
+            CategoriesView::text_label(i18n::tr("No matching workflows found."), appearance);
 
         let mut workflow_documentation_link_text =
-            Flex::row().with_child(CategoriesView::text_label("Try ", appearance));
+            Flex::row().with_child(CategoriesView::text_label(i18n::tr("Try "), appearance));
 
         workflow_documentation_link_text.add_child(
             appearance
                 .ui_builder()
                 .link(
-                    "creating your own workflow".into(),
+                    i18n::tr("creating your own workflow").into(),
                     Some(
                         "https://docs.warp.dev/knowledge-and-collaboration/warp-drive/workflows"
                             .into(),
@@ -938,7 +938,7 @@ impl CategoriesView {
         let theme = appearance.theme();
         workflow_types_list.add_child(
             Container::new(Self::workflow_types_label(
-                "Categories",
+                i18n::tr("Categories"),
                 Some(theme.sub_text_color(theme.surface_2()).into_solid()),
                 appearance.ui_builder(),
             ))
@@ -1242,7 +1242,7 @@ impl View for CategoriesView {
 
 impl VoltronFeatureViewMeta for CategoriesView {
     fn editor_placeholder_text(&self) -> &'static str {
-        "Search workflows"
+        i18n::tr("Search workflows")
     }
 
     fn custom_action() -> Option<CustomAction> {

@@ -98,7 +98,7 @@ impl Suggestion {
         priority: Priority,
     ) -> Self {
         let replacement_text = replacement_text.into();
-        let description = format!("Abbreviation for \"{replacement_text}\"");
+        let description = i18n::tr!("Abbreviation for \"{text}\"", text = replacement_text);
         Self {
             display: display_text.into(),
             replacement: replacement_text,

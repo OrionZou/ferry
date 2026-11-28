@@ -220,7 +220,7 @@ impl Input {
                     .filter(|name| !name.is_empty())
                 else {
                     show_error_toast(
-                        "Please provide a tab name after /rename-tab".to_owned(),
+                        i18n::tr("Please provide a tab name after /rename-tab").to_owned(),
                         ctx,
                     );
                     return true;
@@ -243,9 +243,9 @@ impl Input {
                     .filter(|name| !name.is_empty())
                 else {
                     show_error_toast(
-                        format!(
-                            "Please provide a color after /set-tab-color ({})",
-                            supported_options()
+                        i18n::tr!(
+                            "Please provide a color after /set-tab-color ({options})",
+                            options = supported_options()
                         ),
                         ctx,
                     );
@@ -263,9 +263,10 @@ impl Input {
                         Some(c) => SelectedTabColor::Color(c),
                         None => {
                             show_error_toast(
-                                format!(
-                                    "Unknown tab color '{arg}'. Use one of: {}.",
-                                    supported_options()
+                                i18n::tr!(
+                                    "Unknown tab color '{color}'. Use one of: {options}.",
+                                    color = arg,
+                                    options = supported_options()
                                 ),
                                 ctx,
                             );
@@ -293,7 +294,7 @@ impl Input {
                             ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
                                 toast_stack.add_ephemeral_toast(
                                     DismissibleToast::error(
-                                        "The /open-file command is only available for local sessions"
+                                        i18n::tr("The /open-file command is only available for local sessions")
                                             .to_owned(),
                                     ),
                                     window_id,
@@ -328,7 +329,7 @@ impl Input {
                             }
                             Ok(_) => {
                                 show_error_toast(
-                                    "The /open-file command only works for files, not directories"
+                                    i18n::tr("The /open-file command only works for files, not directories")
                                         .to_owned(),
                                     ctx,
                                 );
@@ -336,7 +337,7 @@ impl Input {
                             }
                             Err(_) => {
                                 show_error_toast(
-                                    format!("File not found: {}", file_path.display()),
+                                    i18n::tr!("File not found: {path}", path = file_path.display()),
                                     ctx,
                                 );
                                 return true;
@@ -354,7 +355,8 @@ impl Input {
                 #[cfg(not(feature = "local_fs"))]
                 {
                     show_error_toast(
-                        "The /open-file command is not supported in this build".to_owned(),
+                        i18n::tr("The /open-file command is not supported in this build")
+                            .to_owned(),
                         ctx,
                     );
                     return true;
@@ -390,7 +392,7 @@ impl Input {
                     .shared_session_status()
                     .is_sharer_or_viewer()
                 {
-                    show_error_toast("Session is already being shared".to_owned(), ctx);
+                    show_error_toast(i18n::tr("Session is already being shared").to_owned(), ctx);
                     return true;
                 }
                 ctx.emit(Event::StartRemoteControl);

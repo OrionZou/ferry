@@ -200,23 +200,24 @@ mod package_manager {
                 FormattedTextLine::Heading(FormattedTextHeader {
                     // Make this an <h3>
                     heading_size: 3,
-                    text: vec![FormattedTextFragment::bold(format!(
-                        "Run {package_manager_name} to update"
+                    text: vec![FormattedTextFragment::bold(i18n::tr!(
+                        "Run {package_manager_name} to update",
+                        package_manager_name = package_manager_name
                     ))],
                 }),
                 FormattedTextLine::Line(vec![
-                    FormattedTextFragment::plain_text("If you installed Warp using "),
+                    FormattedTextFragment::plain_text(i18n::tr("If you installed Warp using ")),
                     FormattedTextFragment::bold(package_manager_name),
-                    FormattedTextFragment::plain_text(
+                    FormattedTextFragment::plain_text(i18n::tr(
                         " or a compatible tool, the pre-filled command will update Warp for you.",
-                    ),
+                    )),
                 ]),
             ];
 
             if self.package_manager.needs_repository_configuration() {
                 lines.push(FormattedTextLine::Line(vec![
                     FormattedTextFragment::plain_text(
-                        "\nThe command below includes a one-time configuration of the Warp package repository and PGP signing key.",
+                        i18n::tr("\nThe command below includes a one-time configuration of the Warp package repository and PGP signing key."),
                     ),
                 ]));
             }
@@ -227,21 +228,23 @@ mod package_manager {
             {
                 lines.push(FormattedTextLine::Line(vec![
                     FormattedTextFragment::plain_text(
-                        "\nThe ",
+                        i18n::tr("\nThe "),
                     ),
                     FormattedTextFragment::inline_code("warp_handle_dist_upgrade"),
                     FormattedTextFragment::plain_text(
-                        " function ensures the Warp package repository is enabled, as we've detected you recently upgraded your distribution.",
+                        i18n::tr(" function ensures the Warp package repository is enabled, as we've detected you recently upgraded your distribution."),
                     ),
                 ]));
             }
 
             lines.push(FormattedTextLine::Line(vec![
-                FormattedTextFragment::plain_text("\nReview the command below, then "),
-                FormattedTextFragment::bold("press enter"),
-                FormattedTextFragment::plain_text(" to install the update and re-launch Warp.  "),
+                FormattedTextFragment::plain_text(i18n::tr("\nReview the command below, then ")),
+                FormattedTextFragment::bold(i18n::tr("press enter")),
+                FormattedTextFragment::plain_text(i18n::tr(
+                    " to install the update and re-launch Warp.  ",
+                )),
                 FormattedTextFragment::hyperlink(
-                    "Please report any issues",
+                    i18n::tr("Please report any issues"),
                     "https://github.com/warpdotdev/Warp/issues/new/choose",
                 ),
             ]));

@@ -79,7 +79,7 @@ impl View for SshRemoteServerFailedBanner {
         .finish();
 
         let title = Text::new(
-            BANNER_TITLE.to_string(),
+            i18n::tr(BANNER_TITLE).to_string(),
             appearance.ui_font_family(),
             font_size,
         )
@@ -87,7 +87,7 @@ impl View for SshRemoteServerFailedBanner {
         .finish();
 
         let body = Text::new(
-            BANNER_BODY.to_string(),
+            i18n::tr(BANNER_BODY).to_string(),
             appearance.ui_font_family(),
             small_font_size,
         )

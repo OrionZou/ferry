@@ -685,9 +685,9 @@ impl PersistedWorkspace {
                     if let Some(window_id) = WindowManager::as_ref(ctx).active_window() {
                         ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
                             toast_stack.add_ephemeral_toast(
-                                DismissibleToast::success(format!(
-                                    "{} installed and enabled successfully.",
-                                    server_type.binary_name()
+                                DismissibleToast::success(i18n::tr!(
+                                    "{name} installed and enabled successfully.",
+                                    name = server_type.binary_name()
                                 )),
                                 window_id,
                                 ctx,
@@ -724,10 +724,10 @@ impl PersistedWorkspace {
                     if let Some(window_id) = WindowManager::as_ref(ctx).active_window() {
                         ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
                             toast_stack.add_ephemeral_toast(
-                                DismissibleToast::error(format!(
-                                    "Failed to install {}: {}",
-                                    server_type.binary_name(),
-                                    e
+                                DismissibleToast::error(i18n::tr!(
+                                    "Failed to install {name}: {error}",
+                                    name = server_type.binary_name(),
+                                    error = e
                                 )),
                                 window_id,
                                 ctx,
@@ -841,11 +841,12 @@ impl PersistedWorkspace {
                         },
                         ctx
                     );
-                    if let Some(window_id) = WindowManager::as_ref(ctx).active_window()
-                    {
+                    if let Some(window_id) = WindowManager::as_ref(ctx).active_window() {
                         ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
-                            let toast = DismissibleToast::error(format!(
-                                "Failed to start LSP server for {workspace_root_display} with error {e}",
+                            let toast = DismissibleToast::error(i18n::tr!(
+                                "Failed to start LSP server for {workspace} with error {error}",
+                                workspace = workspace_root_display,
+                                error = e
                             ));
                             toast_stack.add_ephemeral_toast(toast, window_id, ctx);
                         });

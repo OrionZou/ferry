@@ -115,13 +115,13 @@ impl ThemeChooserMode {
         let hint_text = match self {
             ThemeChooserMode::SystemAgnostic => appearance
                 .ui_builder()
-                .paragraph("Change your current theme.".to_string()),
-            ThemeChooserMode::SystemLight => appearance
-                .ui_builder()
-                .paragraph("Pick a theme for when your system is in light mode.".to_string()),
-            ThemeChooserMode::SystemDark => appearance
-                .ui_builder()
-                .paragraph("Pick a theme for when your system is in dark mode.".to_string()),
+                .paragraph(i18n::tr("Change your current theme.").to_string()),
+            ThemeChooserMode::SystemLight => appearance.ui_builder().paragraph(
+                i18n::tr("Pick a theme for when your system is in light mode.").to_string(),
+            ),
+            ThemeChooserMode::SystemDark => appearance.ui_builder().paragraph(
+                i18n::tr("Pick a theme for when your system is in dark mode.").to_string(),
+            ),
         };
         hint_text
             .build()
@@ -636,7 +636,7 @@ impl ThemeChooser {
                     Align::new(
                         appearance
                             .ui_builder()
-                            .span(THEME_CHOOSER_TITLE.to_string())
+                            .span(i18n::tr(THEME_CHOOSER_TITLE).to_string())
                             .with_style(UiComponentStyles {
                                 font_family_id: Some(appearance.ui_font_family()),
                                 font_size: Some(TITLE_FONT_SIZE),
@@ -742,7 +742,7 @@ impl ThemeChooser {
                 .with_child(
                     appearance
                         .ui_builder()
-                        .span("No matching themes!".to_string())
+                        .span(i18n::tr("No matching themes!").to_string())
                         .build()
                         .finish(),
                 )

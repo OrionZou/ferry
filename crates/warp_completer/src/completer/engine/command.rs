@@ -142,7 +142,7 @@ fn alias_suggestion(command: &str, context: &dyn CompletionContext) -> Option<Su
     context.alias_command(command).map(|value| {
         Suggestion::with_same_display_and_replacement(
             command,
-            Some(format!("Alias for \"{value}\"")),
+            Some(i18n::tr!("Alias for \"{value}\"", value = value)),
             SuggestionType::Command(context.alias_and_function_case_sensitivity()),
             Priority::default(),
         )
@@ -153,7 +153,7 @@ fn function_suggestion(command: &str, context: &dyn CompletionContext) -> Option
     context.functions()?.get(command).map(|_| {
         Suggestion::with_same_display_and_replacement(
             command,
-            Some("Shell function".to_string()),
+            Some(i18n::tr("Shell function").to_string()),
             SuggestionType::Command(context.alias_and_function_case_sensitivity()),
             Priority::default(),
         )
@@ -164,7 +164,7 @@ fn builtin_suggestion(command: &str, context: &dyn CompletionContext) -> Option<
     context.builtins()?.get(command).map(|_| {
         Suggestion::with_same_display_and_replacement(
             command,
-            Some("Shell builtin".to_string()),
+            Some(i18n::tr("Shell builtin").to_string()),
             SuggestionType::Command(TopLevelCommandCaseSensitivity::CaseSensitive),
             Priority::default(),
         )

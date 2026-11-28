@@ -29,7 +29,7 @@ impl Menu {
     }
 
     pub fn is_window_menu(&self) -> bool {
-        &self.title == "Window"
+        self.title == "Window" || self.title == i18n::tr("Window")
     }
 }
 

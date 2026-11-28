@@ -292,7 +292,7 @@ pub struct WorkflowView {
 
 impl WorkflowView {
     pub fn new_in_pane(ctx: &mut ViewContext<Self>) -> Self {
-        let pane_configuration = ctx.add_model(|_ctx| PaneConfiguration::new("Untitled"));
+        let pane_configuration = ctx.add_model(|_ctx| PaneConfiguration::new(i18n::tr("Untitled")));
 
         Self::new_internal(ctx, ContainerConfiguration::Pane(pane_configuration))
     }
@@ -314,7 +314,7 @@ impl WorkflowView {
             ctx,
             Some(header_font_size),
             Some(ui_font_family),
-            Some(TITLE_PLACEHOLDER_TEXT),
+            Some(i18n::tr(TITLE_PLACEHOLDER_TEXT)),
             false,
             true,
             true,
@@ -324,7 +324,7 @@ impl WorkflowView {
             ctx,
             Some(EDITOR_FONT_SIZE),
             Some(ui_font_family),
-            Some(DESCRIPTION_PLACEHOLDER_TEXT),
+            Some(i18n::tr(DESCRIPTION_PLACEHOLDER_TEXT)),
             false,
             false,
             true,
@@ -1446,7 +1446,7 @@ impl WorkflowView {
     fn save_aliases(&mut self, ctx: &mut ViewContext<Self>) {
         if let Err(e) = self.alias_bar.update(ctx, |bar, ctx| bar.save(ctx)) {
             log::error!("Error saving aliases: {e:?}");
-            self.display_error_toast("Error saving aliases".to_string(), ctx);
+            self.display_error_toast(i18n::tr("Error saving aliases").to_string(), ctx);
         }
     }
 
@@ -1456,7 +1456,7 @@ impl WorkflowView {
         // Block saving if secrets are detected in the workflow when secret redaction is enabled.
         if self.workflow_contains_secrets(ctx) {
             self.display_error_toast(
-                "This workflow cannot be saved because it contains secrets".to_string(),
+                i18n::tr("This workflow cannot be saved because it contains secrets").to_string(),
                 ctx,
             );
             return;
@@ -1490,7 +1490,10 @@ impl WorkflowView {
                     id
                 } else {
                     log::error!("No client_id obtained for creating workflow");
-                    self.display_error_toast(String::from("Could not create workflow"), ctx);
+                    self.display_error_toast(
+                        String::from(i18n::tr("Could not create workflow")),
+                        ctx,
+                    );
                     return;
                 };
 
@@ -1600,7 +1603,7 @@ impl WorkflowView {
         let window_id = ctx.window_id();
         crate::workspace::ToastStack::handle(ctx).update(ctx, |stack, ctx| {
             stack.add_ephemeral_toast(
-                DismissibleToast::success("Command copied.".to_string()),
+                DismissibleToast::success(i18n::tr("Command copied.").to_string()),
                 window_id,
                 ctx,
             );
@@ -1780,7 +1783,7 @@ impl WorkflowView {
             WorkflowViewMode::Edit => {
                 let mode_text = appearance
                     .ui_builder()
-                    .span("Editing")
+                    .span(i18n::tr("Editing"))
                     .with_style(base_text_styles)
                     .build();
                 let edit_button = accent_icon_button(
@@ -1795,7 +1798,7 @@ impl WorkflowView {
             WorkflowViewMode::View => {
                 let mode_text = appearance
                     .ui_builder()
-                    .span("Viewing")
+                    .span(i18n::tr("Viewing"))
                     .with_style(base_text_styles)
                     .build();
                 let edit_button = icon_button(
@@ -1815,7 +1818,7 @@ impl WorkflowView {
                 let ui_builder = appearance.ui_builder().clone();
                 edit_button = edit_button.with_tooltip(move || {
                     ui_builder
-                        .tool_tip("Sign in to edit".to_string())
+                        .tool_tip(i18n::tr("Sign in to edit").to_string())
                         .build()
                         .finish()
                 });
@@ -2064,7 +2067,7 @@ impl WorkflowView {
                 if state.is_hovered() {
                     let tooltip = ConstrainedBox::new(
                         ui_builder
-                            .tool_tip(ALIAS_HELP_TEXT.to_string())
+                            .tool_tip(i18n::tr(ALIAS_HELP_TEXT).to_string())
                             .build()
                             .finish(),
                     )
@@ -2090,7 +2093,7 @@ impl WorkflowView {
             .with_children([
                 Flex::row()
                     .with_children([
-                        self.render_section_header("Aliases", appearance),
+                        self.render_section_header(i18n::tr("Aliases"), appearance),
                         Container::new(help_icon).with_margin_left(4.).finish(),
                     ])
                     .with_cross_axis_alignment(CrossAxisAlignment::Center)
@@ -2117,7 +2120,7 @@ impl WorkflowView {
                 padding: Some(Coords::uniform(BUTTON_PADDING)),
                 ..Default::default()
             })
-            .with_text_label(KEEP_EDITING_TEXT.into())
+            .with_text_label(i18n::tr(KEEP_EDITING_TEXT).into())
             .build()
             .with_cursor(Cursor::PointingHand)
             .on_click(move |ctx, _, _| {
@@ -2137,7 +2140,7 @@ impl WorkflowView {
                 padding: Some(Coords::uniform(BUTTON_PADDING)),
                 ..Default::default()
             })
-            .with_text_label(DISCARD_CHANGES_TEXT.into())
+            .with_text_label(i18n::tr(DISCARD_CHANGES_TEXT).into())
             .build()
             .with_cursor(Cursor::PointingHand)
             .on_click(move |ctx, _, _| {
@@ -2147,7 +2150,7 @@ impl WorkflowView {
 
         Container::new(
             Dialog::new(
-                UNSAVED_CHANGES_TEXT.to_string(),
+                i18n::tr(UNSAVED_CHANGES_TEXT).to_string(),
                 None,
                 dialog_styles(appearance),
             )
@@ -2215,8 +2218,10 @@ impl WorkflowView {
         let mut save_button = self.build_footer_button(
             ButtonVariant::Accent,
             match self.workflow_view_mode {
-                WorkflowViewMode::Create => CREATE_BUTTON_TEXT.into(),
-                WorkflowViewMode::Edit | WorkflowViewMode::View => SAVE_BUTTON_TEXT.into(),
+                WorkflowViewMode::Create => i18n::tr(CREATE_BUTTON_TEXT).into(),
+                WorkflowViewMode::Edit | WorkflowViewMode::View => {
+                    i18n::tr(SAVE_BUTTON_TEXT).into()
+                }
             },
             None,
             self.ui_state_handles.save_workflow_state.clone(),
@@ -2283,7 +2288,7 @@ impl WorkflowView {
                 let run_on_desktop_button = self
                     .build_footer_button(
                         ButtonVariant::Accent,
-                        RUN_ON_DESKTOP_BUTTON_TEXT.to_string(),
+                        i18n::tr(RUN_ON_DESKTOP_BUTTON_TEXT).to_string(),
                         Some((Icon::Laptop, TextAndIconAlignment::IconFirst)),
                         // Reuse the execute button's handle since it's only shown if running workflows is
                         // supported.
@@ -2404,9 +2409,9 @@ impl WorkflowView {
 
         let appearance = Appearance::as_ref(app);
         let text = if deleted {
-            "You no longer have access to this workflow"
+            i18n::tr("You no longer have access to this workflow")
         } else {
-            "Workflow moved to trash"
+            i18n::tr("Workflow moved to trash")
         };
 
         let mut stack = Stack::new();
@@ -2460,11 +2465,11 @@ impl WorkflowView {
                         )
                         .with_tooltip(move || {
                             ui_builder
-                                .tool_tip("Restore workflow from trash".to_string())
+                                .tool_tip(i18n::tr("Restore workflow from trash").to_string())
                                 .build()
                                 .finish()
                         })
-                        .with_text_label("Restore".to_string())
+                        .with_text_label(i18n::tr("Restore").to_string())
                         .build()
                         .on_click(|ctx, _, _| ctx.dispatch_typed_action(WorkflowAction::Untrash))
                         .finish(),

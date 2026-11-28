@@ -49,7 +49,7 @@ impl WarpDriveItem for WarpDriveEnvVarCollection {
         let title_to_render = if let Some(title) = title_text {
             title
         } else {
-            "Untitled".to_string()
+            i18n::tr("Untitled").to_string()
         };
         let title = appearance
             .ui_builder()

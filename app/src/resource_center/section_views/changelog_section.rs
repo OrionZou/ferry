@@ -97,9 +97,11 @@ impl ChangelogSectionView {
             improvements_highlighted_link: Default::default(),
             bug_fixes_highlighted_link: Default::default(),
             changelog_fetch_error: create_formatted_text_from_string(
-                CHANGELOG_FETCH_ERROR_MSG.to_string(),
+                i18n::tr(CHANGELOG_FETCH_ERROR_MSG).to_string(),
             ),
-            changelog_loading: create_formatted_text_from_string(CHANGELOG_LOADING_MSG.to_string()),
+            changelog_loading: create_formatted_text_from_string(
+                i18n::tr(CHANGELOG_LOADING_MSG).to_string(),
+            ),
         }
     }
 
@@ -241,7 +243,7 @@ fn render_special_changelog_header(
                     Container::new(
                         appearance
                             .ui_builder()
-                            .span(title.to_ascii_uppercase())
+                            .span(i18n::tr(title).to_uppercase())
                             .with_style(UiComponentStyles {
                                 font_color: Some(appearance.theme().failed_block_color().into()),
                                 font_weight: Some(Weight::Bold),
@@ -285,7 +287,7 @@ fn render_basic_changelog_header(
                 Container::new(
                     appearance
                         .ui_builder()
-                        .span(title.to_string())
+                        .span(i18n::tr(title).to_string())
                         .with_style(UiComponentStyles {
                             font_color: Some(
                                 appearance
@@ -366,7 +368,7 @@ impl SectionView for ChangelogSectionView {
             appearance
                 .ui_builder()
                 .link(
-                    "Read all changelogs".into(),
+                    i18n::tr("Read all changelogs").into(),
                     Some("https://docs.warp.dev/changelog".into()),
                     None,
                     self.changelog_button_mouse_states

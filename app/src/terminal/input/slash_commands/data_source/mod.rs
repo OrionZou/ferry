@@ -208,7 +208,7 @@ impl InlineItem {
             action: AcceptSlashCommand { id: *command_id },
             icon_path: command.icon_path,
             name: command.name.to_owned(),
-            description: Some(command.description.to_owned()),
+            description: Some(i18n::tr(command.description).to_owned()),
             font_family: appearance.monospace_font_family(),
             name_match_result: None,
             description_match_result: None,

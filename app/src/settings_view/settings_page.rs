@@ -304,10 +304,14 @@ pub fn render_sub_sub_header(
     let mut sub_sub_header = Flex::row().with_child(
         Container::new(
             Align::new(
-                Text::new_inline(text_name, appearance.ui_font_family(), CONTENT_FONT_SIZE)
-                    .with_style(Properties::default().weight(Weight::Bold))
-                    .with_color(appearance.theme().active_ui_text_color().into())
-                    .finish(),
+                Text::new_inline(
+                    i18n::tr(&text_name.into()).to_owned(),
+                    appearance.ui_font_family(),
+                    CONTENT_FONT_SIZE,
+                )
+                .with_style(Properties::default().weight(Weight::Bold))
+                .with_color(appearance.theme().active_ui_text_color().into())
+                .finish(),
             )
             .left()
             .finish(),
@@ -422,7 +426,8 @@ pub fn render_info_icon<T: Clone + Action>(
 ) -> Box<dyn Element> {
     let tooltip_text = additional_info
         .tooltip_override_text
-        .unwrap_or("Click to learn more in docs".to_owned());
+        .map(|text| i18n::tr(&text).to_owned())
+        .unwrap_or_else(|| i18n::tr("Click to learn more in docs").to_owned());
     let icon = Container::new(
         ConstrainedBox::new(
             Icon::Info
@@ -480,7 +485,11 @@ pub fn render_local_only_icon(
         .ui_builder()
         .local_only_icon_with_tooltip(
             13.,
-            custom_tooltip.unwrap_or("This setting is not synced to your other devices".to_owned()),
+            custom_tooltip
+                .map(|text| i18n::tr(&text).to_owned())
+                .unwrap_or_else(|| {
+                    i18n::tr("This setting is not synced to your other devices").to_owned()
+                }),
             mouse_state.clone(),
         )
         .finish();
@@ -554,7 +563,7 @@ pub fn render_body_item_label_internal<T: Clone + Action>(
                 Some(
                     appearance
                         .ui_builder()
-                        .span(secondary_text)
+                        .span(i18n::tr(&secondary_text).to_owned())
                         .with_style(UiComponentStyles {
                             font_color: Some(
                                 warp_theme
@@ -684,7 +693,7 @@ pub fn build_toggle_element(
     if let Some(description_text) = description_text {
         let description = appearance
             .ui_builder()
-            .paragraph(description_text)
+            .paragraph(i18n::tr(&description_text).to_owned())
             .with_style(UiComponentStyles {
                 font_color: Some(blended_colors::text_sub(
                     appearance.theme(),
@@ -1455,14 +1464,15 @@ impl<V: warpui::View> PageType<V> {
                 let num_categories = categories.len();
                 for (i, category) in categories.into_iter().enumerate() {
                     if !category.title.is_empty() {
+                        // Category titles get their own translation context: some of them
+                        // ("Cursor") are also proper names elsewhere in the UI.
+                        let title = i18n::tr_ctx("settings category", category.title);
                         if let Some(subtitle) = category.subtitle {
                             page.add_child(render_sub_header_with_description(
-                                appearance,
-                                category.title,
-                                subtitle,
+                                appearance, title, subtitle,
                             ));
                         } else {
-                            page.add_child(render_sub_header(appearance, category.title, None));
+                            page.add_child(render_sub_header(appearance, title, None));
                         }
                     }
                     for widget in &category.widgets {
@@ -1704,5 +1714,5 @@ pub(super) fn build_reset_button(
             font_size: Some(appearance.ui_font_size() * 0.8),
             ..Default::default()
         })
-        .with_text_label("Reset to default".to_owned())
+        .with_text_label(i18n::tr("Reset to default").to_owned())
 }

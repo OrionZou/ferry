@@ -734,7 +734,7 @@ impl CloudObjectStatuses {
                         if hover_state.is_hovered() {
                             let tooltip = appearance
                                 .ui_builder()
-                                .tool_tip(tooltip_text.to_string())
+                                .tool_tip(i18n::tr(tooltip_text).to_string())
                                 .build()
                                 .finish();
 

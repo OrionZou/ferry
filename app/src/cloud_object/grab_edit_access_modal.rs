@@ -52,7 +52,7 @@ impl GrabEditAccessModal {
         let theme = appearance.theme();
         let ui_builder = appearance.ui_builder();
 
-        let description = Text::new(EDIT_ANYWAY_TEXT, appearance.ui_font_family(), 13.)
+        let description = Text::new(i18n::tr(EDIT_ANYWAY_TEXT), appearance.ui_font_family(), 13.)
             .with_style(Properties {
                 style: Style::Normal,
                 weight: Weight::Bold,
@@ -67,7 +67,7 @@ impl GrabEditAccessModal {
             .finish();
 
         Dialog::new(
-            CURRENTLY_EDITED_LABEL.to_string(),
+            i18n::tr(CURRENTLY_EDITED_LABEL).to_string(),
             None,
             dialog_styles(appearance),
         )
@@ -80,7 +80,7 @@ impl GrabEditAccessModal {
                         ButtonVariant::Basic,
                         self.mouse_state_handles.cancel_button.clone(),
                     )
-                    .with_text_label(CANCEL_CTA_LABEL.to_string())
+                    .with_text_label(i18n::tr(CANCEL_CTA_LABEL).to_string())
                     .build()
                     .on_click(|ctx, _, _| {
                         ctx.dispatch_typed_action(GrabEditAccessModalAction::Close)
@@ -97,7 +97,7 @@ impl GrabEditAccessModal {
                     ButtonVariant::Warn,
                     self.mouse_state_handles.edit_anyway_button.clone(),
                 )
-                .with_text_label(EDIT_ANYWAY_CTA_LABEL.to_string())
+                .with_text_label(i18n::tr(EDIT_ANYWAY_CTA_LABEL).to_string())
                 .build()
                 .on_click(|ctx, _, _| {
                     ctx.dispatch_typed_action(GrabEditAccessModalAction::GrabEditAccess)

@@ -196,8 +196,8 @@ impl DisplayChipMenu {
                     };
                     let mut editor = EditorView::new(options, ctx);
                     let placeholder_text = match chip_menu_type {
-                        ChipMenuType::Directories => "Search directories...",
-                        ChipMenuType::Branches => "Search branches...",
+                        ChipMenuType::Directories => i18n::tr("Search directories..."),
+                        ChipMenuType::Branches => i18n::tr("Search branches..."),
                         ChipMenuType::CodeReview => {
                             unreachable!("search input should not be constructed")
                         }
@@ -572,7 +572,7 @@ impl DisplayChipMenu {
             if !self.search_query.is_empty() {
                 return Container::new(
                     Text::new(
-                        "No results found",
+                        i18n::tr("No results found"),
                         appearance.ui_font_family(),
                         appearance.ui_font_size(),
                     )

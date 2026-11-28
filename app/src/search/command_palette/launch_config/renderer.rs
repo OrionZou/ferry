@@ -115,13 +115,13 @@ impl LaunchConfig {
         let num_tabs: usize = self.windows.iter().map(|window| window.tabs.len()).sum();
         let mut windows_str = num_windows.to_string();
         match num_windows {
-            1 => windows_str.push_str(" window "),
-            _ => windows_str.push_str(" windows"),
+            1 => windows_str.push_str(i18n::tr(" window ")),
+            _ => windows_str.push_str(i18n::tr(" windows")),
         }
         let mut tabs_str = num_tabs.to_string();
         match num_tabs {
-            1 => tabs_str.push_str(" tab "),
-            _ => tabs_str.push_str(" tabs"),
+            1 => tabs_str.push_str(i18n::tr(" tab ")),
+            _ => tabs_str.push_str(i18n::tr(" tabs")),
         }
         Flex::row()
             .with_children(vec![

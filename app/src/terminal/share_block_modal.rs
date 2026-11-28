@@ -152,7 +152,7 @@ pub fn init(app: &mut AppContext) {
         FixedBinding::custom(
             CustomAction::Copy,
             ShareBlockModalAction::CopyLink,
-            "Copy",
+            i18n::tr("Copy"),
             id!(ShareBlockModal::ui_name()),
         ),
         FixedBinding::new(
@@ -187,7 +187,7 @@ impl ShareBlockModal {
                 },
                 ctx,
             );
-            editor.set_placeholder_text(BLOCK_TITLE_PLACEHOLDER, ctx);
+            editor.set_placeholder_text(i18n::tr(BLOCK_TITLE_PLACEHOLDER), ctx);
             editor
         });
         ctx.subscribe_to_view(&block_title_editor, move |_, _, _, ctx| {
@@ -365,7 +365,7 @@ impl ShareBlockModal {
 
     fn display_failure_toast(&mut self, ctx: &mut ViewContext<Self>) {
         ctx.emit(ShareBlockModalEvent::ShowToast {
-            message: BLOCK_CREATION_FAILED_MESSAGE.to_string(),
+            message: i18n::tr(BLOCK_CREATION_FAILED_MESSAGE).to_string(),
             flavor: ToastFlavor::Error,
         });
     }
@@ -443,7 +443,7 @@ impl ShareBlockModal {
             );
             ctx.clipboard().write(ClipboardContent::plain_text(link));
             ctx.emit(ShareBlockModalEvent::ShowToast {
-                message: "Link copied.".to_string(),
+                message: i18n::tr("Link copied.").to_string(),
                 flavor: ToastFlavor::Default,
             });
         }
@@ -489,7 +489,7 @@ impl ShareBlockModal {
         ctx.clipboard()
             .write(ClipboardContent::plain_text(embed_snippet));
         ctx.emit(ShareBlockModalEvent::ShowToast {
-            message: "Embed code copied.".to_string(),
+            message: i18n::tr("Embed code copied.").to_string(),
             flavor: ToastFlavor::Success,
         });
     }
@@ -569,7 +569,7 @@ impl ShareBlockModal {
     fn render_create_block_buttons_row(&self, appearance: &Appearance) -> Box<dyn Element> {
         let create_link_button = self.render_create_block_button(
             appearance,
-            "Create link",
+            i18n::tr("Create link"),
             Icon::Link,
             ButtonVariant::Accent,
             self.mouse_state_handles
@@ -579,7 +579,7 @@ impl ShareBlockModal {
         );
         let get_embed_button = self.render_create_block_button(
             appearance,
-            "Get embed",
+            i18n::tr("Get embed"),
             Icon::Code1,
             ButtonVariant::Basic,
             self.mouse_state_handles
@@ -606,7 +606,7 @@ impl ShareBlockModal {
             TextAndIconAlignment::TextFirst,
             if let ShareRequestState::Pending(pending_share_type) = self.request_state {
                 if pending_share_type == share_type {
-                    "Creating block...".to_string()
+                    i18n::tr("Creating block...").to_string()
                 } else {
                     text_label.to_string()
                 }
@@ -681,7 +681,7 @@ impl ShareBlockModal {
         } else {
             let embed_snippet = self
                 .generate_embed_snippet(app)
-                .unwrap_or("Error generating embed snippet".to_string());
+                .unwrap_or(i18n::tr("Error generating embed snippet").to_string());
             col.add_child(self.render_embed_label(appearance, embed_snippet));
             col.add_child(
                 Align::new(
@@ -707,7 +707,7 @@ impl ShareBlockModal {
                     .manage_permalinks_mouse_state
                     .clone(),
             )
-            .with_centered_text_label("Manage shared blocks".to_string())
+            .with_centered_text_label(i18n::tr("Manage shared blocks").to_string())
             .with_style(
                 self.button_style_overrides(appearance)
                     .set_font_size(12.)
@@ -739,7 +739,7 @@ impl ShareBlockModal {
     ) -> Box<dyn Element> {
         let text_and_icon = TextAndIcon::new(
             TextAndIconAlignment::TextFirst,
-            "Copy".to_string(),
+            i18n::tr("Copy").to_string(),
             Icon::Copy.to_warpui_icon(appearance.theme().active_ui_text_color()),
             MainAxisSize::Max,
             MainAxisAlignment::Center,
@@ -813,7 +813,7 @@ impl ShareBlockModal {
             if link_generated {
                 self.block_title_editor.as_ref(app).buffer_text(app)
             } else {
-                "Share block".to_string()
+                i18n::tr("Share block").to_string()
             },
             appearance.ui_font_family(),
             24.,
@@ -876,7 +876,7 @@ impl ShareBlockModal {
                         .clone(),
                     self.embed_display_options
                         .iter()
-                        .map(|x| RadioButtonItem::text(x.0.clone()))
+                        .map(|x| RadioButtonItem::text(i18n::tr(&x.0).to_owned()))
                         .collect(),
                     self.embed_display_handles
                         .embed_display_state_handle
@@ -901,7 +901,7 @@ impl ShareBlockModal {
                 .finish();
             let show_prompt_description = appearance
                 .ui_builder()
-                .span("Show prompt".to_string())
+                .span(i18n::tr("Show prompt").to_string())
                 .build()
                 .with_margin_left(2.)
                 .finish();
@@ -1002,7 +1002,10 @@ impl ShareBlockModal {
 
             let redact_secrets_description = appearance
                 .ui_builder()
-                .span("Redact secrets (API keys, passwords, IP addresses, PII etc.)".to_string())
+                .span(
+                    i18n::tr("Redact secrets (API keys, passwords, IP addresses, PII etc.)")
+                        .to_string(),
+                )
                 .build()
                 .with_margin_left(4.)
                 .finish();

@@ -1269,14 +1269,17 @@ impl CurrentPrompt {
                 if has_value {
                     if let Some(chip) = chip_kind.to_chip() {
                         Some(
-                            MenuItemFields::new(format!("Copy {}", chip.title()))
-                                .with_on_select_action(TerminalAction::ContextMenu(
-                                    ContextMenuAction::CopyPrompt {
-                                        position,
-                                        part: PromptPart::ContextChip(chip_kind),
-                                    },
-                                ))
-                                .into_item(),
+                            MenuItemFields::new(i18n::tr!(
+                                "Copy {name}",
+                                name = i18n::tr(chip.title())
+                            ))
+                            .with_on_select_action(TerminalAction::ContextMenu(
+                                ContextMenuAction::CopyPrompt {
+                                    position,
+                                    part: PromptPart::ContextChip(chip_kind),
+                                },
+                            ))
+                            .into_item(),
                         )
                     } else {
                         log::error!("Missing definition for chip: {chip_kind:?}");

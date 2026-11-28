@@ -194,7 +194,7 @@ impl WorkflowModal {
             ctx,
             Some(header_font_size),
             Some(ui_font_family),
-            Some(TITLE_PLACEHOLDER_TEXT),
+            Some(i18n::tr(TITLE_PLACEHOLDER_TEXT)),
             false, /* vim_keybindings */
             true,  /* single_line */
         );
@@ -207,7 +207,7 @@ impl WorkflowModal {
             ctx,
             Some(DESCRIPTION_FONT_SIZE),
             Some(ui_font_family),
-            Some(DESCRIPTION_PLACEHOLDER_TEXT),
+            Some(i18n::tr(DESCRIPTION_PLACEHOLDER_TEXT)),
             false, /* vim_keybindings */
             false, /* single_line */
         );
@@ -1144,7 +1144,7 @@ impl WorkflowModal {
                                 ctx,
                                 Some(ARGUMENT_EDITOR_FONT_SIZE),
                                 Some(ui_font_family),
-                                Some(ARGUMENT_DESCRIPTION_PLACEHOLDER_TEXT),
+                                Some(i18n::tr(ARGUMENT_DESCRIPTION_PLACEHOLDER_TEXT)),
                                 false, /* vim_keybindings */
                                 false,
                             );
@@ -1160,7 +1160,7 @@ impl WorkflowModal {
                                 ctx,
                                 Some(ARGUMENT_EDITOR_FONT_SIZE),
                                 Some(ui_font_family),
-                                Some(ARGUMENT_DEFAULT_VALUE_PLACEHOLDER_TEXT),
+                                Some(i18n::tr(ARGUMENT_DEFAULT_VALUE_PLACEHOLDER_TEXT)),
                                 false, /* vim_keybindings */
                                 false,
                             );
@@ -1555,7 +1555,7 @@ impl WorkflowModal {
                 padding: Some(Coords::uniform(BUTTON_PADDING)),
                 ..Default::default()
             })
-            .with_text_label(ARGUMENT_BUTTON_TEXT.into());
+            .with_text_label(i18n::tr(ARGUMENT_BUTTON_TEXT).into());
 
         if self.is_new_argument_button_disabled() {
             new_argument_button = new_argument_button.disabled();
@@ -1571,7 +1571,7 @@ impl WorkflowModal {
                 Some(primary_hovered_and_clicked_styles),
                 Some(primary_disabled_styles),
             )
-            .with_text_label(SAVE_BUTTON_TEXT.into());
+            .with_text_label(i18n::tr(SAVE_BUTTON_TEXT).into());
 
         if self.is_save_workflow_button_disabled() {
             save_button = save_button.disabled();
@@ -1623,7 +1623,7 @@ impl WorkflowModal {
                 padding: Some(Coords::uniform(BUTTON_PADDING)),
                 ..Default::default()
             })
-            .with_text_label(KEEP_EDITING_TEXT.into())
+            .with_text_label(i18n::tr(KEEP_EDITING_TEXT).into())
             .build()
             .with_cursor(Cursor::PointingHand)
             .on_click(move |ctx, _, _| {
@@ -1643,7 +1643,7 @@ impl WorkflowModal {
                 padding: Some(Coords::uniform(BUTTON_PADDING)),
                 ..Default::default()
             })
-            .with_text_label(DISCARD_CHANGES_TEXT.into())
+            .with_text_label(i18n::tr(DISCARD_CHANGES_TEXT).into())
             .build()
             .with_cursor(Cursor::PointingHand)
             .on_click(move |ctx, _, _| ctx.dispatch_typed_action(WorkflowModalAction::ForceClose))
@@ -1651,7 +1651,7 @@ impl WorkflowModal {
 
         Container::new(
             Dialog::new(
-                UNSAVED_CHANGES_TEXT.to_string(),
+                i18n::tr(UNSAVED_CHANGES_TEXT).to_string(),
                 None,
                 dialog_styles(appearance),
             )

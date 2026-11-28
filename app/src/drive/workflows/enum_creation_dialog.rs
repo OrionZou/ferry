@@ -162,7 +162,7 @@ impl EnumCreationDialog {
                 };
 
                 let mut editor = EditorView::single_line(options, ctx);
-                editor.set_placeholder_text(NAME_PLACEHOLDER_TEXT, ctx);
+                editor.set_placeholder_text(i18n::tr(NAME_PLACEHOLDER_TEXT), ctx);
                 editor
             })
         };
@@ -548,7 +548,7 @@ impl EnumCreationDialog {
                 },
                 ctx,
             );
-            editor.set_placeholder_text(VARIANT_PLACEHOLDER_TEXT, ctx);
+            editor.set_placeholder_text(i18n::tr(VARIANT_PLACEHOLDER_TEXT), ctx);
             editor
         });
 
@@ -627,8 +627,8 @@ impl EnumCreationDialog {
 
     fn render_dialog_header(&self, appearance: &Appearance) -> Box<dyn Element> {
         let text = match self.sync_id {
-            Some(_) => EXISTING_ENUM_SPAN,
-            None => NEW_ENUM_SPAN,
+            Some(_) => i18n::tr(EXISTING_ENUM_SPAN),
+            None => i18n::tr(NEW_ENUM_SPAN),
         };
 
         appearance
@@ -820,7 +820,7 @@ impl EnumCreationDialog {
                 1.,
                 appearance
                     .ui_builder()
-                    .span(STATIC_LABEL_TEXT.to_string())
+                    .span(i18n::tr(STATIC_LABEL_TEXT).to_string())
                     .with_style(UiComponentStyles {
                         font_size: Some(SECTION_FONT_SIZE),
                         ..Default::default()
@@ -861,8 +861,8 @@ impl EnumCreationDialog {
     fn render_footer_buttons(&self, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
         let disable_save = self.should_disable_save(app);
         let save_button_label = match self.sync_id {
-            None => CREATE_BUTTON_LABEL,
-            Some(_) => SAVE_BUTTON_LABEL,
+            None => i18n::tr(CREATE_BUTTON_LABEL),
+            Some(_) => i18n::tr(SAVE_BUTTON_LABEL),
         };
 
         Flex::row()
@@ -876,7 +876,7 @@ impl EnumCreationDialog {
                                 .cancel_button_mouse_state_handle
                                 .clone(),
                             EnumCreationDialogAction::Close,
-                            CANCEL_BUTTON_LABEL,
+                            i18n::tr(CANCEL_BUTTON_LABEL),
                             false,
                             false,
                         ),

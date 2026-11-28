@@ -73,13 +73,13 @@ pub enum SetupStage {
 }
 
 impl SetupStage {
-    fn action_description(self) -> &'static str {
+    fn failure_description(self) -> &'static str {
         match self {
-            Self::DetectPlatform => "detect remote platform",
-            Self::PreinstallCheck => "run preinstall check",
-            Self::CheckBinary => "verify SSH extension",
-            Self::InstallBinary => "install SSH extension",
-            Self::Launch => "start SSH extension",
+            Self::DetectPlatform => i18n::tr("Failed to detect remote platform"),
+            Self::PreinstallCheck => i18n::tr("Failed to run preinstall check"),
+            Self::CheckBinary => i18n::tr("Failed to verify SSH extension"),
+            Self::InstallBinary => i18n::tr("Failed to install SSH extension"),
+            Self::Launch => i18n::tr("Failed to start SSH extension"),
         }
     }
 }
@@ -113,13 +113,15 @@ impl Error {
     /// SSH remote-server failed banner, using `stage` to provide
     /// context-appropriate copy.
     pub fn user_facing_error(&self, stage: SetupStage) -> UserFacingError {
-        let body = format!("Failed to {}", stage.action_description());
+        let body = stage.failure_description().to_owned();
         let detail = match self {
             Self::TimedOut => {
-                Some("The operation timed out — check your network connection".into())
+                Some(i18n::tr("The operation timed out — check your network connection").into())
             }
-            Self::UnsupportedOs { os } => Some(format!("Unsupported OS: {os}")),
-            Self::UnsupportedArch { arch } => Some(format!("Unsupported architecture: {arch}")),
+            Self::UnsupportedOs { os } => Some(i18n::tr!("Unsupported OS: {os}", os = os)),
+            Self::UnsupportedArch { arch } => {
+                Some(i18n::tr!("Unsupported architecture: {arch}", arch = arch))
+            }
             Self::ScriptFailed { exit_code, stderr } => {
                 let truncated = if stderr.chars().count() > MAX_STDERR_DISPLAY_CHARS {
                     let end: usize = stderr
@@ -131,7 +133,11 @@ impl Error {
                 } else {
                     stderr.clone()
                 };
-                Some(format!("Script exited with code {exit_code}: {truncated}"))
+                Some(i18n::tr!(
+                    "Script exited with code {exit_code}: {output}",
+                    exit_code = exit_code,
+                    output = truncated
+                ))
             }
             Self::Other(_) => None,
         };

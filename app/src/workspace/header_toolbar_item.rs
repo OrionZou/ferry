@@ -31,8 +31,8 @@ pub enum HeaderToolbarItemKind {
 impl HeaderToolbarItemKind {
     pub fn display_label(&self) -> &'static str {
         match self {
-            Self::TabsPanel => "Tabs Panel",
-            Self::CodeReview => "Code Review",
+            Self::TabsPanel => i18n::tr("Tabs Panel"),
+            Self::CodeReview => i18n::tr("Code Review"),
         }
     }
 

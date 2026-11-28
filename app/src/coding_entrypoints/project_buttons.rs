@@ -204,11 +204,12 @@ impl View for ProjectButtons {
                 Expanded::new(
                     1.,
                     self.glowing_button(
-                        "Open repository",
+                        i18n::tr("Open repository"),
                         Icon::Folder,
                         ProjectButtonsAction::OpenRepository,
                         TooltipData {
-                            text: "Open an existing local folder or repository".to_string(),
+                            text: i18n::tr("Open an existing local folder or repository")
+                                .to_string(),
                             keybinding: keybinding_name_to_display_string(
                                 "project_buttons:open_repository",
                                 app,

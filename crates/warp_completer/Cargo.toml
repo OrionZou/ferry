@@ -8,6 +8,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+i18n.workspace = true
 async-recursion.workspace = true
 async-trait.workspace = true
 anyhow.workspace = true

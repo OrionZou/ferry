@@ -314,7 +314,7 @@ impl FileNotebookView {
             .as_ref()
             .map(|location| location.name.clone())
             .or_else(|| self.file_state.display_name())
-            .unwrap_or_else(|| "Untitled".to_string())
+            .unwrap_or_else(|| i18n::tr("Untitled").to_string())
     }
 
     pub fn focus(&self, ctx: &mut ViewContext<Self>) {
@@ -732,7 +732,7 @@ impl FileNotebookView {
                 let workflow_type = workflow.named_workflow(|| {
                     self.location
                         .as_ref()
-                        .map(|location| format!("Command from {}", location.name))
+                        .map(|location| i18n::tr!("Command from {name}", name = location.name))
                 });
                 let source = workflow.source.unwrap_or(WorkflowSource::Notebook {
                     notebook_id: None,
@@ -856,7 +856,10 @@ impl FileNotebookView {
             .with_child(
                 appearance
                     .ui_builder()
-                    .paragraph(format!("Could not read {}", source.display_name()))
+                    .paragraph(i18n::tr!(
+                        "Could not read {name}",
+                        name = source.display_name()
+                    ))
                     .with_style(self.state_style(appearance))
                     .build()
                     .finish(),
@@ -869,7 +872,7 @@ impl FileNotebookView {
                         .with_text_and_icon_label(
                             TextAndIcon::new(
                                 TextAndIconAlignment::TextFirst,
-                                "Try again".to_string(),
+                                i18n::tr("Try again").to_string(),
                                 Icon::Refresh.to_warpui_icon(error_text_color),
                                 MainAxisSize::Min,
                                 MainAxisAlignment::Center,
@@ -895,7 +898,7 @@ impl FileNotebookView {
         Align::new(
             appearance
                 .ui_builder()
-                .paragraph(format!("Loading {}...", source.display_name()))
+                .paragraph(i18n::tr!("Loading {name}...", name = source.display_name()))
                 .with_style(self.state_style(appearance))
                 .build()
                 .finish(),
@@ -908,7 +911,7 @@ impl FileNotebookView {
         Align::new(
             appearance
                 .ui_builder()
-                .paragraph("Missing source file".to_string())
+                .paragraph(i18n::tr("Missing source file").to_string())
                 .with_style(self.state_style(appearance))
                 .build()
                 .finish(),
@@ -1287,7 +1290,7 @@ impl FileLocation {
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Unnamed".to_string());
+            .unwrap_or_else(|| i18n::tr("Unnamed").to_string());
 
         Self { breadcrumbs, name }
     }

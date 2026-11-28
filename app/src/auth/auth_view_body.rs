@@ -365,7 +365,7 @@ impl AuthViewBody {
             Flex::row()
                 .with_child(
                     ui_builder
-                        .span("By continuing, you agree to Warp's ")
+                        .span(i18n::tr("By continuing, you agree to Warp's "))
                         .with_style(disclaimer_styles)
                         .build()
                         .finish(),
@@ -373,7 +373,7 @@ impl AuthViewBody {
                 .with_child(
                     ui_builder
                         .link(
-                            "Terms of Service".into(),
+                            i18n::tr("Terms of Service").into(),
                             Some(TOS_URL.into()),
                             None,
                             self.mouse_state_handles.tos_mouse_state_handle.clone(),
@@ -392,7 +392,7 @@ impl AuthViewBody {
         let disclaimer_line_2 = Flex::column()
             .with_child(
                 ui_builder
-                    .paragraph("If you'd like to opt out of analytics,")
+                    .paragraph(i18n::tr("If you'd like to opt out of analytics,"))
                     .with_style(disclaimer_styles)
                     .build()
                     .finish(),
@@ -401,7 +401,7 @@ impl AuthViewBody {
                 Flex::row()
                     .with_child(
                         ui_builder
-                            .paragraph("you can adjust your ")
+                            .paragraph(i18n::tr("you can adjust your "))
                             .with_style(disclaimer_styles)
                             .build()
                             .finish(),
@@ -409,7 +409,7 @@ impl AuthViewBody {
                     .with_child(
                         ui_builder
                             .link(
-                                "Privacy Settings".into(),
+                                i18n::tr("Privacy Settings").into(),
                                 None,
                                 Some(Box::new(|ctx| {
                                     ctx.dispatch_typed_action(AuthViewBodyAction::ShowOverlay(
@@ -559,15 +559,15 @@ impl AuthViewBody {
             Flex::column()
                 .with_child(
                     ui_builder
-                        .paragraph("Are you sure you want to skip login?")
+                        .paragraph(i18n::tr("Are you sure you want to skip login?"))
                         .build()
                         .finish(),
                 )
                 .with_child(
                     ui_builder
-                        .paragraph(
+                        .paragraph(i18n::tr(
                             "You can sign up later, but some features, such as session sharing,",
-                        )
+                        ))
                         .build()
                         .finish(),
                 )
@@ -575,14 +575,14 @@ impl AuthViewBody {
                     Flex::row()
                         .with_child(
                             ui_builder
-                                .span("are only available to logged-in users. ")
+                                .span(i18n::tr("are only available to logged-in users. "))
                                 .build()
                                 .finish(),
                         )
                         .with_child(
                             ui_builder
                                 .link(
-                                    "Yes, skip login".into(),
+                                    i18n::tr("Yes, skip login").into(),
                                     None,
                                     Some(Box::new(|ctx| {
                                         ctx.dispatch_typed_action(AuthViewBodyAction::LoginLater);
@@ -620,13 +620,13 @@ impl AuthViewBody {
 
         let text = match self.variant {
             AuthViewVariant::RequireLoginCloseable => {
-                "In order to collaborate with others, please create an account."
+                i18n::tr("In order to collaborate with others, please create an account.")
             }
             AuthViewVariant::HitDriveObjectLimitCloseable => {
-                "In order to create more objects in Warp Drive, please create an account."
+                i18n::tr("In order to create more objects in Warp Drive, please create an account.")
             }
             AuthViewVariant::ShareRequirementCloseable => {
-                "In order to share, please create an account."
+                i18n::tr("In order to share, please create an account.")
             }
             _ => "",
         };

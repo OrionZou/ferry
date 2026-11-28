@@ -494,7 +494,7 @@ impl WorkflowArgSelector {
         let should_show_placeholder = self.text_editor.as_ref(app).is_empty(app);
 
         let text_label = match should_show_placeholder {
-            true => ARGUMENT_DEFAULT_VALUE_PLACEHOLDER_TEXT.to_string(),
+            true => i18n::tr(ARGUMENT_DEFAULT_VALUE_PLACEHOLDER_TEXT).to_string(),
             false => self.text_editor.as_ref(app).buffer_text(app),
         };
 
@@ -796,7 +796,7 @@ impl WorkflowArgSelector {
 
         let mut menu = Hoverable::new(self.enum_menu_mouse_state.clone(), |state| {
             let button = Text::new_inline(
-                "New".to_string(),
+                i18n::tr("New").to_string(),
                 appearance.ui_font_family(),
                 ARGUMENT_EDITOR_FONT_SIZE,
             )

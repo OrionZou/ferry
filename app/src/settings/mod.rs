@@ -93,24 +93,39 @@ impl std::fmt::Display for SettingsFileError {
 }
 
 impl SettingsFileError {
+    /// The same text as the `Display` impl, in the current UI language.
+    fn localized_detail(&self) -> String {
+        match self {
+            Self::FileParseFailed(_) => i18n::tr("Couldn't parse due to invalid syntax").to_owned(),
+            Self::InvalidSettings(keys) => match keys.as_slice() {
+                [key] => i18n::tr!("Invalid value for '{key}'", key = key),
+                _ => i18n::tr!("Invalid values for: {keys}", keys = keys.join(", ")),
+            },
+        }
+    }
+
     /// Returns the user-facing `(heading, description)` pair used to present
     /// this error. Shared between the workspace-level banner
     /// (`Workspace::render_settings_error_banner`) and the settings nav rail
     /// footer (`render_settings_error_alert`) so the two UIs stay in sync.
     pub fn heading_and_description(&self) -> (String, String) {
+        let detail = self.localized_detail();
         match self {
             Self::FileParseFailed(_) => (
-                "Your settings file contains an error.".to_owned(),
-                format!("{self}. Open the file to fix it."),
+                i18n::tr("Your settings file contains an error.").to_owned(),
+                i18n::tr!("{detail}. Open the file to fix it.", detail = detail),
             ),
             Self::InvalidSettings(keys) => match keys.len() {
                 1 => (
-                    "Your settings file contains an error.".to_owned(),
-                    format!("{self}. The default value is being used."),
+                    i18n::tr("Your settings file contains an error.").to_owned(),
+                    i18n::tr!(
+                        "{detail}. The default value is being used.",
+                        detail = detail
+                    ),
                 ),
                 _ => (
-                    "Your settings file contains errors.".to_owned(),
-                    format!("{self}. Default values are being used."),
+                    i18n::tr("Your settings file contains errors.").to_owned(),
+                    i18n::tr!("{detail}. Default values are being used.", detail = detail),
                 ),
             },
         }

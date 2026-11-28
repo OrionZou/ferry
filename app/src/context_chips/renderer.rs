@@ -190,7 +190,7 @@ impl Renderer {
             let tooltip = appearance.ui_builder().tool_tip(
                 self.tooltip_override_text
                     .clone()
-                    .unwrap_or_else(|| self.chip.title().to_string()),
+                    .unwrap_or_else(|| i18n::tr(self.chip.title()).to_string()),
             );
             let mut stack = Stack::new();
             stack.add_child(container.finish());
