@@ -4,8 +4,8 @@ use byte_unit::Byte;
 use instant::Duration;
 use serde::{Deserialize, Serialize};
 use session_sharing_protocol::common::{Role, Scrollback, ScrollbackBlock, SessionId};
+use warpui::id;
 use warpui::keymap::ContextPredicate;
-use warpui::{id, AppContext};
 
 use super::model::block::SerializedBlock;
 use super::model::terminal_model::BlockIndex;
@@ -231,21 +231,14 @@ impl SharedSessionScrollbackType {
     }
 }
 
+/// The maximum number of bytes a single shared session may send.
 #[cfg(not(test))]
-pub fn max_session_size(ctx: &AppContext) -> Byte {
-    use warpui::SingletonEntity;
-
-    use crate::workspaces::user_workspaces::UserWorkspaces;
-
-    UserWorkspaces::as_ref(ctx)
-        .current_team()
-        .and_then(|team| team.billing_metadata.tier.session_sharing_policy)
-        .map(|policy| Byte::from_u64(policy.max_session_size))
-        .unwrap_or(Byte::from_u64_with_unit(100, byte_unit::Unit::MB).unwrap())
+pub fn max_session_size() -> Byte {
+    Byte::from_u64_with_unit(100, byte_unit::Unit::MB).unwrap()
 }
 
 #[cfg(test)]
-pub fn max_session_size(_ctx: &AppContext) -> Byte {
+pub fn max_session_size() -> Byte {
     Byte::from_u64(MAX_BYTES_SHAREABLE as u64)
 }
 

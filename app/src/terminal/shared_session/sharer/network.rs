@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_channel::Receiver;
-use byte_unit::{Byte, UnitType};
+use byte_unit::Byte;
 use futures_util::stream::AbortHandle;
 use futures_util::{SinkExt, StreamExt};
 use instant::Instant;
@@ -31,8 +31,7 @@ use session_sharing_protocol::common::{FeatureSupport, TelemetryContext, UserID}
 use session_sharing_protocol::sharer::{
     AddGuestsResponse, DownstreamMessage, FailedToAddGuestsReason, FailedToInitializeSessionReason,
     Lifetime, LinkAccessLevelUpdateResponse, ReconnectToken, RemoveGuestResponse, RoleUpdateReason,
-    SessionEndedReason, SessionTerminatedReason, TeamAccessLevelUpdateResponse,
-    UpdatePendingUserRoleResponse, UpstreamMessage,
+    SessionEndedReason, UpstreamMessage,
 };
 #[cfg(not(any(test, feature = "integration_tests")))]
 use session_sharing_protocol::sharer::{InitPayload, SessionSourceType};
@@ -209,15 +208,14 @@ impl StartupFailure {
             Self::WebsocketClosedBeforeStarted => "websocket_closed_before_started",
             Self::WebsocketError => "websocket_error",
             Self::Timeout => "timeout",
-            Self::ServerRejected(FailedToInitializeSessionReason::InternalServerError {
-                ..
-            }) => "server_internal_error",
+            // The relay never reports a quota error; only internal errors come from it.
+            Self::ServerRejected(
+                FailedToInitializeSessionReason::InternalServerError { .. }
+                | FailedToInitializeSessionReason::NoUserQuotaRemaining { .. },
+            ) => "server_internal_error",
             Self::ServerRejected(FailedToInitializeSessionReason::ScrollbackTooLarge {}) => {
                 "scrollback_too_large"
             }
-            Self::ServerRejected(FailedToInitializeSessionReason::NoUserQuotaRemaining {
-                ..
-            }) => "no_user_quota_remaining",
             Self::ServerRejected(FailedToInitializeSessionReason::UserNotFound) => "user_not_found",
         }
     }
@@ -286,7 +284,7 @@ impl Network {
             model: model.clone(),
             ws_proxy_tx,
             num_bytes_shared: Byte::from_u64(0),
-            max_session_size: max_session_size(ctx),
+            max_session_size: max_session_size(),
             pty_bytes_batch_status: PtyBytesBatchStatus::NotBatching {
                 last_sent_at: Instant::now(),
             },
@@ -344,7 +342,7 @@ impl Network {
         let (ws_proxy_tx, ws_proxy_rx) = async_channel::unbounded();
         let scrollback = scrollback_type.to_scrollback(&model.lock());
         let num_bytes_scrollback = scrollback.num_bytes();
-        let max_session_size = max_session_size(ctx);
+        let max_session_size = max_session_size();
         let (selection_throttled_tx, selection_rx) = async_channel::unbounded();
         let selection_throttled_rx = throttle(SELECTION_THROTTLE_PERIOD, selection_rx);
         let init_block_id = model.lock().block_list().active_block_id().clone();
@@ -430,10 +428,6 @@ impl Network {
         self.stage = Stage::Finished;
     }
 
-    pub fn max_session_size(&self) -> Byte {
-        self.max_session_size
-    }
-
     fn log_context(&self) -> Option<SessionId> {
         self.session_id
     }
@@ -509,11 +503,6 @@ impl Network {
         self.send_message_to_server(message);
     }
 
-    pub fn send_pending_user_role_update(&mut self, email: String, role: Role) {
-        let message = UpstreamMessage::UpdatePendingUserRole { email, role };
-        self.send_message_to_server(message);
-    }
-
     pub fn send_add_guests(&mut self, emails: Vec<String>, role: Role) {
         let message = UpstreamMessage::AddGuests { emails, role };
         self.send_message_to_server(message);
@@ -523,11 +512,6 @@ impl Network {
         let message = UpstreamMessage::RemoveGuest {
             user_uid: user_uid.as_string(),
         };
-        self.send_message_to_server(message);
-    }
-
-    pub fn send_remove_pending_guest(&mut self, email: String) {
-        let message = UpstreamMessage::RemovePendingGuest { email };
         self.send_message_to_server(message);
     }
 
@@ -615,11 +599,6 @@ impl Network {
 
     pub fn send_link_permission_update(&mut self, role: Option<Role>) {
         let message = UpstreamMessage::UpdateLinkAccessLevel { role };
-        self.send_message_to_server(message);
-    }
-
-    pub fn send_team_permission_update(&mut self, role: Option<Role>, team_uid: String) {
-        let message = UpstreamMessage::UpdateTeamAccessLevel { team_uid, role };
         self.send_message_to_server(message);
     }
 
@@ -1095,15 +1074,8 @@ impl Network {
                 self.close_without_reconnection();
                 ctx.emit(NetworkEvent::FailedToReconnect);
             }
-            DownstreamMessage::SessionTerminated { reason } => {
-                let reason_label = session_terminated_reason_diagnostic_label(&reason);
-                sharer_warn!(
-                    self,
-                    "Session sharing server terminated sharer session: reason={reason_label}"
-                );
-                self.close_without_reconnection();
-                ctx.emit(NetworkEvent::SessionTerminated { reason });
-            }
+            // The in-app host never terminates a session on its own.
+            DownstreamMessage::SessionTerminated { .. } => {}
             DownstreamMessage::EventsProcessedAck {
                 latest_processed_event_no,
             } => {
@@ -1204,12 +1176,9 @@ impl Network {
             DownstreamMessage::RemoveGuestResponse(response) => {
                 ctx.emit(NetworkEvent::RemoveGuestResponse { response })
             }
-            DownstreamMessage::UpdatePendingUserRoleResponse(response) => {
-                ctx.emit(NetworkEvent::UpdatePendingUserRoleResponse { response })
-            }
-            DownstreamMessage::TeamAccessLevelUpdateResponse(response) => {
-                ctx.emit(NetworkEvent::TeamAccessLevelUpdateResponse { response })
-            }
+            // Pending guests and team access are never used, so these are never sent.
+            DownstreamMessage::UpdatePendingUserRoleResponse(_)
+            | DownstreamMessage::TeamAccessLevelUpdateResponse(_) => {}
             // Agent input context (model, input mode, selected conversation) is not synced.
             DownstreamMessage::UniversalDeveloperInputContextUpdated(_) => {}
             DownstreamMessage::ViewerTerminalSizeReported { window_size, .. } => {
@@ -1401,52 +1370,16 @@ impl Network {
     }
 }
 
-const NO_QUOTA_REMAINING_MESSAGE: &str =
-    "Session sharing usage exceeded for the day. Please try again later.";
-fn session_terminated_reason_diagnostic_label(reason: &SessionTerminatedReason) -> &'static str {
-    match reason {
-        SessionTerminatedReason::NoUserQuotaRemaining {} => "no_user_quota_remaining",
-        SessionTerminatedReason::ExceededSizeLimit => "exceeded_size_limit",
-        SessionTerminatedReason::InternalServerError { .. } => "internal_server_error",
-    }
-}
-
-/// Converts [`SessionTerminatedReason`] to a user-facing string.
-pub fn session_terminated_reason_string(
-    reason: &SessionTerminatedReason,
-    max_session_size: Byte,
-) -> String {
-    match reason {
-        SessionTerminatedReason::NoUserQuotaRemaining {} => {
-            // TODO: we should pass down the next refresh time to tell the user.
-            i18n::tr(NO_QUOTA_REMAINING_MESSAGE).to_string()
-        }
-        SessionTerminatedReason::ExceededSizeLimit => {
-            let max_bytes = max_session_size.get_appropriate_unit(UnitType::Decimal);
-            i18n::tr!(
-                "Session limit ({max_bytes}) exceeded. Please reshare to continue.",
-                max_bytes = max_bytes
-            )
-        }
-        SessionTerminatedReason::InternalServerError { .. } => {
-            i18n::tr("Session ended due to an internal error. Please try sharing again.")
-                .to_string()
-        }
-    }
-}
-
 /// Converts [`FailedToInitializeSessionReason`] to a user-facing error message.
 pub fn failed_to_initialize_session_user_error(reason: &FailedToInitializeSessionReason) -> String {
     match reason {
-        FailedToInitializeSessionReason::InternalServerError { .. } => {
+        // The relay never reports a quota error.
+        FailedToInitializeSessionReason::InternalServerError { .. }
+        | FailedToInitializeSessionReason::NoUserQuotaRemaining { .. } => {
             i18n::tr("An internal error occurred. Please try sharing again.")
         }
         FailedToInitializeSessionReason::ScrollbackTooLarge {} => {
             i18n::tr("Scrollback exceeds limit. Try sharing again without scrollback.")
-        }
-        FailedToInitializeSessionReason::NoUserQuotaRemaining { .. } => {
-            // TODO: we should pass down the next refresh time to tell the user.
-            i18n::tr(NO_QUOTA_REMAINING_MESSAGE)
         }
         FailedToInitializeSessionReason::UserNotFound => {
             i18n::tr("You must be logged in to share sessions.")
@@ -1457,12 +1390,12 @@ pub fn failed_to_initialize_session_user_error(reason: &FailedToInitializeSessio
 
 pub fn failed_to_add_guests_user_error(reason: &FailedToAddGuestsReason) -> String {
     match reason {
-        FailedToAddGuestsReason::Invalid => i18n::tr("Something went wrong. Please try again."),
-        FailedToAddGuestsReason::NotWarpUsers => {
-            i18n::tr("One or more emails were not associated with Warp accounts.")
+        // The relay never reports `GuestAlreadyAdded`.
+        FailedToAddGuestsReason::Invalid | FailedToAddGuestsReason::GuestAlreadyAdded => {
+            i18n::tr("Something went wrong. Please try again.")
         }
-        FailedToAddGuestsReason::GuestAlreadyAdded => {
-            i18n::tr("One or more emails have already been added to the session.")
+        FailedToAddGuestsReason::NotWarpUsers => {
+            i18n::tr("One or more emails do not belong to an account.")
         }
     }
     .to_string()
@@ -1479,9 +1412,6 @@ pub enum NetworkEvent {
         /// Internal error cause not suitable for displaying to the user,
         /// but useful for diagnostics (e.g. agent error messages).
         cause: Option<Arc<anyhow::Error>>,
-    },
-    SessionTerminated {
-        reason: SessionTerminatedReason,
     },
     ParticipantListUpdated(Box<ParticipantList>),
     ParticipantPresenceUpdated(ParticipantPresenceUpdate),
@@ -1521,12 +1451,6 @@ pub enum NetworkEvent {
     },
     RemoveGuestResponse {
         response: RemoveGuestResponse,
-    },
-    UpdatePendingUserRoleResponse {
-        response: UpdatePendingUserRoleResponse,
-    },
-    TeamAccessLevelUpdateResponse {
-        response: TeamAccessLevelUpdateResponse,
     },
 
     ViewerTerminalSizeReported {

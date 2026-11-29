@@ -1345,6 +1345,9 @@ pub struct RootView {
     /// Set when onboarding completed before the workspace existed (login came
     /// first). Consumed once the workspace is created.
     pending_open_vertical_tabs_panel: bool,
+    /// A shared session whose link was opened before anyone signed in. It is joined once the
+    /// user has signed in and the workspace exists.
+    shared_session_to_join_after_auth: Option<SessionId>,
 }
 
 impl RootView {
@@ -1424,6 +1427,7 @@ impl RootView {
             mouse_states: Default::default(),
             window_id: ctx.window_id(),
             pending_open_vertical_tabs_panel: false,
+            shared_session_to_join_after_auth: None,
         };
 
         match &root_view.auth_onboarding_state {
@@ -1945,8 +1949,11 @@ impl RootView {
             ctx.notify();
             true
         } else {
-            log::warn!("Auth not complete before trying to join shared session");
-            false
+            log::info!("Joining the shared session once the user has signed in");
+            self.shared_session_to_join_after_auth = Some(*session_id);
+            let window_id = ctx.window_id();
+            ctx.windows().show_window_and_focus_app(window_id);
+            true
         }
     }
 
@@ -2099,6 +2106,14 @@ impl RootView {
                 if let Some(BlockOnboarding::VariantOne) = BlockOnboarding::get_group(ctx) {
                     self.auth_onboarding_state
                         .complete_auth_and_create_workspace(ctx);
+                }
+
+                if let AuthOnboardingState::Terminal(workspace) = &self.auth_onboarding_state {
+                    if let Some(session_id) = self.shared_session_to_join_after_auth.take() {
+                        workspace.update(ctx, |workspace, ctx| {
+                            workspace.add_tab_for_joining_shared_session(session_id, ctx);
+                        });
+                    }
                 }
 
                 self.start_autoupdate_polling(ctx);

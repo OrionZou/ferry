@@ -223,7 +223,9 @@ async fn main() {
         backend(var("RELAY_TOKEN_B")),
         identity(user_b.clone(), "Viewer"),
         session_id,
-    );
+    )
+    .await
+    .expect("the session's service should be reachable");
     tokio::spawn(transport.driver);
     let mut stranger = End {
         sink: transport.sink,
@@ -262,7 +264,9 @@ async fn main() {
         backend(var("RELAY_TOKEN_B")),
         identity(user_b.clone(), "Viewer"),
         session_id,
-    );
+    )
+    .await
+    .expect("the session's service should be reachable");
     tokio::spawn(transport.driver);
     let mut b = End {
         sink: transport.sink,
@@ -434,7 +438,9 @@ async fn main() {
         backend(var("RELAY_TOKEN_B")),
         identity(user_b, "Viewer"),
         session_id,
-    );
+    )
+    .await
+    .expect("the session's service should be reachable");
     tokio::spawn(transport.driver);
     let mut b = End {
         sink: transport.sink,

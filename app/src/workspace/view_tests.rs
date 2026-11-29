@@ -20,6 +20,8 @@ use warpui::{AddSingletonModel, App, ViewHandle};
 use watcher::HomeDirectoryWatcher;
 
 use super::*;
+use crate::auth::credentials::Credentials;
+use crate::auth::user::FirebaseAuthTokens;
 use crate::cloud_object::model::persistence::CloudModel;
 use crate::cloud_object::model::view::CloudViewModel;
 use crate::code::persisted_workspace::PersistedWorkspace;
@@ -637,6 +639,19 @@ fn mock_workspace_with_shared_session(app: &mut App) -> ViewHandle<Workspace> {
     workspace
 }
 
+/// Signs the test user in to an account.
+fn sign_in_to_account(app: &mut App) {
+    app.update(|ctx| {
+        AuthStateProvider::as_ref(ctx)
+            .get()
+            .set_credentials(Some(Credentials::Supabase(FirebaseAuthTokens {
+                id_token: "access".to_owned(),
+                refresh_token: "refresh".to_owned(),
+                expiration_time: chrono::Utc::now().fixed_offset() + chrono::Duration::hours(1),
+            })));
+    });
+}
+
 // Creates a workspace as a viewer of a shared session.
 fn mock_workspace_viewing_shared_session(app: &mut App) -> ViewHandle<Workspace> {
     // Create the workspace as a session-sharing sharer.
@@ -644,6 +659,8 @@ fn mock_workspace_viewing_shared_session(app: &mut App) -> ViewHandle<Workspace>
 
     let session_id = SessionId::new();
 
+    // Access to a session is granted to accounts, so the viewer is signed in to one.
+    sign_in_to_account(app);
     let (_, workspace) = app.add_window(WindowStyle::NotStealFocus, |ctx| {
         Workspace::new(
             global_resource_handles,
@@ -1820,6 +1837,71 @@ fn test_tab_context_menu_share_session_items() {
             assert!(items[1].is_approximately_same_item_as(&MenuItem::Separator));
         });
     });
+}
+
+#[test]
+fn following_a_link_while_signed_out_joins_after_signing_in() {
+    let _guard = FeatureFlag::ViewingSharedSessions.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let global_resource_handles = GlobalResourceHandles::mock(&mut app);
+        let session_id = SessionId::new();
+        app.update(|ctx| {
+            AuthStateProvider::as_ref(ctx).get().set_credentials(None);
+        });
+
+        let (_, workspace) = app.add_window(WindowStyle::NotStealFocus, |ctx| {
+            Workspace::new(
+                global_resource_handles,
+                None,
+                NewWorkspaceSource::SharedSessionAsViewer { session_id },
+                ctx,
+            )
+        });
+
+        // Nothing is joined yet: the window shows an ordinary session meanwhile.
+        workspace.read(&app, |workspace, ctx| {
+            assert_eq!(workspace.tabs.len(), 1);
+            let terminal_view = workspace
+                .active_tab_pane_group()
+                .as_ref(ctx)
+                .focused_session_view(ctx)
+                .unwrap();
+            assert!(!terminal_view
+                .as_ref(ctx)
+                .model
+                .lock()
+                .shared_session_status()
+                .is_viewer());
+            assert_eq!(
+                workspace.shared_session_to_join_after_sign_in,
+                Some(session_id)
+            );
+        });
+
+        // Once signed in, the session is joined in a new tab.
+        sign_in_to_account(&mut app);
+        workspace.update(&mut app, |workspace, ctx| {
+            let auth_manager = AuthManager::handle(ctx);
+            workspace.handle_auth_manager_event(auth_manager, &AuthManagerEvent::AuthComplete, ctx);
+            assert_eq!(workspace.shared_session_to_join_after_sign_in, None);
+        });
+        workspace.read(&app, |workspace, ctx| {
+            assert_eq!(workspace.tabs.len(), 2);
+            let terminal_view = workspace
+                .active_tab_pane_group()
+                .as_ref(ctx)
+                .focused_session_view(ctx)
+                .unwrap();
+            assert!(terminal_view
+                .as_ref(ctx)
+                .model
+                .lock()
+                .shared_session_status()
+                .is_viewer());
+        });
+    })
 }
 
 #[test]

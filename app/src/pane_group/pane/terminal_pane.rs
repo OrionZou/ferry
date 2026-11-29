@@ -383,6 +383,10 @@ fn handle_terminal_view_event(
             Event::CloseRequested => {
                 group.close_pane_with_confirmation(pane_id, ctx);
             }
+            Event::SharedSessionJoinFailed => {
+                // Nothing to confirm: the pane never showed anything.
+                group.close_pane(pane_id, ctx);
+            }
             Event::Pane(pane_event) => group.handle_pane_event(pane_id, pane_event, ctx),
             Event::BlockListCleared => {
                 // Capture CMD-K to clear blocks here so we could remove
@@ -390,17 +394,6 @@ fn handle_terminal_view_event(
                 if let Some(terminal_pane) = group.terminal_session_by_id(pane_id) {
                     terminal_pane.delete_blocks(ctx);
                 }
-            }
-            Event::ShareModalOpened(block_id) => {
-                group.terminal_with_open_share_block_modal = Some(terminal_pane_id);
-                group.share_block_modal.update(ctx, |share_modal, ctx| {
-                    if let Some(session) = group.terminal_view_from_pane_id(pane_id, ctx) {
-                        let model = session.read(ctx, |view, _| view.model.clone());
-                        share_modal.open_with_model_update(model, *block_id, ctx);
-                        ctx.notify();
-                    }
-                });
-                ctx.notify();
             }
             Event::SendNotification(notification) => {
                 ctx.emit(pane_group::Event::SendNotification {
@@ -510,9 +503,6 @@ fn handle_terminal_view_event(
             }
             Event::OpenShareSessionModal { open_source } => {
                 group.open_share_session_modal(terminal_pane_id, *open_source, ctx)
-            }
-            Event::OpenShareSessionDeniedModal => {
-                group.open_share_session_denied_modal(terminal_pane_id, ctx);
             }
             Event::FocusSession => {
                 group.focus_pane(terminal_pane_id.into(), true, ctx);

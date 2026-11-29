@@ -195,15 +195,6 @@ impl TerminalView {
         ctx.emit(Event::UpdateSessionLinkPermissions { role });
     }
 
-    pub fn update_session_team_permissions(
-        &mut self,
-        role: Option<Role>,
-        team_uid: String,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        ctx.emit(Event::UpdateSessionTeamPermissions { role, team_uid });
-    }
-
     pub fn update_role(
         &mut self,
         participant_id: ParticipantId,
@@ -237,25 +228,12 @@ impl TerminalView {
         ctx.emit(Event::UpdateUserRole { user_uid, role });
     }
 
-    pub fn update_role_for_pending_user(
-        &mut self,
-        email: String,
-        role: Role,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        ctx.emit(Event::UpdatePendingUserRole { email, role });
-    }
-
     pub fn add_guests(&mut self, emails: Vec<String>, role: Role, ctx: &mut ViewContext<Self>) {
         ctx.emit(Event::AddGuests { emails, role })
     }
 
     pub fn remove_guest(&mut self, user_uid: UserUid, ctx: &mut ViewContext<Self>) {
         ctx.emit(Event::RemoveGuest { user_uid })
-    }
-
-    pub fn remove_pending_guest(&mut self, email: String, ctx: &mut ViewContext<Self>) {
-        ctx.emit(Event::RemovePendingGuest { email })
     }
 
     fn refresh_input_data_for_participants(&mut self, ctx: &mut ViewContext<Self>) {
@@ -369,10 +347,6 @@ impl TerminalView {
         };
 
         ctx.emit(Event::OpenShareSessionModal { open_source });
-    }
-
-    pub fn open_share_session_denied_modal(&mut self, ctx: &mut ViewContext<Self>) {
-        ctx.emit(Event::OpenShareSessionDeniedModal);
     }
 
     /// Focuses the view by telling the parent view to focus this session.
@@ -851,6 +825,20 @@ impl TerminalView {
                     });
                 }
 
+                // Viewers who lost access are gone from the list altogether.
+                let departed_viewers = presence_manager.update(ctx, |presence_manager, _| {
+                    presence_manager.take_departed_viewers()
+                });
+                for viewer in departed_viewers {
+                    shared_session.remove_viewer(viewer.id());
+                    self.input.update(ctx, |input, ctx| {
+                        input.editor().update(ctx, |editor, ctx| {
+                            let replica_id = (viewer.input_replica_id().clone()).into();
+                            editor.unregister_remote_peer(&replica_id, ctx);
+                        });
+                    });
+                }
+
                 // Make sure all the active viewers are added.
                 let active_viewers = presence_manager
                     .as_ref(ctx)
@@ -1085,6 +1073,8 @@ impl TerminalView {
     }
 
     pub fn request_shared_session_role(&mut self, role: Role, ctx: &mut ViewContext<Self>) {
+        // The request is made from the role menu, which has done its job.
+        self.close_viewer_role_change_menu(ctx);
         if let Some(old_role) = self
             .shared_session_presence_manager()
             .as_ref()
@@ -1209,6 +1199,7 @@ impl TerminalView {
 
         self.update_shared_session_pane_header(ctx);
         self.close_shared_session_role_change_modal(RoleChangeCloseSource::ViewerRequest, ctx);
+        ctx.notify();
     }
 
     // TODO: consider refactoring this so that we don't have to repeat this
@@ -1373,6 +1364,9 @@ impl TerminalView {
             }
         }
         self.update_shared_session_pane_header(ctx);
+        // The pane header shows our role (and the sharer's avatars show everyone's), so it
+        // has to be drawn again.
+        ctx.notify();
     }
 
     pub fn on_self_role_maybe_changed(

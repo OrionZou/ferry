@@ -9,7 +9,7 @@ use session_sharing_protocol::common::{
     SessionId,
 };
 use session_sharing_protocol::sharer::{
-    DownstreamMessage, FailedToInitializeSessionReason, QuotaType, ReconnectToken, UpstreamMessage,
+    DownstreamMessage, FailedToInitializeSessionReason, ReconnectToken, UpstreamMessage,
 };
 use warpui::{App, ModelHandle};
 use websocket::{Message, WebsocketMessage as _};
@@ -51,12 +51,6 @@ fn test_startup_failure_retryability() {
 
     assert!(!StartupFailure::ServerRejected(
         FailedToInitializeSessionReason::ScrollbackTooLarge {}
-    )
-    .is_retryable());
-    assert!(!StartupFailure::ServerRejected(
-        FailedToInitializeSessionReason::NoUserQuotaRemaining {
-            quota_type: QuotaType::SessionsCreated,
-        }
     )
     .is_retryable());
     assert!(

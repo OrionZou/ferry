@@ -24,7 +24,7 @@ use session_sharing_protocol::viewer::{self, FailedToJoinReason};
 use uuid::Uuid;
 use websocket::{Message, WebsocketMessage as _};
 
-use crate::backend::{Backend, InviteError};
+use crate::backend::{Backend, InviteError, JoinOutcome};
 use crate::host::{BackendRequest, BackendResult, Host, LinePayload, Output, Profile};
 use crate::realtime::{self, Incoming, Realtime};
 use crate::wire::{
@@ -118,18 +118,23 @@ pub fn share(
 
 /// Joins the session `session_id` as `identity`. The first message written to the sink must
 /// be the viewer's `Initialize`.
-pub fn view(
+///
+/// Fails when the session's service or channels cannot be reached, which is worth trying
+/// again. When the account may not join, the stream yields the refusal and ends.
+pub async fn view(
     backend: Backend,
     identity: Identity,
     session_id: SessionId,
-) -> Transport<impl websocket::Sink, impl websocket::Stream> {
+) -> anyhow::Result<Transport<impl websocket::Sink, impl websocket::Stream>> {
     let (sink, from_app) = app_sink();
     let (to_app, stream) = app_stream();
-    Transport {
+    let connected =
+        ViewerSession::connect(backend, &identity, &session_id.to_string(), to_app.clone()).await?;
+    Ok(Transport {
         sink,
         stream,
-        driver: run_viewer(backend, identity, session_id.to_string(), from_app, to_app).boxed(),
-    }
+        driver: run_viewer(connected, from_app, to_app).boxed(),
+    })
 }
 
 /// The app's sink: every text message written to it lands in a channel.
@@ -710,6 +715,7 @@ impl SharerSession {
                     self.broadcast(Some((&user_id, &conn)), &frame).await;
                 }
                 Output::Backend(request) => self.start_backend_request(request),
+                Output::CloseLine { user_id } => self.close_line(&user_id).await,
                 // `run` notices through the host.
                 Output::SessionEnded => {}
             }
@@ -773,6 +779,18 @@ impl SharerSession {
                 // what they missed.
                 return;
             }
+        }
+    }
+
+    /// Stops using the private line of `user_id`, who no longer has access. Should they be
+    /// given access again, their next announcement opens a new line once that is confirmed.
+    async fn close_line(&mut self, user_id: &str) {
+        self.pending_joins.retain(|_, pending| pending != user_id);
+        let Some(line) = self.lines.remove(user_id) else {
+            return;
+        };
+        if let Err(error) = self.realtime.leave(&line.topic).await {
+            log::warn!("Could not close the line to a viewer: {error:#}");
         }
     }
 
@@ -923,32 +941,23 @@ struct ViewerSession {
     is_over: bool,
 }
 
+/// A viewer's connection to a session, or why the account may not join it.
+type ViewerConnection = Result<(ViewerSession, Socket, Vec<Incoming>), FailedToJoinReason>;
+
 async fn run_viewer(
-    backend: Backend,
-    identity: Identity,
-    session_id: String,
+    connected: ViewerConnection,
     mut from_app: BoxStream<'static, String>,
     to_app: async_channel::Sender<String>,
 ) {
-    let refuse = |reason| {
-        if let Ok(json) = (viewer::DownstreamMessage::FailedToJoin { reason }).to_json() {
-            let _ = to_app.try_send(json);
+    let (mut session, mut socket, backlog) = match connected {
+        Ok(connected) => connected,
+        Err(reason) => {
+            if let Ok(json) = (viewer::DownstreamMessage::FailedToJoin { reason }).to_json() {
+                let _ = to_app.try_send(json);
+            }
+            return;
         }
     };
-
-    let (mut session, mut socket, backlog) =
-        match ViewerSession::connect(backend, &identity, &session_id, to_app.clone()).await {
-            Ok(Some(connected)) => connected,
-            Ok(None) => {
-                refuse(FailedToJoinReason::SessionNotAccessible);
-                return;
-            }
-            Err(error) => {
-                log::warn!("Failed to connect to a shared session: {error:#}");
-                // Ending the stream without an answer makes the app try again.
-                return;
-            }
-        };
     for incoming in backlog {
         session.on_incoming(incoming).await;
     }
@@ -989,19 +998,21 @@ async fn run_viewer(
 }
 
 impl ViewerSession {
-    /// Joins the session's channels. Returns `None` if the account has no access to the
-    /// session, or the session does not exist or has ended.
+    /// Joins the session's channels, or says why the account may not join the session.
     async fn connect(
         backend: Backend,
         identity: &Identity,
         session_id: &str,
         to_app: async_channel::Sender<String>,
-    ) -> anyhow::Result<Option<(Self, Socket, Vec<Incoming>)>> {
+    ) -> anyhow::Result<ViewerConnection> {
         let access_token = (backend.access_token)()
             .await
             .context("viewing a session requires being signed in")?;
-        if backend.join_session(session_id).await?.is_none() {
-            return Ok(None);
+        match backend.join_session(session_id).await? {
+            JoinOutcome::Joined(_) => {}
+            // The protocol has no reason for an ended session; to the app it is gone.
+            JoinOutcome::Ended => return Ok(Err(FailedToJoinReason::SessionNotFound)),
+            JoinOutcome::NoAccess => return Ok(Err(FailedToJoinReason::SessionNotAccessible)),
         }
 
         let conn = Uuid::new_v4().to_string();
@@ -1015,7 +1026,7 @@ impl ViewerSession {
             .await?;
 
         let now = Instant::now();
-        Ok(Some((
+        Ok(Ok((
             Self {
                 backend,
                 main_topic,
@@ -1173,7 +1184,14 @@ impl ViewerSession {
                         .last_received_event_no
                         .map_or(0, |event_no| event_no + 1);
                 }
-                // A refusal, most likely.
+                viewer::DownstreamMessage::FailedToJoin { .. } => {
+                    // The sharer answers every repetition of the request the same way; the
+                    // app needs to hear it once.
+                    self.join_request = None;
+                    self.deliver_to_app(&message);
+                    self.is_over = true;
+                    return;
+                }
                 _ => {
                     self.deliver_to_app(&message);
                     return;

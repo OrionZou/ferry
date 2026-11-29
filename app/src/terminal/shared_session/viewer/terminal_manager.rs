@@ -5,8 +5,8 @@ use async_broadcast::InactiveReceiver;
 use parking_lot::FairMutex;
 use pathfinder_geometry::vector::Vector2F;
 use session_sharing_protocol::common::{
-    ActivePrompt, AddGuestsResponse, CommandExecutionFailureReason, LinkAccessLevelUpdateResponse,
-    RemoveGuestResponse, SessionId, TeamAccessLevelUpdateResponse, UpdatePendingUserRoleResponse,
+    ActivePrompt, AddGuestsResponse, CommandExecutionFailureReason, FailedToAddGuestsReason,
+    LinkAccessLevelUpdateResponse, RemoveGuestResponse, SessionId,
 };
 use session_sharing_protocol::viewer::SessionEndedReason;
 use settings::Setting as _;
@@ -279,18 +279,20 @@ impl TerminalManager {
                 let session_id = network.as_ref(ctx).session_id();
                 log::warn!(
                     "viewer TerminalManager: NetworkEvent::FailedToJoin \
-                     session_id={session_id} reason={reason:?}; pane stays in ViewPending \
-                     until manual retry"
+                     session_id={session_id} reason={reason:?}; closing the pane"
                 );
                 let Some(view) = weak_view_handle.upgrade(ctx) else {
                     return;
                 };
                 view.update(ctx, |terminal_view, ctx| {
+                    // The toast belongs to the window, so it outlives the pane, which has
+                    // nothing to show and would otherwise stay "Loading session..." forever.
                     terminal_view.show_persistent_toast(
                         reason.user_facing_error_message().to_string(),
                         ToastFlavor::Error,
                         ctx,
                     );
+                    ctx.emit(TerminalViewEvent::SharedSessionJoinFailed);
                 });
             }
             NetworkEvent::FailedToReconnect => {
@@ -348,7 +350,6 @@ impl TerminalManager {
                                 ctx,
                                 session_id,
                                 participant_list.guests.clone(),
-                                participant_list.pending_guests.clone(),
                             );
                         },
                     );
@@ -395,7 +396,11 @@ impl TerminalManager {
                 };
 
                 view.update(ctx, |view, ctx| {
-                    view.apply_viewer_shared_session_input_update(block_id, operations.clone(), ctx);
+                    view.apply_viewer_shared_session_input_update(
+                        block_id,
+                        operations.clone(),
+                        ctx,
+                    );
                 })
             }
             NetworkEvent::RoleRequestInFlight(role_request_id) => {
@@ -455,26 +460,6 @@ impl TerminalManager {
                     );
                 });
             }
-            NetworkEvent::TeamAccessLevelUpdated { team_acl } => {
-                let Some(view) = weak_view_handle.upgrade(ctx) else {
-                    return;
-                };
-                view.update(ctx, |terminal_view, ctx| {
-                    let Some(session_id) = terminal_view.shared_session_id() else {
-                        return;
-                    };
-                    SessionPermissionsManager::handle(ctx).update(
-                        ctx,
-                        |permissions_manager, ctx| {
-                            permissions_manager.updated_team_permissions(
-                                *session_id,
-                                team_acl.clone(),
-                                ctx,
-                            );
-                        },
-                    );
-                });
-            }
             NetworkEvent::LinkAccessLevelUpdateResponse { response } => {
                 let Some(view) = weak_view_handle.upgrade(ctx) else {
                     return;
@@ -504,35 +489,6 @@ impl TerminalManager {
                     }
                 });
             }
-            NetworkEvent::TeamAccessLevelUpdateResponse { response } => {
-                let Some(view) = weak_view_handle.upgrade(ctx) else {
-                    return;
-                };
-                view.update(ctx, |terminal_view, ctx| match response {
-                    TeamAccessLevelUpdateResponse::Success { team_acl, .. } => {
-                        let Some(session_id) = terminal_view.shared_session_id() else {
-                            return;
-                        };
-                        SessionPermissionsManager::handle(ctx).update(
-                            ctx,
-                            |permissions_manager, ctx| {
-                                permissions_manager.updated_team_permissions(
-                                    *session_id,
-                                    team_acl.clone(),
-                                    ctx,
-                                );
-                            },
-                        );
-                    }
-                    TeamAccessLevelUpdateResponse::Error(_) => {
-                        terminal_view.show_persistent_toast(
-                            i18n::tr("Something went wrong. Please try again.").to_owned(),
-                            ToastFlavor::Error,
-                            ctx,
-                        );
-                    }
-                });
-            }
             NetworkEvent::AddGuestsResponse { response } => {
                 if let AddGuestsResponse::Error(reason) = response {
                     let Some(view) = weak_view_handle.upgrade(ctx) else {
@@ -540,34 +496,22 @@ impl TerminalManager {
                     };
                     view.update(ctx, |terminal_view, ctx| {
                         let reason_string = match reason {
-                            session_sharing_protocol::common::FailedToAddGuestsReason::NotWarpUsers => {
-                                i18n::tr("One or more of the emails are not Warp users.").to_owned()
+                            FailedToAddGuestsReason::NotWarpUsers => {
+                                i18n::tr("One or more emails do not belong to an account.")
                             }
-                            session_sharing_protocol::common::FailedToAddGuestsReason::GuestAlreadyAdded => {
-                                i18n::tr("One or more of the guests has already been added.").to_owned()
+                            // The relay never reports `GuestAlreadyAdded`.
+                            FailedToAddGuestsReason::Invalid
+                            | FailedToAddGuestsReason::GuestAlreadyAdded => {
+                                i18n::tr("Something went wrong. Please try again.")
                             }
-                            _ => i18n::tr("Something went wrong. Please try again.").to_owned(),
-                        };
+                        }
+                        .to_owned();
                         terminal_view.show_persistent_toast(reason_string, ToastFlavor::Error, ctx);
                     });
                 }
             }
             NetworkEvent::RemoveGuestResponse { response } => {
                 if let RemoveGuestResponse::Error(_) = response {
-                    let Some(view) = weak_view_handle.upgrade(ctx) else {
-                        return;
-                    };
-                    view.update(ctx, |terminal_view, ctx| {
-                        terminal_view.show_persistent_toast(
-                            i18n::tr("Something went wrong. Please try again.").to_owned(),
-                            ToastFlavor::Error,
-                            ctx,
-                        );
-                    });
-                }
-            }
-            NetworkEvent::UpdatePendingUserRoleResponse { response } => {
-                if let UpdatePendingUserRoleResponse::Error(_) = response {
                     let Some(view) = weak_view_handle.upgrade(ctx) else {
                         return;
                     };
@@ -707,11 +651,6 @@ impl TerminalManager {
                     network.send_link_permission_update(*role);
                 });
             }
-            TerminalViewEvent::UpdateSessionTeamPermissions { role, team_uid } => {
-                network.update(ctx, |network, _| {
-                    network.send_team_permission_update(*role, team_uid.clone());
-                });
-            }
             TerminalViewEvent::AddGuests { emails, role } => {
                 network.update(ctx, |network, _| {
                     network.send_add_guests(emails.clone(), *role);
@@ -722,19 +661,9 @@ impl TerminalManager {
                     network.send_remove_guest(*user_uid);
                 });
             }
-            TerminalViewEvent::RemovePendingGuest { email } => {
-                network.update(ctx, |network, _| {
-                    network.send_remove_pending_guest(email.clone());
-                });
-            }
             TerminalViewEvent::UpdateUserRole { user_uid, role } => {
                 network.update(ctx, |network, _| {
                     network.send_user_role_update(*user_uid, *role);
-                });
-            }
-            TerminalViewEvent::UpdatePendingUserRole { email, role } => {
-                network.update(ctx, |network, _| {
-                    network.send_pending_user_role_update(email.clone(), *role);
                 });
             }
             _ => (),

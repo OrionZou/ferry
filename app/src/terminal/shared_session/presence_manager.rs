@@ -227,6 +227,8 @@ pub struct PresenceManager {
     block_id_to_participants_selected: HashMap<BlockId, Vec<ParticipantId>>,
 
     role_requests: HashMap<ParticipantId, RoleRequestId>,
+    /// Present viewers that have since lost access, until the view has let go of them.
+    departed_viewers: Vec<Participant>,
 }
 
 /// Returns the first available preset color, or a random color if all are taken.
@@ -260,6 +262,7 @@ impl PresenceManager {
             block_id_to_participants_selected: HashMap::new(),
             is_reconnecting: false,
             role_requests: HashMap::new(),
+            departed_viewers: Vec::new(),
         }
     }
 
@@ -294,6 +297,7 @@ impl PresenceManager {
             block_id_to_participants_selected: HashMap::new(),
             is_reconnecting: false,
             role_requests: HashMap::new(),
+            departed_viewers: Vec::new(),
         };
         manager.update_participants(participants, ctx);
         manager
@@ -328,6 +332,11 @@ impl PresenceManager {
     /// `None` if the viewer does not have a pending request.
     pub fn get_role_request(&self, participant_id: &ParticipantId) -> Option<&RoleRequestId> {
         self.role_requests.get(participant_id)
+    }
+
+    /// Returns the viewers that were present and have lost access since the last call.
+    pub fn take_departed_viewers(&mut self) -> Vec<Participant> {
+        std::mem::take(&mut self.departed_viewers)
     }
 
     /// Returns the present viewers of this shared session, not including ourselves.
@@ -453,6 +462,28 @@ impl PresenceManager {
             }
             latest_participants.push(sharer.clone());
         }
+
+        // A viewer missing from the list has lost access to the session: forget them.
+        let listed: HashSet<ParticipantId> = participants
+            .viewers
+            .iter()
+            .map(|viewer| viewer.info.id.clone())
+            .collect();
+        let gone: Vec<ParticipantId> = self
+            .present_viewers
+            .keys()
+            .filter(|id| !listed.contains(*id))
+            .cloned()
+            .collect();
+        for id in gone {
+            if let Some(viewer) = self.present_viewers.remove(&id) {
+                self.chosen_colors.remove(&viewer.color);
+                self.departed_viewers.push(viewer);
+            }
+            self.role_requests.remove(&id);
+        }
+        self.absent_viewers.retain(|id, _| listed.contains(id));
+        self.refresh_block_id_to_participants_selected();
 
         for viewer in participants.viewers {
             if !viewer.is_present {

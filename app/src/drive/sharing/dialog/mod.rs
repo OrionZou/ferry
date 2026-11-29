@@ -5,7 +5,7 @@ use inheritance::{InheritanceDetails, InheritanceState};
 use itertools::Itertools;
 use pathfinder_color::ColorU;
 use pathfinder_geometry::vector::vec2f;
-use session_sharing_protocol::common::{Guest, PendingGuest, SessionId, TeamAclData};
+use session_sharing_protocol::common::{Guest, SessionId};
 use warp_core::ui::appearance::Appearance;
 use warp_core::ui::theme::Fill as ThemeFill;
 use warp_editor::editor::NavigationKey;
@@ -30,7 +30,7 @@ use warpui::{
 use super::qr_code::{qr_matrix_for_url, qr_png_for_url, QrMatrix, QUIET_ZONE_MODULES};
 use super::{
     style, ContentEditability, LinkSharingSubjectType, ShareableObject, SharingAccessLevel,
-    Subject, SubjectExt, TeamKind, UserKind,
+    Subject, SubjectExt, UserKind,
 };
 use crate::auth::AuthStateProvider;
 use crate::cloud_object::model::persistence::{CloudModel, CloudModelEvent};
@@ -85,7 +85,6 @@ struct UiStateHandles {
     invite_access_level_button: MouseStateHandle,
     owner_tooltip: MouseStateHandle,
     link_sharing_menu_button: MouseStateHandle,
-    team_sharing_menu_button: MouseStateHandle,
     copy_link_button: MouseStateHandle,
     qr_code_button: MouseStateHandle,
     qr_back_button: MouseStateHandle,
@@ -113,7 +112,6 @@ enum OpenMenuState {
     #[default]
     None,
     LinkSharing,
-    TeamSharing,
     InviteAccessLevel,
     Guest(usize),
 }
@@ -152,15 +150,6 @@ struct LinkSharingState {
     inheritance: Option<InheritanceState>,
 }
 
-/// UI state for team sharing.
-#[derive(Default)]
-struct TeamSharingState {
-    team: Option<TeamKind>,
-    access_level: Option<SharingAccessLevel>,
-    tooltip_handle: MouseStateHandle,
-    inheritance: Option<InheritanceState>,
-}
-
 /// Container for fields related to the invite-by-email form.
 struct EmailInviteForm {
     email_editor: ViewHandle<WordBlockEditorView>,
@@ -179,9 +168,6 @@ pub struct SharingDialog {
 
     link_sharing_state: LinkSharingState,
     link_sharing_menu: ViewHandle<Menu<SharingDialogAction>>,
-
-    team_sharing_state: TeamSharingState,
-    team_sharing_menu: ViewHandle<Menu<SharingDialogAction>>,
 
     ui_state_handles: UiStateHandles,
     open_menu_state: OpenMenuState,
@@ -203,14 +189,12 @@ pub enum SharingDialogAction {
     #[allow(dead_code)]
     SetLinkPermissions(Option<SharingAccessLevel>),
     ToggleLinkSharingMenu,
-    ToggleTeamSharingMenu,
     ToggleInviteAccessLevelMenu,
     SetInviteAccessLevel(SharingAccessLevel),
     ToggleGuestMenu(usize),
     RemoveGuest,
     SetGuestAccessLevel(SharingAccessLevel),
     SendInvitations,
-    SetTeamPermissions(Option<SharingAccessLevel>),
 }
 
 pub fn init(app: &mut AppContext) {
@@ -228,12 +212,6 @@ impl SharingDialog {
         let link_sharing_menu =
             ctx.add_typed_action_view(|_ctx| Menu::new().with_drop_shadow().with_width(MENU_WIDTH));
         ctx.subscribe_to_view(&link_sharing_menu, |me, menu, event, ctx| {
-            me.handle_menu_event(menu, event, ctx)
-        });
-
-        let team_sharing_menu =
-            ctx.add_typed_action_view(|_ctx| Menu::new().with_drop_shadow().with_width(MENU_WIDTH));
-        ctx.subscribe_to_view(&team_sharing_menu, |me, menu, event, ctx| {
             me.handle_menu_event(menu, event, ctx)
         });
 
@@ -285,8 +263,6 @@ impl SharingDialog {
             guest_menu: Self::build_guest_menu(ctx),
             link_sharing_state: Default::default(),
             link_sharing_menu,
-            team_sharing_state: Default::default(),
-            team_sharing_menu,
             ui_state_handles: Default::default(),
             open_menu_state: Default::default(),
             mode: Default::default(),
@@ -336,12 +312,8 @@ impl SharingDialog {
         ctx: &mut ViewContext<Self>,
     ) {
         match event {
-            SessionPermissionsEvent::GuestsUpdated {
-                session_id,
-                guests,
-                pending_guests,
-            } => {
-                self.update_session_guests(ctx, session_id, guests, pending_guests);
+            SessionPermissionsEvent::GuestsUpdated { session_id, guests } => {
+                self.update_session_guests(ctx, session_id, guests);
             }
             SessionPermissionsEvent::LinkPermissionsUpdated {
                 session_id,
@@ -349,10 +321,6 @@ impl SharingDialog {
             } => {
                 self.update_session_link_permissions(*session_id, *access_level, ctx);
             }
-            SessionPermissionsEvent::TeamPermissionsUpdated {
-                session_id,
-                team_acl,
-            } => self.update_session_team_permissions(session_id, team_acl.clone(), ctx),
         }
     }
 
@@ -464,15 +432,6 @@ impl SharingDialog {
                             return SharingAccessLevel::Full;
                         }
                     }
-                    // Team members of owning team have Full access.
-                    if let Subject::Team(team_kind) = owner {
-                        if UserWorkspaces::as_ref(app)
-                            .current_team_uid()
-                            .is_some_and(|current| current == team_kind.team_uid())
-                        {
-                            return SharingAccessLevel::Full;
-                        }
-                    }
                 }
 
                 // For viewers, compute effective access as the max across all channels.
@@ -480,19 +439,6 @@ impl SharingDialog {
 
                 if let Some(link_level) = self.link_sharing_state.access_level {
                     level = level.max(link_level);
-                }
-
-                if let Some(team_level) = self.team_sharing_state.access_level {
-                    if let Some(TeamKind::SharedSessionTeam { ref team_uid, .. }) =
-                        self.team_sharing_state.team
-                    {
-                        if UserWorkspaces::as_ref(app)
-                            .current_team_uid()
-                            .is_some_and(|current| current == *team_uid)
-                        {
-                            level = level.max(team_level);
-                        }
-                    }
                 }
 
                 if let Some(user_uid) = AuthStateProvider::as_ref(app).get().user_id() {
@@ -565,19 +511,7 @@ impl SharingDialog {
                 Some(Subject::from_owner(owner))
             }
             ShareableObject::Session { handle, .. } => {
-                // Check if team has Full access - if so, team is the owner.
-                if let Some(TeamKind::SharedSessionTeam { team_uid, name }) =
-                    self.team_sharing_state.team.as_ref()
-                {
-                    if self.team_sharing_state.access_level == Some(SharingAccessLevel::Full) {
-                        return Some(Subject::Team(TeamKind::SharedSessionTeam {
-                            team_uid: *team_uid,
-                            name: name.clone(),
-                        }));
-                    }
-                }
-
-                // Otherwise, the sharer is the owner.
+                // The sharer is the owner.
                 // The sharer doesn't store their own participant info, so if it's unset, we assume
                 // the current user.
                 handle
@@ -603,7 +537,6 @@ impl SharingDialog {
         ctx: &mut ViewContext<Self>,
         session_id: &SessionId,
         guests: &[Guest],
-        pending_guests: &[PendingGuest],
     ) {
         // We should only update the guests if the dialog is targeting the
         // correct session.
@@ -619,27 +552,18 @@ impl SharingDialog {
             _ => return,
         }
 
-        let guests_iter = guests.iter().map(|guest| GuestState {
-            menu_button_handle: Default::default(),
-            tooltip_handle: Default::default(),
-            current_access_level: guest.direct_acl.into(),
-            subject: Subject::User(UserKind::SharedSessionParticipant(
-                guest.profile_data.clone(),
-            )),
-            inheritance: None,
-        });
-
-        let pending_guests_iter = pending_guests.iter().map(|guest| GuestState {
-            menu_button_handle: Default::default(),
-            tooltip_handle: Default::default(),
-            current_access_level: guest.direct_acl.into(),
-            subject: Subject::PendingUser {
-                email: Some(guest.email.clone()),
-            },
-            inheritance: None,
-        });
-
-        self.guest_states = guests_iter.chain(pending_guests_iter).collect();
+        self.guest_states = guests
+            .iter()
+            .map(|guest| GuestState {
+                menu_button_handle: Default::default(),
+                tooltip_handle: Default::default(),
+                current_access_level: guest.direct_acl.into(),
+                subject: Subject::User(UserKind::SharedSessionParticipant(
+                    guest.profile_data.clone(),
+                )),
+                inheritance: None,
+            })
+            .collect();
 
         self.guest_states
             .sort_by_cached_key(|guest| guest.subject.name(ctx));
@@ -667,37 +591,6 @@ impl SharingDialog {
 
         self.link_sharing_state = LinkSharingState {
             access_level,
-            tooltip_handle: Default::default(),
-            inheritance: None,
-        };
-        ctx.notify()
-    }
-
-    fn update_session_team_permissions(
-        &mut self,
-        session_id: &SessionId,
-        team_acl: Option<TeamAclData>,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        // Ensure we're targeting the correct session.
-        match self.target.as_ref() {
-            Some(ShareableObject::Session {
-                session_id: target_session_id,
-                ..
-            }) => {
-                if session_id != target_session_id {
-                    return;
-                }
-            }
-            _ => return,
-        }
-
-        self.team_sharing_state = TeamSharingState {
-            access_level: team_acl.as_ref().map(|team_acl| team_acl.acl.into()),
-            team: team_acl.map(|team_acl| TeamKind::SharedSessionTeam {
-                team_uid: ServerId::from_string_lossy(team_acl.uid),
-                name: team_acl.name,
-            }),
             tooltip_handle: Default::default(),
             inheritance: None,
         };
@@ -748,7 +641,6 @@ impl SharingDialog {
                 self.guest_states.clear();
                 self.guest_states.shrink_to_fit();
                 self.link_sharing_state = Default::default();
-                self.team_sharing_state = Default::default();
             }
         }
 
@@ -919,15 +811,8 @@ impl SharingDialog {
         };
 
         if let Some(user_uid) = guest.subject.user_uid() {
-            // User is a full guest.
             handle.update(ctx, |view, ctx| {
                 view.remove_guest(user_uid, ctx);
-            });
-        } else if let Some(email) = guest.subject.email(ctx) {
-            // User is a pending guest.
-            let email = email.to_owned();
-            handle.update(ctx, |view, ctx| {
-                view.remove_pending_guest(email, ctx);
             });
         }
     }
@@ -1016,15 +901,8 @@ impl SharingDialog {
         };
 
         if let Some(user_uid) = guest.subject.user_uid() {
-            // User is a full guest.
             handle.update(ctx, |view, ctx| {
                 view.update_role_for_user(user_uid.to_owned(), access_level.into(), ctx);
-            });
-        } else if let Some(email) = guest.subject.email(ctx) {
-            // User is a pending guest.
-            let email = email.to_owned();
-            handle.update(ctx, |view, ctx| {
-                view.update_role_for_pending_user(email, access_level.into(), ctx);
             });
         }
 
@@ -1384,10 +1262,6 @@ impl SharingDialog {
                 self.reset_link_sharing_menu(ctx);
                 ctx.focus(&self.link_sharing_menu)
             }
-            OpenMenuState::TeamSharing => {
-                self.reset_team_sharing_menu(ctx);
-                ctx.focus(&self.team_sharing_menu)
-            }
             OpenMenuState::InviteAccessLevel => {
                 self.reset_invite_access_level_menu(ctx);
                 ctx.focus(&self.invite_form.access_level_menu)
@@ -1414,18 +1288,6 @@ impl SharingDialog {
                     ChildView::new(&self.link_sharing_menu).finish(),
                     OffsetPositioning::offset_from_save_position_element(
                         self.link_sharing_menu_button_id(),
-                        vec2f(0., 0.),
-                        PositionedElementOffsetBounds::WindowByPosition,
-                        PositionedElementAnchor::TopRight,
-                        ChildAnchor::TopLeft,
-                    ),
-                );
-            }
-            OpenMenuState::TeamSharing => {
-                stack.add_positioned_overlay_child(
-                    ChildView::new(&self.team_sharing_menu).finish(),
-                    OffsetPositioning::offset_from_save_position_element(
-                        self.team_sharing_menu_button_id(),
                         vec2f(0., 0.),
                         PositionedElementOffsetBounds::WindowByPosition,
                         PositionedElementAnchor::TopRight,
@@ -1748,176 +1610,6 @@ impl SharingDialog {
                     None => 0,
                     Some(SharingAccessLevel::View) => 3,
                     Some(SharingAccessLevel::Edit) => 4,
-                    Some(SharingAccessLevel::Full) => 3,
-                },
-                ctx,
-            );
-        })
-    }
-
-    fn team_sharing_menu_button_id(&self) -> String {
-        format!("team_sharing_menu_button_{}", self.self_handle.id())
-    }
-
-    /// Renders the entry for the team sharing ACL, if the correct conditions
-    /// are met.
-    fn render_team_sharing_subject(
-        &self,
-        appearance: &Appearance,
-        app: &AppContext,
-    ) -> Option<Box<dyn Element>> {
-        // Currently, we only allow editing the team ACL for sessions.
-        if !matches!(self.target, Some(ShareableObject::Session { .. })) {
-            return None;
-        }
-
-        let can_edit_access = self.can_edit_access(app);
-
-        // If there's no team ACL, and the user can't edit it, show nothing.
-        if !can_edit_access && self.team_sharing_state.access_level.is_none() {
-            return None;
-        }
-
-        let (inherited_label, inherited_tooltip) = self
-            .team_sharing_state
-            .inheritance
-            .as_ref()
-            .map(|inheritance| {
-                let InheritanceDetails {
-                    source_label,
-                    tooltip_text,
-                } = inheritance.details(appearance, app);
-                (source_label, tooltip_text)
-            })
-            .unzip();
-
-        // This logic assumes that the sharer's team is the one we would want
-        // to add permissions for.
-        let team_kind = if can_edit_access {
-            TeamKind::Team {
-                team_uid: UserWorkspaces::as_ref(app).current_team_uid()?,
-            }
-        } else {
-            self.team_sharing_state.team.clone()?
-        };
-        // If this team is the owner of the object, don't render this team sharing ACL since
-        // we already rendered the team as the owner (and you can't change ACLs on it).
-        if let Some(Subject::Team(team_owner)) = self.owner(app) {
-            if team_owner.team_uid() == team_kind.team_uid() {
-                return None;
-            }
-        }
-
-        let mut subject_row = Flex::row();
-        subject_row.add_child(
-            Container::new(self.render_subject(
-                &Subject::Team(team_kind),
-                inherited_label,
-                appearance,
-                app,
-            ))
-            .with_horizontal_padding(style::ACL_ITEM_PADDING)
-            .with_vertical_margin(style::ACL_ITEM_GAP / 2.)
-            .finish(),
-        );
-
-        let menu_button = {
-            let label = match self.team_sharing_state.access_level {
-                Some(access_level) => i18n::tr(access_level.label()),
-                None => i18n::tr(NO_ACCESS_LABEL),
-            };
-            let button = appearance
-                .ui_builder()
-                .button(
-                    ButtonVariant::Text,
-                    self.ui_state_handles.team_sharing_menu_button.clone(),
-                )
-                .with_centered_text_label(label.to_string())
-                .with_style(UiComponentStyles {
-                    padding: Some(Coords::default()),
-                    ..Default::default()
-                });
-            if can_edit_access {
-                button
-            } else {
-                button.disabled()
-            }
-        };
-
-        let menu_button = SavePosition::new(
-            menu_button
-                .build()
-                .on_click(move |ctx, _, _| {
-                    ctx.dispatch_typed_action(SharingDialogAction::ToggleTeamSharingMenu);
-                })
-                .finish(),
-            &self.team_sharing_menu_button_id(),
-        )
-        .finish();
-
-        subject_row.add_child(match inherited_tooltip {
-            Some(tooltip) => render_with_detail_tooltip(
-                tooltip,
-                self.team_sharing_state.tooltip_handle.clone(),
-                menu_button,
-                appearance,
-            ),
-            None => menu_button,
-        });
-
-        Some(
-            Container::new(
-                subject_row
-                    .with_cross_axis_alignment(CrossAxisAlignment::Center)
-                    .with_main_axis_size(MainAxisSize::Max)
-                    .with_main_axis_alignment(MainAxisAlignment::SpaceBetween)
-                    .finish(),
-            )
-            .with_padding_right(style::ACL_ITEM_PADDING)
-            .finish(),
-        )
-    }
-
-    fn reset_team_sharing_menu(&mut self, ctx: &mut ViewContext<Self>) {
-        let inherited_access = self.team_sharing_state.inheritance.is_some();
-        let current_access_level = self.team_sharing_state.access_level;
-        let items = [
-            MenuItemFields::new("Only invited teammates")
-                .with_on_select_action(SharingDialogAction::SetTeamPermissions(None))
-                .with_icon(Icon::Lock)
-                .with_disabled(inherited_access)
-                .into_item(),
-            MenuItem::Separator,
-            MenuItemFields::new("Teammates with the link")
-                .with_no_interaction_on_hover()
-                .with_icon(Icon::Users)
-                .into_item(),
-            MenuItemFields::new(SharingAccessLevel::View.label())
-                .with_on_select_action(SharingDialogAction::SetTeamPermissions(Some(
-                    SharingAccessLevel::View,
-                )))
-                .with_disabled(
-                    inherited_access && current_access_level >= Some(SharingAccessLevel::View),
-                )
-                .into_item(),
-            MenuItemFields::new(SharingAccessLevel::Edit.label())
-                .with_on_select_action(SharingDialogAction::SetTeamPermissions(Some(
-                    SharingAccessLevel::Edit,
-                )))
-                .with_disabled(
-                    inherited_access && current_access_level >= Some(SharingAccessLevel::Edit),
-                )
-                .into_item(),
-        ];
-
-        self.team_sharing_menu.update(ctx, |menu, ctx| {
-            menu.set_items(items, ctx);
-            menu.set_selected_by_index(
-                match current_access_level {
-                    None => 0,
-                    Some(SharingAccessLevel::View) => 3,
-                    Some(SharingAccessLevel::Edit) => 4,
-                    // Not yet supported, so default to view.
                     Some(SharingAccessLevel::Full) => 3,
                 },
                 ctx,
@@ -2540,7 +2232,6 @@ impl View for SharingDialog {
             if self.can_anyone_with_link_share(app) {
                 contents.extend(self.render_link_sharing_subject(appearance, app));
             }
-            contents.extend(self.render_team_sharing_subject(appearance, app));
             contents.extend(self.render_owner(appearance, app));
 
             if let Some(guest_list) = self.render_guests(appearance) {
@@ -2606,24 +2297,6 @@ impl TypedActionView for SharingDialog {
                 }
                 ctx.notify();
             }
-            SharingDialogAction::SetTeamPermissions(access_level) => {
-                self.set_open_menu(OpenMenuState::None, ctx);
-                // So far, we only support setting team permissions for sessions.
-                if let Some(ShareableObject::Session { handle, .. }) = self.target.as_ref() {
-                    let Some(view) = handle.upgrade(ctx) else {
-                        return;
-                    };
-                    let Some(team_uid) = UserWorkspaces::as_ref(ctx).current_team_uid() else {
-                        return;
-                    };
-
-                    let role = access_level.map(|access_level| access_level.into());
-                    view.update(ctx, |view, ctx| {
-                        view.update_session_team_permissions(role, team_uid.uid(), ctx);
-                    });
-                }
-                ctx.notify();
-            }
             SharingDialogAction::CopyLink => self.copy_link(ctx),
             SharingDialogAction::ShowQrCode => self.show_qr_code(ctx),
             SharingDialogAction::BackToAccessDialog => {
@@ -2633,9 +2306,6 @@ impl TypedActionView for SharingDialog {
             SharingDialogAction::DownloadQrCode => self.download_qr_code(ctx),
             SharingDialogAction::ToggleLinkSharingMenu => {
                 self.toggle_menu(OpenMenuState::LinkSharing, ctx);
-            }
-            SharingDialogAction::ToggleTeamSharingMenu => {
-                self.toggle_menu(OpenMenuState::TeamSharing, ctx);
             }
             SharingDialogAction::ToggleInviteAccessLevelMenu => {
                 self.toggle_menu(OpenMenuState::InviteAccessLevel, ctx);

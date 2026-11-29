@@ -130,6 +130,23 @@ fn backend_requests(out: &[Output]) -> Vec<BackendRequest> {
         .collect()
 }
 
+fn closed_lines(out: &[Output]) -> Vec<String> {
+    out.iter()
+        .filter_map(|output| match output {
+            Output::CloseLine { user_id } => Some(user_id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Invites `user_id` with `role`, as the sharer's dialog does.
+fn invite(host: &mut Host, user_id: &str, role: Role) {
+    host.on_backend_result(BackendResult::GuestsAdded {
+        role,
+        outcome: Ok(vec![(user_id.to_owned(), profile(user_id))]),
+    });
+}
+
 /// Joins `user_id` through `conn` and returns the participant id it was given.
 fn join(host: &mut Host, user_id: &str, conn: &str, role: Role) -> ParticipantId {
     host.register_user(user_id.to_owned(), profile(user_id), role);
@@ -435,8 +452,10 @@ fn an_approved_role_request_changes_the_role_for_everyone() {
     ));
     assert!(matches!(
         broadcasts(&out).as_slice(),
-        [viewer::DownstreamMessage::ParticipantRoleChanged { participant_id, role: Role::Executor, .. }]
-            if *participant_id == alice
+        [
+            viewer::DownstreamMessage::ParticipantRoleChanged { participant_id, role: Role::Executor, .. },
+            viewer::DownstreamMessage::ParticipantListUpdated(_),
+        ] if *participant_id == alice
     ));
     assert_eq!(
         backend_requests(&out),
@@ -518,6 +537,7 @@ fn guests_are_added_and_removed_through_the_backend() {
         line_messages(&out, "c1").as_slice(),
         [viewer::DownstreamMessage::ViewerRemoved { .. }]
     ));
+    assert_eq!(closed_lines(&out), vec![ALICE.to_owned()]);
     assert!(!host.knows_user(ALICE));
     assert!(matches!(
         sharer_messages(&out).as_slice(),
@@ -567,4 +587,102 @@ fn the_sharers_selection_is_broadcast() {
         broadcasts(&out).as_slice(),
         [viewer::DownstreamMessage::ParticipantPresenceUpdated(_)]
     ));
+}
+
+#[test]
+fn a_guests_new_role_reaches_the_sharers_list_of_guests() {
+    let mut host = new_host();
+    invite(&mut host, ALICE, Role::Reader);
+    let alice = join(&mut host, ALICE, "c1", Role::Reader);
+
+    let out = host.on_sharer_message(sharer::UpstreamMessage::UpdateRole {
+        participant_id: alice,
+        role: Role::Executor,
+    });
+    assert!(sharer_messages(&out).iter().any(|message| matches!(
+        message,
+        sharer::DownstreamMessage::ParticipantListUpdated(list)
+            if list.guests.len() == 1 && list.guests[0].direct_acl == Role::Executor
+    )));
+
+    // Also for a guest who is not connected.
+    invite(&mut host, BOB, Role::Reader);
+    let out = host.on_sharer_message(sharer::UpstreamMessage::UpdateUserRole {
+        user_uid: BOB.to_owned(),
+        role: Role::Executor,
+    });
+    assert!(sharer_messages(&out).iter().any(|message| matches!(
+        message,
+        sharer::DownstreamMessage::ParticipantListUpdated(list)
+            if list.guests.iter().all(|guest| guest.direct_acl == Role::Executor)
+    )));
+}
+
+#[test]
+fn closing_the_link_removes_only_those_who_came_through_it() {
+    let mut host = new_host();
+    invite(&mut host, ALICE, Role::Reader);
+    join(&mut host, ALICE, "c1", Role::Reader);
+    join(&mut host, BOB, "c2", Role::Reader);
+    // The sharer watching from another window.
+    join(&mut host, SHARER, "c3", Role::Executor);
+
+    let out = host.on_backend_result(BackendResult::LinkRoleSet {
+        role: None,
+        succeeded: true,
+    });
+    assert!(matches!(
+        line_messages(&out, "c2").as_slice(),
+        [viewer::DownstreamMessage::ViewerRemoved {
+            reason: viewer::ViewerRemovedReason::LostAccess
+        }]
+    ));
+    assert!(line_messages(&out, "c1").is_empty());
+    assert!(line_messages(&out, "c3").is_empty());
+    assert_eq!(closed_lines(&out), vec![BOB.to_owned()]);
+    assert!(!host.knows_user(BOB));
+    assert!(host.knows_user(ALICE));
+    assert!(host.knows_user(SHARER));
+    // The database already removed them along with the link.
+    assert!(backend_requests(&out).is_empty());
+    assert!(matches!(
+        sharer_messages(&out).last(),
+        Some(sharer::DownstreamMessage::ParticipantListUpdated(list)) if list.viewers.len() == 2
+    ));
+}
+
+#[test]
+fn changing_the_links_role_changes_the_role_of_those_who_came_through_it() {
+    let mut host = new_host();
+    invite(&mut host, ALICE, Role::Reader);
+    join(&mut host, ALICE, "c1", Role::Reader);
+    let bob = join(&mut host, BOB, "c2", Role::Reader);
+
+    let out = host.on_backend_result(BackendResult::LinkRoleSet {
+        role: Some(Role::Executor),
+        succeeded: true,
+    });
+    let changed: Vec<&ParticipantId> = broadcasts(&out)
+        .into_iter()
+        .filter_map(|message| match message {
+            viewer::DownstreamMessage::ParticipantRoleChanged {
+                participant_id,
+                role: Role::Executor,
+                ..
+            } => Some(participant_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(changed, vec![&bob]);
+    // The database changed their records along with the link.
+    assert!(backend_requests(&out).is_empty());
+    assert!(closed_lines(&out).is_empty());
+
+    // A link change that failed changes nobody.
+    let out = host.on_backend_result(BackendResult::LinkRoleSet {
+        role: None,
+        succeeded: false,
+    });
+    assert!(closed_lines(&out).is_empty());
+    assert!(host.knows_user(BOB));
 }

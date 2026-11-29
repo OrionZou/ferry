@@ -118,6 +118,18 @@ impl Manager {
         view_handle
     }
 
+    /// Returns the view in which this client is viewing the session `session_id`, if any.
+    pub fn joined_view_by_session_id(
+        &self,
+        session_id: &SessionId,
+        ctx: &AppContext,
+    ) -> Option<ViewHandle<TerminalView>> {
+        self.joined
+            .values()
+            .find(|state| state.session_id == *session_id)
+            .and_then(|state| state.view_handle.upgrade(ctx))
+    }
+
     pub fn shared_view_ids(&self) -> impl Iterator<Item = EntityId> + '_ {
         self.shared.keys().cloned()
     }

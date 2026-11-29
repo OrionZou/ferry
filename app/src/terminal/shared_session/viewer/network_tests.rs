@@ -8,7 +8,7 @@ use parking_lot::FairMutex;
 use session_sharing_protocol::viewer::UpstreamMessage;
 use warpui::{App, ModelHandle};
 
-use super::{Network, PtyBytesBatchStatus, Stage};
+use super::{on_connection_lost, ConnectionLost, Network, PtyBytesBatchStatus, Stage};
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::TerminalModel;
 use crate::test_util::add_window_with_terminal;
@@ -132,4 +132,40 @@ fn test_send_pty_write_event_while_not_batching() {
             assert!(matches!(network.pty_bytes_batch_status, PtyBytesBatchStatus::NotBatching { last_sent_at } if last_sent_at == init_time));
         });
     });
+}
+
+#[test]
+fn a_lost_connection_is_retried_or_reported_depending_on_the_stage() {
+    assert_eq!(
+        on_connection_lost(&Stage::JoinedSuccessfully, true),
+        ConnectionLost::Reconnect
+    );
+    // Lost before the session answered: report it instead of loading forever.
+    assert_eq!(
+        on_connection_lost(&Stage::BeforeJoined, true),
+        ConnectionLost::FailToJoin
+    );
+    // Lost while rejoining: try again instead of waiting forever.
+    let (abort_handle, _) = futures_util::stream::AbortHandle::new_pair();
+    assert_eq!(
+        on_connection_lost(&Stage::Reconnecting { abort_handle }, true),
+        ConnectionLost::ReconnectAgain
+    );
+    assert_eq!(
+        on_connection_lost(&Stage::Finished, true),
+        ConnectionLost::Close
+    );
+}
+
+#[test]
+fn the_end_of_a_replaced_connection_is_ignored() {
+    let (abort_handle, _) = futures_util::stream::AbortHandle::new_pair();
+    for stage in [
+        Stage::BeforeJoined,
+        Stage::JoinedSuccessfully,
+        Stage::Reconnecting { abort_handle },
+        Stage::Finished,
+    ] {
+        assert_eq!(on_connection_lost(&stage, false), ConnectionLost::Ignore);
+    }
 }

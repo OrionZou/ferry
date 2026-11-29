@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context as _};
+use async_io::Timer;
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -15,6 +16,11 @@ use session_sharing_protocol::common::Role;
 use crate::host::Profile;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How often a request that did not get through is tried, and the pause after the first
+/// failure, which grows with each further one.
+const MAX_REQUEST_ATTEMPTS: u32 = 3;
+const RETRY_DELAY: Duration = Duration::from_millis(500);
 
 /// The most accounts that can be invited in one request, which the database enforces too.
 const MAX_INVITEES: usize = 50;
@@ -39,6 +45,16 @@ pub struct Membership {
     pub owner_id: String,
     pub role: Role,
     pub is_owner: bool,
+}
+
+/// The answer to a request to join a session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JoinOutcome {
+    Joined(Membership),
+    /// The account took part in the session, which has ended since.
+    Ended,
+    /// The session does not exist, or is not open to this account.
+    NoAccess,
 }
 
 /// Why accounts could not be invited.
@@ -88,16 +104,8 @@ impl Backend {
         Ok(())
     }
 
-    /// Joins the session as the signed-in account. Returns `None` if the session does not
-    /// exist, has ended, or is not open to this account.
-    pub async fn join_session(&self, session_id: &str) -> anyhow::Result<Option<Membership>> {
-        #[derive(Deserialize)]
-        struct Row {
-            owner_id: String,
-            role: Option<String>,
-            is_owner: bool,
-        }
-
+    /// Joins the session as the signed-in account.
+    pub async fn join_session(&self, session_id: &str) -> anyhow::Result<JoinOutcome> {
         let rows = self
             .request(
                 Method::Post,
@@ -105,23 +113,7 @@ impl Backend {
                 Some(json!({ "target_session_id": session_id })),
             )
             .await?;
-        let Some(row) = first_row(&rows) else {
-            return Ok(None);
-        };
-        let row = Row::deserialize(row).context("unexpected answer when joining a session")?;
-        let role = if row.is_owner {
-            Role::Executor
-        } else {
-            match row.role.as_deref().and_then(parse_role) {
-                Some(role) => role,
-                None => return Ok(None),
-            }
-        };
-        Ok(Some(Membership {
-            owner_id: row.owner_id,
-            role,
-            is_owner: row.is_owner,
-        }))
+        parse_join_outcome(&rows)
     }
 
     /// The role with which `user_id` has access to the session, if it has any. Only the
@@ -223,6 +215,8 @@ impl Backend {
                     "session_id": session_id,
                     "user_id": account.user_id,
                     "role": role_name(role),
+                    // Invited accounts keep their access whatever happens to the link.
+                    "via_link": false,
                 })
             })
             .collect();
@@ -245,14 +239,16 @@ impl Backend {
         Ok(invited)
     }
 
-    /// Takes away the access of `user_id`.
+    /// Takes away the access of `user_id`, who cannot come back through the link until
+    /// invited again.
     pub async fn remove_member(&self, session_id: &str, user_id: &str) -> anyhow::Result<()> {
         self.request(
-            Method::Delete,
-            &format!(
-                "/rest/v1/shared_session_members?session_id=eq.{session_id}&user_id=eq.{user_id}"
-            ),
-            None,
+            Method::Post,
+            "/rest/v1/rpc/remove_shared_session_member",
+            Some(json!({
+                "target_session_id": session_id,
+                "target_user_id": user_id,
+            })),
         )
         .await
         .map(|_| ())
@@ -275,52 +271,127 @@ impl Backend {
         .map(|_| ())
     }
 
+    /// Makes a request, repeating it a few times when it did not get through: proxies and
+    /// flaky networks fail requests now and then before they reach the service.
     async fn request(
         &self,
         method: Method,
         path: &str,
         body: Option<Value>,
     ) -> anyhow::Result<Value> {
-        let access_token = (self.access_token)().await?;
+        let mut attempt = 1;
+        loop {
+            match self.request_once(method, path, body.as_ref()).await {
+                Err(RequestError::Transient(error)) if attempt < MAX_REQUEST_ATTEMPTS => {
+                    log::info!("Retrying a request to the session service: {error:#}");
+                    Timer::after(RETRY_DELAY * attempt).await;
+                    attempt += 1;
+                }
+                Err(RequestError::Transient(error) | RequestError::Fatal(error)) => {
+                    return Err(error)
+                }
+                Ok(value) => return Ok(value),
+            }
+        }
+    }
+
+    async fn request_once(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, RequestError> {
+        let access_token = (self.access_token)().await.map_err(RequestError::Fatal)?;
         let url = format!("{}{path}", self.project_url);
         let request = match method {
             Method::Get => self.client.get(url),
             Method::Post | Method::Upsert => self.client.post(url),
             Method::Patch => self.client.patch(url),
-            Method::Delete => self.client.delete(url),
         };
         let prefer = match method {
             Method::Upsert => "return=representation,resolution=merge-duplicates",
-            Method::Get | Method::Post | Method::Patch | Method::Delete => "return=representation",
+            Method::Get | Method::Post | Method::Patch => "return=representation",
         };
         let mut request = request
             .header("apikey", self.api_key.as_str())
             .header("Prefer", prefer)
             .bearer_auth(access_token)
             .timeout(REQUEST_TIMEOUT);
-        if let Some(body) = &body {
+        if let Some(body) = body {
             request = request.json(body);
         }
 
-        let response = request
-            .send()
-            .await
-            .map_err(|error| anyhow!(error).context("request to the session service failed"))?;
+        // Nothing was received when sending failed, so the request may be repeated.
+        let response = request.send().await.map_err(|error| {
+            RequestError::Transient(anyhow!(error).context("request to the session service failed"))
+        })?;
         let status = response.status();
         let text = response.text().await.map_err(|error| {
-            anyhow!(error).context("failed to read the session service response")
+            RequestError::Fatal(
+                anyhow!(error).context("failed to read the session service response"),
+            )
         })?;
         if !status.is_success() {
             // The body names the violated policy or constraint; it holds nothing secret.
             let detail: String = text.chars().take(200).collect();
-            bail!("the session service answered with status {status}: {detail}");
+            let error = anyhow!("the session service answered with status {status}: {detail}");
+            return Err(if is_transient_status(status.as_u16()) {
+                RequestError::Transient(error)
+            } else {
+                RequestError::Fatal(error)
+            });
         }
         if text.trim().is_empty() {
             return Ok(Value::Null);
         }
         serde_json::from_str(&text)
             .context("the session service returned a response that is not JSON")
+            .map_err(RequestError::Fatal)
     }
+}
+
+enum RequestError {
+    /// The request did not reach the service, or the service was briefly unavailable.
+    Transient(anyhow::Error),
+    Fatal(anyhow::Error),
+}
+
+/// Statuses with which a gateway or proxy says that the service could not be reached, so
+/// the request was not carried out.
+fn is_transient_status(status: u16) -> bool {
+    matches!(status, 502..=504)
+}
+
+/// Reads the answer of `join_shared_session`.
+fn parse_join_outcome(rows: &Value) -> anyhow::Result<JoinOutcome> {
+    #[derive(Deserialize)]
+    struct Row {
+        owner_id: String,
+        role: Option<String>,
+        is_owner: bool,
+        has_ended: bool,
+    }
+
+    let Some(row) = first_row(rows) else {
+        return Ok(JoinOutcome::NoAccess);
+    };
+    let row = Row::deserialize(row).context("unexpected answer when joining a session")?;
+    if row.has_ended {
+        return Ok(JoinOutcome::Ended);
+    }
+    let role = if row.is_owner {
+        Role::Executor
+    } else {
+        match row.role.as_deref().and_then(parse_role) {
+            Some(role) => role,
+            None => return Ok(JoinOutcome::NoAccess),
+        }
+    };
+    Ok(JoinOutcome::Joined(Membership {
+        owner_id: row.owner_id,
+        role,
+        is_owner: row.is_owner,
+    }))
 }
 
 #[derive(Clone, Copy)]
@@ -330,7 +401,6 @@ enum Method {
     /// A POST that updates rows that already exist.
     Upsert,
     Patch,
-    Delete,
 }
 
 fn first_row(rows: &Value) -> Option<&Value> {
@@ -352,3 +422,7 @@ fn parse_role(name: &str) -> Option<Role> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "backend_tests.rs"]
+mod tests;

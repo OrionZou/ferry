@@ -268,6 +268,8 @@ use crate::terminal::session_settings::{
     SessionSettingsChangedEvent, WorkingDirectoryMode,
 };
 use crate::terminal::settings::{SpacingMode, TerminalSettings};
+use crate::terminal::shared_session::manager::Manager as SharedSessionManager;
+use crate::terminal::shared_session::relay::relay_access;
 use crate::terminal::shared_session::{session_id_from_link, SharedSessionActionSource};
 use crate::terminal::shell::ShellType;
 use crate::terminal::view::ssh_file_upload::FileUploadId;
@@ -664,6 +666,9 @@ enum TabBarSlot {
     },
 }
 
+/// Identifies the toast that asks to sign in before joining a shared session.
+const SIGN_IN_TO_JOIN_TOAST_ID: &str = "shared_session_sign_in_to_join";
+
 pub struct Workspace {
     window_id: WindowId,
     pub(crate) tabs: Vec<TabData>,
@@ -733,6 +738,9 @@ pub struct Workspace {
     autoupdate_unable_to_update_banner_dismissed: bool,
     autoupdate_unable_to_launch_new_version: bool,
     reauth_banner_dismissed: bool,
+    /// A shared session to join once the user has signed in: following a link while signed
+    /// out asks them to sign in first.
+    shared_session_to_join_after_sign_in: Option<SharedSessionId>,
     settings_file_error: Option<crate::settings::SettingsFileError>,
     settings_error_banner_dismissed: bool,
     auth_override_warning_modal: ViewHandle<AuthOverrideWarningModal>,
@@ -2260,6 +2268,7 @@ impl Workspace {
             autoupdate_unable_to_update_banner_dismissed: false,
             autoupdate_unable_to_launch_new_version: false,
             reauth_banner_dismissed: false,
+            shared_session_to_join_after_sign_in: None,
             settings_file_error,
             settings_error_banner_dismissed: false,
             auth_override_warning_modal,
@@ -2609,6 +2618,17 @@ impl Workspace {
             }
             NewWorkspaceSource::SharedSessionAsViewer { session_id } => {
                 self.add_tab_for_joining_shared_session(session_id, ctx);
+                // Signed out, the session is only joined after signing in; the window still
+                // needs something to show meanwhile.
+                if self.tab_count() == 0 {
+                    self.add_new_session_tab(
+                        NewSessionSource::Window,
+                        None,  /* previous_active_window */
+                        None,  /* chosen_shell */
+                        false, /* hide_homepage */
+                        ctx,
+                    );
+                }
             }
             NewWorkspaceSource::NotebookFromFilePath { file_path } => {
                 self.add_tab_for_file_notebook(file_path, ctx);
@@ -2821,6 +2841,34 @@ impl Workspace {
         session_id: SharedSessionId,
         ctx: &mut ViewContext<Self>,
     ) {
+        // Access to a session is granted to accounts: sign in first, then join.
+        if relay_access(ctx).is_none() {
+            self.shared_session_to_join_after_sign_in = Some(session_id);
+            // Opened once the current turn of the event loop is over: a link handled while
+            // the app starts up arrives before the window has settled, which would close
+            // the dialog again.
+            ctx.spawn(futures::future::ready(()), |workspace, _, ctx| {
+                workspace.open_password_login_modal(PasswordFormMode::SignIn, ctx);
+            });
+            self.toast_stack.update(ctx, |toast_stack, ctx| {
+                let toast = DismissibleToast::default(
+                    i18n::tr("Sign in to join the shared session.").to_owned(),
+                )
+                .with_object_id(SIGN_IN_TO_JOIN_TOAST_ID.to_owned());
+                toast_stack.add_persistent_toast(toast, ctx);
+            });
+            return;
+        }
+        self.shared_session_to_join_after_sign_in = None;
+
+        // Opening the link of a session that is already open here shows it again.
+        if let Some(view) =
+            SharedSessionManager::as_ref(ctx).joined_view_by_session_id(&session_id, ctx)
+        {
+            view.update(ctx, |view, ctx| view.focus_shared_session(ctx));
+            return;
+        }
+
         let new_pane_group = ctx.add_typed_action_view(|ctx| {
             PaneGroup::new_for_shared_session_viewer(
                 session_id,
@@ -8142,7 +8190,14 @@ impl Workspace {
             AuthManagerEvent::LoginOverrideDetected(interrupted_auth_payload) => {
                 self.open_auth_override_warning_modal(interrupted_auth_payload.clone(), ctx);
             }
-            AuthManagerEvent::AuthComplete => {}
+            AuthManagerEvent::AuthComplete => {
+                self.toast_stack.update(ctx, |toast_stack, ctx| {
+                    toast_stack.dismiss_older_toasts(SIGN_IN_TO_JOIN_TOAST_ID, ctx);
+                });
+                if let Some(session_id) = self.shared_session_to_join_after_sign_in.take() {
+                    self.add_tab_for_joining_shared_session(session_id, ctx);
+                }
+            }
             _ => {
                 ctx.notify();
             }

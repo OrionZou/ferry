@@ -19,9 +19,8 @@ use session_sharing_protocol::common::{
     FeatureSupport, InputOperationId, InputOperationSeqNo, InputUpdate,
     LinkAccessLevelUpdateResponse, ParticipantId, ParticipantList, ParticipantPresenceUpdate,
     RemoveGuestResponse, Role, RoleRequestId, RoleRequestResponse, Selection, SelectionUpdate,
-    SessionId, TeamAccessLevelUpdateResponse, TeamAclData, TelemetryContext,
-    UpdatePendingUserRoleResponse, UserID, WindowSize, WriteToPtyFailureReason,
-    WriteToPtyRequestId, WriteToPtySeqNo,
+    SessionId, TelemetryContext, UserID, WindowSize, WriteToPtyFailureReason, WriteToPtyRequestId,
+    WriteToPtySeqNo,
 };
 use session_sharing_protocol::viewer::{
     DownstreamMessage, InitPayload, RoleUpdatedReason, SessionEndedReason, UpstreamMessage,
@@ -60,6 +59,32 @@ const RECONNECT_RETRY_STRATEGY: RetryOption = RetryOption::exponential(
     18,                          /* max retry count */
 )
 .with_jitter(0.2);
+
+/// What to do when a connection to the session ends.
+#[derive(Debug, PartialEq, Eq)]
+enum ConnectionLost {
+    /// The connection had already been replaced on purpose.
+    Ignore,
+    Reconnect,
+    /// The new connection was lost before the session took us back: start over rather than
+    /// wait for an answer that cannot come.
+    ReconnectAgain,
+    /// The connection was lost before the session answered the request to join.
+    FailToJoin,
+    Close,
+}
+
+fn on_connection_lost(stage: &Stage, is_current_connection: bool) -> ConnectionLost {
+    if !is_current_connection {
+        return ConnectionLost::Ignore;
+    }
+    match stage {
+        Stage::JoinedSuccessfully => ConnectionLost::Reconnect,
+        Stage::Reconnecting { .. } => ConnectionLost::ReconnectAgain,
+        Stage::BeforeJoined => ConnectionLost::FailToJoin,
+        Stage::Finished => ConnectionLost::Close,
+    }
+}
 
 #[derive(Debug)]
 enum Stage {
@@ -132,6 +157,10 @@ pub struct Network {
     /// The next event number to use when sending a write to pty request to the server.
     write_to_pty_event_no: WriteToPtySeqNo,
     pty_bytes_batch_status: PtyBytesBatchStatus,
+
+    /// Counts the connections made to the session, so that the end of a connection that has
+    /// since been replaced is not mistaken for the end of the current one.
+    connection_count: u64,
 }
 
 impl Network {
@@ -167,6 +196,7 @@ impl Network {
             pty_bytes_batch_status: PtyBytesBatchStatus::NotBatching {
                 last_sent_at: Instant::now(),
             },
+            connection_count: 0,
         };
 
         model.start_write_to_pty_events_listener(write_to_pty_events_rx, ctx);
@@ -224,6 +254,7 @@ impl Network {
             pty_bytes_batch_status: PtyBytesBatchStatus::NotBatching {
                 last_sent_at: Instant::now(),
             },
+            connection_count: 0,
         };
 
         ctx.emit(NetworkEvent::JoinedSuccessfully {
@@ -272,7 +303,7 @@ impl Network {
             sink,
             stream,
             driver,
-        } = view(access.backend, access.identity, session_id);
+        } = view(access.backend, access.identity, session_id).await?;
         anyhow::Ok(((sink, stream), Self::user_id(&auth_state), driver))
     }
 
@@ -283,6 +314,8 @@ impl Network {
         stream: impl Stream,
         ctx: &mut ModelContext<Self>,
     ) {
+        self.connection_count += 1;
+        let connection_no = self.connection_count;
         // Receive messages from the server.
         ctx.spawn_stream_local(
             stream,
@@ -294,15 +327,28 @@ impl Network {
                     log::error!("Got error from shared session viewer websocket: {e}");
                 }
             },
-            |network, ctx| {
+            move |network, ctx| {
                 log::info!("Websocket to session sharing server ended");
-                if matches!(network.stage, Stage::JoinedSuccessfully) {
-                    // The connection may have timed out or the server restarted.
-                    log::info!("Viewer reconnecting: websocket closed by server");
-                    network.reconnect_websocket(ctx);
-                } else if !matches!(network.stage, Stage::Reconnecting { .. }) {
-                    // Not reconnecting — clean up the proxy channel.
-                    network.close();
+                let is_current = connection_no == network.connection_count;
+                match on_connection_lost(&network.stage, is_current) {
+                    ConnectionLost::Ignore => {}
+                    ConnectionLost::Reconnect => {
+                        // The connection may have timed out or the server restarted.
+                        log::info!("Viewer reconnecting: websocket closed by server");
+                        network.reconnect_websocket(ctx);
+                    }
+                    ConnectionLost::ReconnectAgain => {
+                        log::info!("Viewer reconnecting: connection lost while rejoining");
+                        network.stage = Stage::JoinedSuccessfully;
+                        network.reconnect_websocket(ctx);
+                    }
+                    ConnectionLost::FailToJoin => {
+                        network.close_without_reconnection();
+                        ctx.emit(NetworkEvent::FailedToJoin {
+                            reason: FailedToJoinReason::FailedToConnectToServer,
+                        });
+                    }
+                    ConnectionLost::Close => network.close(),
                 }
             },
         );
@@ -566,6 +612,9 @@ impl Network {
                     self.close_without_reconnection();
                     ctx.emit(NetworkEvent::FailedToReconnect);
                 } else {
+                    // The answer is final; the end of the connection that follows must not
+                    // be reported as another failure.
+                    self.close_without_reconnection();
                     ctx.emit(NetworkEvent::FailedToJoin {
                         reason: reason.into(),
                     })
@@ -636,11 +685,6 @@ impl Network {
             DownstreamMessage::LinkAccessLevelUpdated { role } => {
                 ctx.emit(NetworkEvent::LinkAccessLevelUpdated { role });
             }
-            // We don't use the `team_uid` field yet because currently, sessions
-            // can only have a single team ACL.
-            DownstreamMessage::TeamAccessLevelUpdated { team_acl, .. } => {
-                ctx.emit(NetworkEvent::TeamAccessLevelUpdated { team_acl });
-            }
             DownstreamMessage::LinkAccessLevelUpdateResponse(response) => {
                 ctx.emit(NetworkEvent::LinkAccessLevelUpdateResponse { response });
             }
@@ -650,12 +694,10 @@ impl Network {
             DownstreamMessage::RemoveGuestResponse(response) => {
                 ctx.emit(NetworkEvent::RemoveGuestResponse { response });
             }
-            DownstreamMessage::UpdatePendingUserRoleResponse(response) => {
-                ctx.emit(NetworkEvent::UpdatePendingUserRoleResponse { response });
-            }
-            DownstreamMessage::TeamAccessLevelUpdateResponse(response) => {
-                ctx.emit(NetworkEvent::TeamAccessLevelUpdateResponse { response });
-            }
+            // Sessions have no team access or pending guests, so these are never sent.
+            DownstreamMessage::TeamAccessLevelUpdated { .. }
+            | DownstreamMessage::UpdatePendingUserRoleResponse(_)
+            | DownstreamMessage::TeamAccessLevelUpdateResponse(_) => {}
             DownstreamMessage::Pong { .. } => {}
         }
     }
@@ -821,10 +863,6 @@ impl Network {
         self.send_message_to_server(UpstreamMessage::UpdateLinkAccessLevel { role });
     }
 
-    pub fn send_team_permission_update(&mut self, role: Option<Role>, team_uid: String) {
-        self.send_message_to_server(UpstreamMessage::UpdateTeamAccessLevel { team_uid, role });
-    }
-
     pub fn send_add_guests(&mut self, emails: Vec<String>, role: Role) {
         self.send_message_to_server(UpstreamMessage::AddGuests { emails, role });
     }
@@ -835,19 +873,11 @@ impl Network {
         });
     }
 
-    pub fn send_remove_pending_guest(&mut self, email: String) {
-        self.send_message_to_server(UpstreamMessage::RemovePendingGuest { email });
-    }
-
     pub fn send_user_role_update(&mut self, user_uid: UserUid, role: Role) {
         self.send_message_to_server(UpstreamMessage::UpdateUserRole {
             user_uid: user_uid.as_string(),
             role,
         });
-    }
-
-    pub fn send_pending_user_role_update(&mut self, email: String, role: Role) {
-        self.send_message_to_server(UpstreamMessage::UpdatePendingUserRole { email, role });
     }
 
     pub fn send_report_terminal_size(&mut self, window_size: WindowSize) {
@@ -884,8 +914,6 @@ pub enum FailedToJoinReason {
     Unknown,
     FailedToConnectToServer,
     SessionNotFound,
-    WrongPassword,
-    MaxNumberOfParticipantsReached,
     SessionNotAccessible,
     /// Nobody is signed in to an account.
     NotSignedIn,
@@ -899,11 +927,9 @@ impl FailedToJoinReason {
             FailedToJoinReason::FailedToConnectToServer => {
                 i18n::tr("Failed to connect. Please try again later.")
             }
-            FailedToJoinReason::SessionNotFound => i18n::tr("Shared session not found."),
-            FailedToJoinReason::WrongPassword => i18n::tr("Invalid session sharing link."),
-            FailedToJoinReason::MaxNumberOfParticipantsReached => i18n::tr(
-                "The maximum number of participants for this shared session has been reached.",
-            ),
+            FailedToJoinReason::SessionNotFound => {
+                i18n::tr("This shared session has ended or no longer exists.")
+            }
             FailedToJoinReason::SessionNotAccessible => {
                 i18n::tr("You don't have access to this link.")
             }
@@ -917,11 +943,14 @@ impl FailedToJoinReason {
 impl From<session_sharing_protocol::viewer::FailedToJoinReason> for FailedToJoinReason {
     fn from(reason: session_sharing_protocol::viewer::FailedToJoinReason) -> Self {
         match reason {
-            session_sharing_protocol::viewer::FailedToJoinReason::Invalid |
-            session_sharing_protocol::viewer::FailedToJoinReason::InternalServerError => Self::Unknown,
+            // The relay only rejects joins as not found or not accessible.
+            session_sharing_protocol::viewer::FailedToJoinReason::Invalid
+            | session_sharing_protocol::viewer::FailedToJoinReason::InternalServerError
+            | session_sharing_protocol::viewer::FailedToJoinReason::WrongPassword
+            | session_sharing_protocol::viewer::FailedToJoinReason::MaxNumberOfParticipantsReached => {
+                Self::Unknown
+            }
             session_sharing_protocol::viewer::FailedToJoinReason::SessionNotFound => Self::SessionNotFound,
-            session_sharing_protocol::viewer::FailedToJoinReason::WrongPassword => Self::WrongPassword,
-            session_sharing_protocol::viewer::FailedToJoinReason::MaxNumberOfParticipantsReached => Self::MaxNumberOfParticipantsReached,
             session_sharing_protocol::viewer::FailedToJoinReason::SessionNotAccessible => Self::SessionNotAccessible,
         }
     }
@@ -1012,9 +1041,6 @@ pub enum NetworkEvent {
     LinkAccessLevelUpdated {
         role: Option<Role>,
     },
-    TeamAccessLevelUpdated {
-        team_acl: Option<TeamAclData>,
-    },
     LinkAccessLevelUpdateResponse {
         response: LinkAccessLevelUpdateResponse,
     },
@@ -1023,12 +1049,6 @@ pub enum NetworkEvent {
     },
     RemoveGuestResponse {
         response: RemoveGuestResponse,
-    },
-    UpdatePendingUserRoleResponse {
-        response: UpdatePendingUserRoleResponse,
-    },
-    TeamAccessLevelUpdateResponse {
-        response: TeamAccessLevelUpdateResponse,
     },
 }
 

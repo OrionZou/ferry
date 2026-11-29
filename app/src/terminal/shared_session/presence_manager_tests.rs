@@ -415,3 +415,107 @@ fn test_selected_block_index_for_avatar() {
         });
     });
 }
+
+/// Hands `viewers` to the presence manager and waits until it has taken them in.
+async fn send_viewers(
+    app: &mut App,
+    presence_manager: &warpui::ModelHandle<PresenceManager>,
+    sharer: &Sharer,
+    viewers: Vec<Viewer>,
+) {
+    let sharer = sharer.clone();
+    presence_manager
+        .update(app, move |presence_manager, ctx| {
+            presence_manager.update_participants(
+                ParticipantList {
+                    sharer,
+                    viewers,
+                    present_viewers: Default::default(),
+                    absent_viewers: Default::default(),
+                    guests: Default::default(),
+                    pending_guests: Default::default(),
+                },
+                ctx,
+            );
+            let spawned_future = presence_manager
+                .load_participants_imgs_future_handle
+                .as_ref()
+                .expect("should have future handle");
+            ctx.await_spawned_future(spawned_future.future_id())
+        })
+        .await;
+}
+
+#[test]
+fn viewers_missing_from_the_list_are_forgotten() {
+    App::test((), |mut app| async move {
+        let presence_manager = app.add_model(|_| {
+            PresenceManager::new_for_sharer(ParticipantId::new(), UserUid::new("sharer_uid"))
+        });
+        let sharer = Sharer {
+            info: ParticipantInfo {
+                id: ParticipantId::new(),
+                ..Default::default()
+            },
+        };
+        let viewer = |id: &ParticipantId, is_present| Viewer {
+            info: ParticipantInfo {
+                id: id.clone(),
+                ..Default::default()
+            },
+            role: Role::Reader,
+            is_present,
+        };
+        let (kept, removed, absent) = (
+            ParticipantId::new(),
+            ParticipantId::new(),
+            ParticipantId::new(),
+        );
+
+        send_viewers(
+            &mut app,
+            &presence_manager,
+            &sharer,
+            vec![
+                viewer(&kept, true),
+                viewer(&removed, true),
+                viewer(&absent, false),
+            ],
+        )
+        .await;
+        presence_manager.read(&app, |presence_manager, _| {
+            assert_eq!(presence_manager.get_present_viewers().count(), 2);
+        });
+
+        // The sharer removed one viewer, and the absent one lost access too.
+        send_viewers(
+            &mut app,
+            &presence_manager,
+            &sharer,
+            vec![viewer(&kept, true)],
+        )
+        .await;
+        presence_manager.read(&app, |presence_manager, _| {
+            let ids = presence_manager
+                .get_present_viewers()
+                .map(|viewer| viewer.info.id.clone())
+                .collect_vec();
+            assert_eq!(ids, vec![kept.clone()]);
+            assert!(presence_manager.viewer_firebase_uid(&removed).is_none());
+            assert!(presence_manager.viewer_firebase_uid(&absent).is_none());
+        });
+        // The view learns which of the viewers it shows have to go, once.
+        let departed = presence_manager.update(&mut app, |presence_manager, _| {
+            presence_manager
+                .take_departed_viewers()
+                .into_iter()
+                .map(|viewer| viewer.info.id)
+                .collect_vec()
+        });
+        assert_eq!(departed, vec![removed.clone()]);
+        let departed_again = presence_manager.update(&mut app, |presence_manager, _| {
+            presence_manager.take_departed_viewers()
+        });
+        assert!(departed_again.is_empty());
+    })
+}

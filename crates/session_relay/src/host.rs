@@ -57,6 +57,9 @@ pub enum Output {
     },
     /// Change something in the session's database records.
     Backend(BackendRequest),
+    /// The account no longer has access: stop using its private line. Should it be given
+    /// access again, its access has to be confirmed anew before a line is opened.
+    CloseLine { user_id: String },
     /// The session is over. Nothing further will be produced.
     SessionEnded,
 }
@@ -93,6 +96,14 @@ pub enum BackendResult {
         user_id: String,
         succeeded: bool,
     },
+}
+
+/// Whether a role change still has to be stored in the database.
+#[derive(Clone, Copy)]
+enum RecordRole {
+    Yes,
+    /// The database already holds the new role.
+    No,
 }
 
 /// An account that may take part in the session.
@@ -272,11 +283,17 @@ impl Host {
                         &user_id,
                         role,
                         RoleUpdatedReason::UpdatedBySharer,
+                        RecordRole::Yes,
                     ));
                 }
             }
             Up::UpdateUserRole { user_uid, role } => {
-                out.extend(self.set_user_role(&user_uid, role, RoleUpdatedReason::UpdatedBySharer));
+                out.extend(self.set_user_role(
+                    &user_uid,
+                    role,
+                    RoleUpdatedReason::UpdatedBySharer,
+                    RecordRole::Yes,
+                ));
             }
             // Only existing accounts can be invited, so there are no pending users.
             Up::UpdatePendingUserRole { .. } => out.push(to_sharer(
@@ -317,6 +334,7 @@ impl Host {
                         &user_id,
                         role,
                         RoleUpdatedReason::UpdatedBySharer,
+                        RecordRole::Yes,
                     ));
                 }
             }
@@ -335,7 +353,7 @@ impl Host {
                     .collect();
                 user_ids.sort();
                 for user_id in user_ids {
-                    out.extend(self.set_user_role(&user_id, Role::Reader, reason));
+                    out.extend(self.set_user_role(&user_id, Role::Reader, reason, RecordRole::Yes));
                 }
             }
             Up::UpdateInput(update) => {
@@ -475,6 +493,9 @@ impl Host {
                 out.push(to_sharer(
                     sharer::DownstreamMessage::LinkAccessLevelUpdateResponse(response),
                 ));
+                if succeeded {
+                    out.extend(self.apply_link_role(role));
+                }
             }
             BackendResult::GuestsAdded { role, outcome } => match outcome {
                 Ok(accounts) => {
@@ -507,10 +528,12 @@ impl Host {
                         AddGuestsResponse::Success,
                     )));
                     for user_id in changed_roles {
+                        // The invitation already stored the role.
                         out.extend(self.set_user_role(
                             &user_id,
                             role,
                             RoleUpdatedReason::UpdatedBySharer,
+                            RecordRole::No,
                         ));
                     }
                     out.extend(self.participants_changed());
@@ -526,28 +549,7 @@ impl Host {
                     )));
                     return out;
                 }
-                self.users.remove(&user_id);
-                let (removed, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.viewers)
-                    .into_iter()
-                    .partition(|viewer| viewer.user_id == user_id);
-                self.viewers = kept;
-                for viewer in removed {
-                    if let Some(request_id) = viewer.role_request {
-                        out.push(to_sharer(sharer::DownstreamMessage::RoleRequestCancelled {
-                            participant_id: viewer.info.id.clone(),
-                            request_id,
-                        }));
-                    }
-                    if viewer.is_present {
-                        out.push(to_viewer(
-                            &viewer.user_id,
-                            &viewer.conn,
-                            viewer::DownstreamMessage::ViewerRemoved {
-                                reason: viewer::ViewerRemovedReason::LostAccess,
-                            },
-                        ));
-                    }
-                }
+                out.extend(self.remove_user(&user_id));
                 out.push(to_sharer(sharer::DownstreamMessage::RemoveGuestResponse(
                     RemoveGuestResponse::Success,
                 )));
@@ -910,6 +912,7 @@ impl Host {
         user_id: &str,
         role: Role,
         reason: RoleUpdatedReason,
+        record: RecordRole,
     ) -> Vec<Output> {
         let Some(user) = self.users.get_mut(user_id) else {
             return Vec::new();
@@ -919,10 +922,14 @@ impl Host {
         }
         user.role = role;
 
-        let mut out = vec![Output::Backend(BackendRequest::SetUserRole {
-            user_id: user_id.to_owned(),
-            role,
-        })];
+        let mut out = Vec::new();
+        match record {
+            RecordRole::Yes => out.push(Output::Backend(BackendRequest::SetUserRole {
+                user_id: user_id.to_owned(),
+                role,
+            })),
+            RecordRole::No => {}
+        }
         for viewer in self
             .viewers
             .iter()
@@ -942,6 +949,77 @@ impl Host {
                 },
             ));
         }
+        // The list carries each guest's role, which the sharer's dialog shows.
+        out.extend(self.participants_changed());
+        out
+    }
+
+    /// Applies a new role of the session's link to the accounts that joined through it (the
+    /// database does the same to their records): they lose access when the link is closed, and
+    /// otherwise take on the link's role. Invited accounts and the sharer's own are unaffected.
+    fn apply_link_role(&mut self, role: Option<Role>) -> Vec<Output> {
+        let mut link_users: Vec<String> = self
+            .users
+            .iter()
+            .filter(|(user_id, user)| !user.is_guest && **user_id != self.sharer_user_id)
+            .map(|(user_id, _)| user_id.clone())
+            .collect();
+        link_users.sort();
+
+        let mut out = Vec::new();
+        match role {
+            None => {
+                if link_users.is_empty() {
+                    return out;
+                }
+                for user_id in link_users {
+                    out.extend(self.remove_user(&user_id));
+                }
+                out.extend(self.participants_changed());
+            }
+            Some(role) => {
+                for user_id in link_users {
+                    out.extend(self.set_user_role(
+                        &user_id,
+                        role,
+                        RoleUpdatedReason::UpdatedBySharer,
+                        RecordRole::No,
+                    ));
+                }
+            }
+        }
+        out
+    }
+
+    /// Forgets the account `user_id` and disconnects its connections, telling each that it
+    /// lost access. The caller announces the new participant list.
+    fn remove_user(&mut self, user_id: &str) -> Vec<Output> {
+        let mut out = Vec::new();
+        self.users.remove(user_id);
+        let (removed, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.viewers)
+            .into_iter()
+            .partition(|viewer| viewer.user_id == user_id);
+        self.viewers = kept;
+        for viewer in removed {
+            if let Some(request_id) = viewer.role_request {
+                out.push(to_sharer(sharer::DownstreamMessage::RoleRequestCancelled {
+                    participant_id: viewer.info.id.clone(),
+                    request_id,
+                }));
+            }
+            if viewer.is_present {
+                out.push(to_viewer(
+                    &viewer.user_id,
+                    &viewer.conn,
+                    viewer::DownstreamMessage::ViewerRemoved {
+                        reason: viewer::ViewerRemovedReason::LostAccess,
+                    },
+                ));
+            }
+        }
+        out.push(Output::CloseLine {
+            user_id: user_id.to_owned(),
+        });
         out
     }
 
