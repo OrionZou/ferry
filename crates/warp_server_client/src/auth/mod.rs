@@ -12,7 +12,10 @@ use instant::Duration;
 #[cfg(any(test, feature = "test-util"))]
 use mockall::automock;
 pub use session::*;
-pub use supabase::{AccountAuthError, AccountLogin, SignUpOutcome};
+pub use supabase::{
+    AccountAuthError, AccountLogin, AccountUpdate, EmailCodeKind, MAX_DISPLAY_NAME_LENGTH,
+    MIN_PASSWORD_LENGTH, SignUpOutcome,
+};
 use thiserror::Error;
 pub use user_uid::{TEST_USER_EMAIL, TEST_USER_UID, UserUid};
 use warp_core::errors::{AnyhowErrorExt, ErrorExt, register_error};
@@ -39,9 +42,8 @@ use warp_graphql::queries::api_keys::{
 };
 use warp_graphql::queries::get_user::{GetUser, GetUserVariables, UserOutput as GqlUserOutput};
 use warp_graphql::queries::get_user_settings::{GetUserSettings, GetUserSettingsVariables};
-use warp_server_auth::credentials::{
-    AuthToken, Credentials, FirebaseToken, LoginToken, RefreshToken,
-};
+use warp_server_auth::credentials::{AuthToken, Credentials, FirebaseToken, LoginToken};
+use warp_server_auth::user::{FirebaseAuthTokens, User};
 pub use warp_server_auth::user_uid;
 
 use crate::base_client::BaseClient;
@@ -181,15 +183,38 @@ pub trait AuthClient: Send + Sync {
         password: String,
     ) -> StdResult<SignUpOutcome, AccountAuthError>;
 
-    /// Exchanges an account-backend refresh token for a new session and the user's
-    /// current profile.
-    async fn refresh_account(
-        &self,
-        refresh_token: RefreshToken,
-    ) -> StdResult<AccountLogin, UserAuthenticationError>;
+    /// Sends the code that confirms a new account's email address again.
+    async fn resend_sign_up_code(&self, email: String) -> StdResult<(), AccountAuthError>;
 
-    /// Ends the session that `access_token` belongs to on the account backend.
-    async fn sign_out_account(&self, access_token: String) -> StdResult<(), AccountAuthError>;
+    /// Asks the account backend to email a password reset code to `email`. Succeeds whether
+    /// or not an account with that address exists.
+    async fn request_password_recovery(&self, email: String) -> StdResult<(), AccountAuthError>;
+
+    /// Exchanges a one-time code that was emailed to `email` for a session.
+    async fn verify_email_code(
+        &self,
+        kind: EmailCodeKind,
+        email: String,
+        code: String,
+    ) -> StdResult<AccountLogin, AccountAuthError>;
+
+    /// Changes the password or display name of the account that `access_token` belongs to
+    /// and returns the account as it is afterwards.
+    async fn update_account(
+        &self,
+        access_token: String,
+        update: AccountUpdate,
+    ) -> StdResult<User, AccountAuthError>;
+
+    /// Refreshes the session with the account backend now, to check that it is still good
+    /// and to pick up the account's current profile. The outcome reaches the app as an
+    /// [`AuthEvent::AccountSessionRefreshed`] or [`AuthEvent::NeedsReauth`]; an error that is
+    /// neither means the backend could not be reached and the session is unchanged.
+    async fn refresh_account_session(&self) -> StdResult<(), UserAuthenticationError>;
+
+    /// Ends the session that `tokens` belong to on the account backend.
+    async fn sign_out_account(&self, tokens: FirebaseAuthTokens)
+    -> StdResult<(), AccountAuthError>;
 
     /// Returns a valid access token for the account backend, refreshing the session if
     /// needed. This is the token to use for the backend's own APIs; it is unrelated to
@@ -507,15 +532,44 @@ impl AuthClient for AuthClientImpl {
             .await
     }
 
-    async fn refresh_account(
-        &self,
-        refresh_token: RefreshToken,
-    ) -> StdResult<AccountLogin, UserAuthenticationError> {
-        self.auth_session.refresh_account(&refresh_token).await
+    async fn resend_sign_up_code(&self, email: String) -> StdResult<(), AccountAuthError> {
+        self.auth_session.resend_sign_up_code(&email).await
     }
 
-    async fn sign_out_account(&self, access_token: String) -> StdResult<(), AccountAuthError> {
-        self.auth_session.sign_out_account(&access_token).await
+    async fn request_password_recovery(&self, email: String) -> StdResult<(), AccountAuthError> {
+        self.auth_session.request_password_recovery(&email).await
+    }
+
+    async fn verify_email_code(
+        &self,
+        kind: EmailCodeKind,
+        email: String,
+        code: String,
+    ) -> StdResult<AccountLogin, AccountAuthError> {
+        self.auth_session
+            .verify_email_code(kind, &email, &code)
+            .await
+    }
+
+    async fn update_account(
+        &self,
+        access_token: String,
+        update: AccountUpdate,
+    ) -> StdResult<User, AccountAuthError> {
+        self.auth_session
+            .update_account(&access_token, &update)
+            .await
+    }
+
+    async fn refresh_account_session(&self) -> StdResult<(), UserAuthenticationError> {
+        self.auth_session.refresh_account_session().await
+    }
+
+    async fn sign_out_account(
+        &self,
+        tokens: FirebaseAuthTokens,
+    ) -> StdResult<(), AccountAuthError> {
+        self.auth_session.sign_out_account(tokens).await
     }
 
     async fn account_access_token(&self) -> Result<String> {

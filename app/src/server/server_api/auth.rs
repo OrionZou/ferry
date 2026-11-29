@@ -2,8 +2,9 @@ use thiserror::Error;
 #[cfg(test)]
 pub use warp_server_client::auth::MockAuthClient;
 pub use warp_server_client::auth::{
-    AccountAuthError, AccountLogin, AuthClient, FetchUserResult, SignUpOutcome, SyncedUserSettings,
-    UserAuthenticationError,
+    AccountAuthError, AccountLogin, AccountUpdate, AuthClient, EmailCodeKind, FetchUserResult,
+    SignUpOutcome, SyncedUserSettings, UserAuthenticationError, MAX_DISPLAY_NAME_LENGTH,
+    MIN_PASSWORD_LENGTH,
 };
 
 #[derive(Error, Debug)]

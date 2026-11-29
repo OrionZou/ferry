@@ -1,10 +1,15 @@
 //! Client for this build's own account backend, a Supabase project.
 //!
 //! Accounts live in Supabase Auth rather than in Warp's Firebase project. Only the calls the
-//! app needs are implemented: password sign-in and sign-up, refreshing a session, and signing
-//! out. See <https://supabase.com/docs/reference/api/introduction> for the REST API.
+//! app needs are implemented: password sign-in and sign-up, the one-time codes that confirm a
+//! sign-up or reset a password, changing the password or display name, refreshing a session,
+//! and signing out. See <https://supabase.com/docs/reference/api/introduction> for the REST
+//! API.
+//!
+//! Passwords and one-time codes only ever travel in request bodies. They must not be put into
+//! error values or log lines.
 
-use std::env;
+use std::{env, fmt};
 
 use anyhow::{Context as _, anyhow};
 use chrono::Local;
@@ -28,6 +33,14 @@ pub const URL_ENV_VAR: &str = "WARP_SUPABASE_URL";
 pub const KEY_ENV_VAR: &str = "WARP_SUPABASE_KEY";
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The shortest password the project accepts. The project's own setting is what counts; this
+/// only spares a round trip (and, when resetting a password, a one-time code) for passwords
+/// that are certain to be refused.
+pub const MIN_PASSWORD_LENGTH: usize = 6;
+
+/// The longest display name a profile can hold, in characters.
+pub const MAX_DISPLAY_NAME_LENGTH: usize = 80;
 
 /// Error codes with which Supabase rejects a refresh token that can no longer be used. The
 /// user has to sign in again.
@@ -75,9 +88,72 @@ pub struct AccountLogin {
 pub enum SignUpOutcome {
     /// The account was created and the user is signed in.
     SignedIn(Box<AccountLogin>),
-    /// The account was created, but the user has to follow the link in the confirmation
-    /// email before they can sign in.
+    /// The account was created, but the user has to prove that the email address is theirs
+    /// with the code that was sent to it before they can sign in. This is also the answer
+    /// when the address already belongs to an account: the project does not reveal that.
     ConfirmationRequired,
+}
+
+/// What a one-time code that was emailed to the user is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmailCodeKind {
+    /// Confirms the email address of a newly created account.
+    SignUp,
+    /// Lets the owner of an account choose a new password.
+    Recovery,
+}
+
+impl EmailCodeKind {
+    /// The name Supabase gives this kind of code in `/auth/v1/verify`.
+    fn verification_type(self) -> &'static str {
+        match self {
+            Self::SignUp => "signup",
+            Self::Recovery => "recovery",
+        }
+    }
+}
+
+/// Changes to make to the signed-in account. Fields that are `None` are left as they are.
+#[derive(Clone, Default)]
+pub struct AccountUpdate {
+    pub password: Option<String>,
+    /// The password the account has now. Projects that require it for a password change
+    /// check it; the others ignore it.
+    pub current_password: Option<String>,
+    pub display_name: Option<String>,
+}
+
+impl fmt::Debug for AccountUpdate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted = |value: &Option<String>| value.as_ref().map(|_| "<redacted>");
+        f.debug_struct("AccountUpdate")
+            .field("password", &redacted(&self.password))
+            .field("current_password", &redacted(&self.current_password))
+            .field("display_name", &self.display_name)
+            .finish()
+    }
+}
+
+impl AccountUpdate {
+    fn to_body(&self) -> serde_json::Value {
+        let mut body = serde_json::Map::new();
+        if let Some(password) = &self.password {
+            body.insert("password".to_owned(), password.as_str().into());
+        }
+        if let Some(current_password) = &self.current_password {
+            body.insert(
+                "current_password".to_owned(),
+                current_password.as_str().into(),
+            );
+        }
+        if let Some(display_name) = &self.display_name {
+            body.insert(
+                "data".to_owned(),
+                serde_json::json!({ "display_name": display_name }),
+            );
+        }
+        body.into()
+    }
 }
 
 /// Why a request to the account backend failed.
@@ -97,6 +173,21 @@ pub enum AccountAuthError {
 }
 
 impl AccountAuthError {
+    /// Supabase's machine-readable code, if the backend answered at all.
+    pub fn code(&self) -> Option<&str> {
+        match self {
+            Self::Rejected { code, .. } => Some(code),
+            Self::Unexpected(_) => None,
+        }
+    }
+
+    /// Whether the failure says something definite about the session or the account, as
+    /// opposed to a network problem, an overloaded service or a rate limit, after which the
+    /// same request can succeed later.
+    pub fn is_definitive_for_session(&self) -> bool {
+        self.is_session_ended() || self.is_account_unavailable()
+    }
+
     /// Whether the session's refresh token was refused, so that the user has to sign in again.
     pub fn is_session_ended(&self) -> bool {
         matches!(self, Self::Rejected { code, .. } if SESSION_ENDED_ERROR_CODES.contains(&code.as_str()))
@@ -127,12 +218,69 @@ pub async fn sign_up_with_password(
 ) -> Result<SignUpOutcome, AccountAuthError> {
     let body = serde_json::json!({ "email": email, "password": password });
     let response = post(client, "/auth/v1/signup", None, &body).await?;
-    // When the project requires email confirmation, the response is the bare user without a
-    // session.
-    if response.get("access_token").is_none() {
-        return Ok(SignUpOutcome::ConfirmationRequired);
-    }
-    Ok(SignUpOutcome::SignedIn(Box::new(parse_session(&response)?)))
+    parse_sign_up(&response)
+}
+
+/// Sends the code that confirms a new account's email address again.
+pub async fn resend_sign_up_code(
+    client: &http_client::Client,
+    email: &str,
+) -> Result<(), AccountAuthError> {
+    let body = serde_json::json!({ "type": "signup", "email": email });
+    post(client, "/auth/v1/resend", None, &body)
+        .await
+        .map(|_| ())
+}
+
+/// Asks for a password reset code to be emailed to `email`. Succeeds whether or not an
+/// account with that address exists, so that the answer does not reveal which addresses
+/// have accounts.
+pub async fn request_password_recovery(
+    client: &http_client::Client,
+    email: &str,
+) -> Result<(), AccountAuthError> {
+    let body = serde_json::json!({ "email": email });
+    post(client, "/auth/v1/recover", None, &body)
+        .await
+        .map(|_| ())
+}
+
+/// Exchanges a one-time code that was emailed to `email` for a session. A code can be used
+/// once.
+pub async fn verify_email_code(
+    client: &http_client::Client,
+    kind: EmailCodeKind,
+    email: &str,
+    code: &str,
+) -> Result<AccountLogin, AccountAuthError> {
+    let body = serde_json::json!({
+        "type": kind.verification_type(),
+        "email": email,
+        "token": code,
+    });
+    let response = post(client, "/auth/v1/verify", None, &body).await?;
+    parse_session(&response)
+}
+
+/// Changes the password or the display name of the account that `access_token` belongs to,
+/// and returns the account as it is afterwards. Changing the password ends the account's
+/// other sessions.
+pub async fn update_account(
+    client: &http_client::Client,
+    access_token: &str,
+    update: &AccountUpdate,
+) -> Result<User, AccountAuthError> {
+    let response = send(
+        client,
+        Method::Put,
+        "/auth/v1/user",
+        Some(access_token),
+        &update.to_body(),
+    )
+    .await?;
+    let user = UserBody::deserialize(&response)
+        .context("the account service returned an unexpected account")?;
+    Ok(user.into_user())
 }
 
 /// Exchanges a refresh token for a new session. Supabase rotates refresh tokens, so the one
@@ -152,7 +300,8 @@ pub async fn refresh_session(
     parse_session(&response)
 }
 
-/// Ends the session that `access_token` belongs to. Other devices stay signed in.
+/// Ends the session that `access_token` belongs to, which also invalidates its refresh
+/// tokens. Other devices stay signed in.
 pub async fn sign_out(
     client: &http_client::Client,
     access_token: &str,
@@ -167,22 +316,58 @@ pub async fn sign_out(
     .map(|_| ())
 }
 
-/// Sends a POST request to the project and returns the JSON body of a successful response.
-/// An empty successful response is returned as JSON `null`.
+#[derive(Clone, Copy)]
+enum Method {
+    Post,
+    Put,
+}
+
 async fn post(
     client: &http_client::Client,
     path: &str,
     access_token: Option<&str>,
     body: &serde_json::Value,
 ) -> Result<serde_json::Value, AccountAuthError> {
-    let mut request = client
-        .post(format!("{}{path}", project_url()))
+    send(client, Method::Post, path, access_token, body).await
+}
+
+/// Builds a request to `url`. The body is attached as raw bytes rather than with
+/// `RequestBuilder::json`, which hands a readable copy of the payload to the request hooks
+/// that feed the network log: these bodies carry passwords, one-time codes and refresh
+/// tokens, none of which may show up in a log.
+fn build_request<'a>(
+    client: &'a http_client::Client,
+    method: Method,
+    url: String,
+    access_token: Option<&str>,
+    body: &serde_json::Value,
+) -> http_client::RequestBuilder<'a> {
+    let request = match method {
+        Method::Post => client.post(url),
+        Method::Put => client.put(url),
+    };
+    let mut request = request
         .header("apikey", publishable_key())
+        .header("Content-Type", "application/json")
         .timeout(REQUEST_TIMEOUT)
-        .json(body);
+        .body(body.to_string());
     if let Some(access_token) = access_token {
         request = request.bearer_auth(access_token);
     }
+    request
+}
+
+/// Sends a request to the project and returns the JSON body of a successful response.
+/// An empty successful response is returned as JSON `null`.
+async fn send(
+    client: &http_client::Client,
+    method: Method,
+    path: &str,
+    access_token: Option<&str>,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value, AccountAuthError> {
+    let url = format!("{}{path}", project_url());
+    let request = build_request(client, method, url, access_token, body);
 
     let response = request
         .send()
@@ -251,39 +436,50 @@ struct UserBody {
     user_metadata: serde_json::Map<String, serde_json::Value>,
 }
 
+impl UserBody {
+    fn into_user(self) -> User {
+        let metadata_text = |keys: &[&str]| {
+            keys.iter().find_map(|key| {
+                self.user_metadata
+                    .get(*key)
+                    .and_then(|value| value.as_str())
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+            })
+        };
+
+        User {
+            local_id: UserUid::new(&self.id),
+            metadata: UserMetadata {
+                email: self.email.clone().unwrap_or_default(),
+                display_name: metadata_text(&["display_name", "full_name", "name"]),
+                photo_url: metadata_text(&["avatar_url", "picture"]),
+            },
+            is_onboarded: true,
+            needs_sso_link: false,
+            anonymous_user_type: None,
+            is_on_work_domain: false,
+            linked_at: None,
+            personal_object_limits: None,
+            principal_type: PrincipalType::User,
+            global_skills: Vec::new(),
+        }
+    }
+}
+
+/// When the project requires email confirmation, or the address is already taken, the answer
+/// to a sign-up is the bare user without a session.
+fn parse_sign_up(response: &serde_json::Value) -> Result<SignUpOutcome, AccountAuthError> {
+    if response.get("access_token").is_none() {
+        return Ok(SignUpOutcome::ConfirmationRequired);
+    }
+    Ok(SignUpOutcome::SignedIn(Box::new(parse_session(response)?)))
+}
+
 fn parse_session(response: &serde_json::Value) -> Result<AccountLogin, AccountAuthError> {
     let session = SessionBody::deserialize(response)
         .context("the account service returned an unexpected session")?;
-
-    let metadata_text = |keys: &[&str]| {
-        keys.iter().find_map(|key| {
-            session
-                .user
-                .user_metadata
-                .get(*key)
-                .and_then(|value| value.as_str())
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .map(str::to_owned)
-        })
-    };
-
-    let user = User {
-        local_id: UserUid::new(&session.user.id),
-        metadata: UserMetadata {
-            email: session.user.email.clone().unwrap_or_default(),
-            display_name: metadata_text(&["display_name", "full_name", "name"]),
-            photo_url: metadata_text(&["avatar_url", "picture"]),
-        },
-        is_onboarded: true,
-        needs_sso_link: false,
-        anonymous_user_type: None,
-        is_on_work_domain: false,
-        linked_at: None,
-        personal_object_limits: None,
-        principal_type: PrincipalType::User,
-        global_skills: Vec::new(),
-    };
 
     let now = Local::now();
     let tokens = FirebaseAuthTokens {
@@ -293,7 +489,10 @@ fn parse_session(response: &serde_json::Value) -> Result<AccountLogin, AccountAu
             + chrono::Duration::seconds(session.expires_in),
     };
 
-    Ok(AccountLogin { user, tokens })
+    Ok(AccountLogin {
+        user: session.user.into_user(),
+        tokens,
+    })
 }
 
 #[cfg(test)]

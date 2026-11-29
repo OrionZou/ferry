@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use pathfinder_color::ColorU;
 use pathfinder_geometry::vector::vec2f;
 use url::Url;
@@ -91,14 +91,6 @@ impl AuthRedirectPayload {
                 safe: ("Auth redirect URL is missing required credential"),
                 full: ("Received URL without refresh token query param: {}", url)
             ))
-        }
-    }
-
-    /// Like [`from_url()`], except first parses the given [`raw_url`] into a [`Url`] struct.
-    pub fn from_raw_url(raw_url: String) -> Result<Self> {
-        match Url::parse(&raw_url) {
-            Ok(parsed_url) => AuthRedirectPayload::from_url(parsed_url),
-            Err(error) => Err(anyhow!(error)),
         }
     }
 }

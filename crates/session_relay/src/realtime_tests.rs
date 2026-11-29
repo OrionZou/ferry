@@ -85,3 +85,73 @@ fn ignores_heartbeat_replies_and_garbage() {
     assert_eq!(parse(&heartbeat), None);
     assert_eq!(parse("not json"), None);
 }
+
+/// Records what is sent instead of sending it.
+struct RecordingSink(std::sync::Arc<std::sync::Mutex<Vec<Value>>>);
+
+impl futures::Sink<Message> for RecordingSink {
+    type Error = websocket::Error;
+
+    fn poll_ready(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), Self::Error>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn start_send(self: std::pin::Pin<&mut Self>, item: Message) -> Result<(), Self::Error> {
+        let frame =
+            serde_json::from_str(item.text().expect("frames are text")).expect("frames are JSON");
+        self.0.lock().expect("lock").push(frame);
+        Ok(())
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), Self::Error>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn poll_close(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), Self::Error>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+#[test]
+fn a_renewed_access_token_is_pushed_to_a_joined_channel() {
+    let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut realtime = Realtime {
+        sink: Box::new(RecordingSink(sent.clone())),
+        next_reference: 1,
+    };
+
+    futures::executor::block_on(async {
+        realtime
+            .join("session:abc", "first-token", "sharer")
+            .await
+            .unwrap();
+        realtime
+            .set_access_token("session:abc", "second-token")
+            .await
+            .unwrap();
+    });
+
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent[0]["event"], "phx_join");
+    assert_eq!(sent[0]["payload"]["access_token"], "first-token");
+    // Realtime keeps a channel open past the expiry of the token it was joined with only
+    // if it is given the next token this way.
+    assert_eq!(
+        sent[1],
+        json!({
+            "topic": "realtime:session:abc",
+            "event": "access_token",
+            "payload": { "access_token": "second-token" },
+            "ref": "2",
+        })
+    );
+}

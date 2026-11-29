@@ -95,3 +95,187 @@ fn a_non_json_error_body_is_unexpected() {
         AccountAuthError::Unexpected(_)
     ));
 }
+
+#[test]
+fn a_sign_up_without_a_session_needs_confirmation() {
+    // What the project answers when it requires the email address to be confirmed.
+    let response = serde_json::json!({
+        "id": "0b0e7f0c-6f0f-4f6e-9d53-0e0f1c1d2e3f",
+        "email": "someone@example.com",
+        "confirmation_sent_at": "2026-11-29T10:00:00Z",
+        "user_metadata": {}
+    });
+    assert!(matches!(
+        parse_sign_up(&response),
+        Ok(SignUpOutcome::ConfirmationRequired)
+    ));
+}
+
+#[test]
+fn a_sign_up_with_a_session_is_signed_in() {
+    let response = serde_json::json!({
+        "access_token": "access",
+        "expires_in": 3600,
+        "refresh_token": "refresh",
+        "user": { "id": "abc", "email": "someone@example.com" }
+    });
+    let Ok(SignUpOutcome::SignedIn(login)) = parse_sign_up(&response) else {
+        panic!("expected to be signed in");
+    };
+    assert_eq!(login.tokens.refresh_token, "refresh");
+    // An account without a name in its metadata has no display name.
+    assert_eq!(login.user.metadata.display_name, None);
+}
+
+#[test]
+fn an_updated_account_is_read_from_the_bare_user() {
+    let response = serde_json::json!({
+        "id": "0b0e7f0c-6f0f-4f6e-9d53-0e0f1c1d2e3f",
+        "email": "someone@example.com",
+        "user_metadata": { "display_name": "New Name", "full_name": "Old Name" }
+    });
+    let user = UserBody::deserialize(&response)
+        .expect("user should parse")
+        .into_user();
+    assert_eq!(user.metadata.display_name.as_deref(), Some("New Name"));
+    assert_eq!(user.metadata.email, "someone@example.com");
+}
+
+#[test]
+fn an_account_update_only_sends_what_changes() {
+    let name_only = AccountUpdate {
+        display_name: Some("New Name".to_owned()),
+        ..Default::default()
+    };
+    assert_eq!(
+        name_only.to_body(),
+        serde_json::json!({ "data": { "display_name": "New Name" } })
+    );
+
+    let password = AccountUpdate {
+        password: Some("new-secret".to_owned()),
+        current_password: Some("old-secret".to_owned()),
+        display_name: None,
+    };
+    assert_eq!(
+        password.to_body(),
+        serde_json::json!({ "password": "new-secret", "current_password": "old-secret" })
+    );
+}
+
+#[test]
+fn an_account_update_does_not_show_passwords_when_debug_printed() {
+    let update = AccountUpdate {
+        password: Some("new-secret".to_owned()),
+        current_password: Some("old-secret".to_owned()),
+        display_name: Some("Name".to_owned()),
+    };
+    let printed = format!("{update:?}");
+    assert!(!printed.contains("new-secret"));
+    assert!(!printed.contains("old-secret"));
+    assert!(printed.contains("Name"));
+}
+
+#[test]
+fn email_codes_are_verified_under_supabases_names() {
+    assert_eq!(EmailCodeKind::SignUp.verification_type(), "signup");
+    assert_eq!(EmailCodeKind::Recovery.verification_type(), "recovery");
+}
+
+#[test]
+fn parses_the_rejections_of_codes_and_passwords() {
+    let wrong_code = parse_error(
+        403,
+        r#"{"code":403,"error_code":"otp_expired","msg":"Token has expired or is invalid"}"#,
+    );
+    assert_eq!(wrong_code.code(), Some("otp_expired"));
+
+    let weak = parse_error(
+        422,
+        r#"{"code":422,"error_code":"weak_password","msg":"Password should be at least 6 characters.","weak_password":{"reasons":["length"]}}"#,
+    );
+    assert_eq!(weak.code(), Some("weak_password"));
+
+    let same = parse_error(
+        422,
+        r#"{"code":422,"error_code":"same_password","msg":"New password should be different from the old password."}"#,
+    );
+    assert_eq!(same.code(), Some("same_password"));
+
+    let rate_limited = parse_error(
+        429,
+        r#"{"code":429,"error_code":"over_email_send_rate_limit","msg":"email rate limit exceeded"}"#,
+    );
+    assert_eq!(rate_limited.code(), Some("over_email_send_rate_limit"));
+    assert!(!rate_limited.is_definitive_for_session());
+}
+
+#[test]
+fn only_ended_sessions_and_unavailable_accounts_are_definitive() {
+    let definitive = [
+        r#"{"code":400,"error_code":"refresh_token_not_found","msg":"x"}"#,
+        r#"{"code":400,"error_code":"refresh_token_already_used","msg":"x"}"#,
+        r#"{"code":403,"error_code":"session_not_found","msg":"x"}"#,
+        r#"{"code":400,"error_code":"user_banned","msg":"x"}"#,
+    ];
+    for body in definitive {
+        assert!(parse_error(400, body).is_definitive_for_session(), "{body}");
+    }
+
+    // A proxy or gateway in between, an overloaded service, a rate limit: try again later.
+    assert!(!parse_error(503, "Tunnel connection failed: 503").is_definitive_for_session());
+    assert!(!parse_error(503, r#"{"message":"Service Unavailable"}"#).is_definitive_for_session());
+    assert!(
+        !parse_error(
+            429,
+            r#"{"code":429,"error_code":"over_request_rate_limit","msg":"x"}"#
+        )
+        .is_definitive_for_session()
+    );
+    assert!(
+        !AccountAuthError::Unexpected(anyhow!("connection refused")).is_definitive_for_session()
+    );
+}
+
+#[test]
+fn request_bodies_and_tokens_are_kept_out_of_the_network_log() {
+    use std::sync::{Arc, Mutex};
+
+    // What the network log would record about a request: its debug form and its payload.
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let mut client = http_client::Client::new();
+    let sink = recorded.clone();
+    client.set_before_request_fn(Box::new(move |request, payload| {
+        sink.lock()
+            .unwrap()
+            .push((format!("{request:?}"), payload.clone()));
+    }));
+
+    let body = serde_json::json!({
+        "email": "someone@example.com",
+        "password": "hunter2-secret",
+        "token": "12345678",
+    });
+    // Nothing listens on this port; the request only has to get as far as the hooks.
+    let request = build_request(
+        &client,
+        Method::Put,
+        "http://127.0.0.1:9/auth/v1/user".to_owned(),
+        Some("access-token-secret"),
+        &body,
+    );
+    let _ = futures::executor::block_on(request.send());
+
+    let recorded = recorded.lock().unwrap();
+    assert_eq!(
+        recorded.len(),
+        1,
+        "the request should have reached the hooks"
+    );
+    let (request, payload) = &recorded[0];
+    assert_eq!(*payload, None);
+    for secret in ["hunter2-secret", "12345678", "access-token-secret"] {
+        assert!(!request.contains(secret), "{secret} must not be logged");
+    }
+    assert!(request.contains("/auth/v1/user"));
+}

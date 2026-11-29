@@ -347,12 +347,23 @@ impl AuthState {
         }
     }
 
-    /// Updates the account-backend session tokens within the current credentials.
-    /// Does nothing if the user has logged out or switched credentials in the meantime.
-    pub fn update_supabase_tokens(&self, new_auth_tokens: FirebaseAuthTokens) {
+    /// Replaces the account-backend session tokens after `spent_refresh_token` was exchanged
+    /// for `new_auth_tokens`. Returns `false` and changes nothing if the credentials no
+    /// longer hold that refresh token, because the user logged out, signed in to another
+    /// account or got a new session in the meantime: the stored session must not be
+    /// overwritten with one it did not come from.
+    pub fn replace_supabase_tokens(
+        &self,
+        spent_refresh_token: &str,
+        new_auth_tokens: FirebaseAuthTokens,
+    ) -> bool {
         let mut write_lock = self.credentials.write();
-        if let Some(Credentials::Supabase(tokens)) = write_lock.as_mut() {
-            *tokens = new_auth_tokens;
+        match write_lock.as_mut() {
+            Some(Credentials::Supabase(tokens)) if tokens.refresh_token == spent_refresh_token => {
+                *tokens = new_auth_tokens;
+                true
+            }
+            _ => false,
         }
     }
 

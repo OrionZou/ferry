@@ -43,7 +43,7 @@ use crate::auth::auth_manager::AuthManager;
 use crate::auth::auth_state::AuthState;
 use crate::server::telemetry::TelemetryApi;
 use crate::settings::PrivacySettingsSnapshot;
-use crate::{settings_view, ChannelState};
+use crate::ChannelState;
 
 pub const FETCH_CHANNEL_VERSIONS_TIMEOUT: std::time::Duration = Duration::from_secs(60);
 
@@ -425,9 +425,9 @@ impl ServerApiProvider {
                         IapManager::handle(ctx)
                             .update(ctx, |manager, ctx| manager.handle_challenge(ctx));
                     }
-                    AuthEvent::AccountSessionRefreshed => {
+                    AuthEvent::AccountSessionRefreshed { user } => {
                         AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| {
-                            auth_manager.persist_refreshed_account_session(ctx);
+                            auth_manager.on_account_session_refreshed(*user, ctx);
                         });
                     }
                     // Re-emit the event for subscribers.
@@ -455,8 +455,6 @@ impl ServerApiProvider {
         ServerExperiments::handle(ctx).update(ctx, |state, ctx| {
             state.apply_latest_state(experiments, ctx);
         });
-
-        settings_view::handle_experiment_change(ctx);
     }
 
     /// Constructs a new SeverApiProvider for tests.

@@ -6,7 +6,6 @@ pub mod auth_view_modal;
 mod auth_view_shared_helpers;
 mod login_error_modal;
 mod login_failure_notification;
-pub mod login_slide;
 pub mod needs_sso_link_view;
 mod user_properties;
 pub use warp_server_auth::{auth_state, credentials, user, user_uid};
@@ -49,7 +48,6 @@ use crate::{
 pub fn init(app: &mut AppContext) {
     auth_view_body::init(app);
     auth_override_warning_body::init(app);
-    login_slide::init(app);
 }
 
 /// If the app has running processes or dirty objects, we'll show a confirmation modal before logging out.
@@ -151,12 +149,12 @@ pub fn maybe_log_out(app: &mut AppContext) {
         if num_unsaved_objects > 0 {
             info_text_vec.push(if num_unsaved_objects > 1 {
                 i18n::tr!(
-                    "You have {count} unsynced Warp Drive objects. Logging out will cause you to lose the objects.",
+                    "You have {count} saved objects, such as workflows or notebooks, that exist only on this device. Logging out will delete them.",
                     count = num_unsaved_objects
                 )
             } else {
                 i18n::tr!(
-                    "You have {count} unsynced Warp Drive object. Logging out will cause you to lose the object.",
+                    "You have {count} saved object, such as a workflow or notebook, that exists only on this device. Logging out will delete it.",
                     count = num_unsaved_objects
                 )
             });

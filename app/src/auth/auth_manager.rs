@@ -2,6 +2,7 @@ use std::result::Result as StdResult;
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
+use instant::Duration;
 use settings::Setting as _;
 #[cfg(target_family = "wasm")]
 use url::Url;
@@ -12,12 +13,13 @@ use warp_graphql::mutations::create_anonymous_user::{
     AnonymousUserType, CreateAnonymousUserResult,
 };
 use warp_server_auth::user::persistence::PersistedUser;
+use warpui::r#async::Timer;
 use warpui::{Entity, ModelContext, SingletonEntity, UpdateModel};
 
 use super::auth_state::{AuthState, PersistAction};
 use super::auth_view_modal::{AuthRedirectPayload, AuthViewVariant};
 use super::credentials::{Credentials, FirebaseToken, LoginToken};
-use super::user::User;
+use super::user::{FirebaseAuthTokens, User};
 use super::user_properties::UserProperties;
 use super::{AuthStateProvider, UserUid};
 use crate::autoupdate::AutoupdateState;
@@ -25,8 +27,9 @@ use crate::persistence::ModelEvent;
 use crate::server::cloud_objects::update_manager::UpdateManager;
 use crate::server::graphql::get_user_facing_error_message;
 use crate::server::server_api::auth::{
-    AccountAuthError, AccountLogin, AnonymousUserCreationError, AuthClient, FetchUserResult,
-    SignUpOutcome, UserAuthenticationError,
+    AccountAuthError, AccountLogin, AccountUpdate, AnonymousUserCreationError, AuthClient,
+    EmailCodeKind, FetchUserResult, SignUpOutcome, UserAuthenticationError,
+    MAX_DISPLAY_NAME_LENGTH, MIN_PASSWORD_LENGTH,
 };
 use crate::server::server_api::{ServerApi, ServerApiProvider};
 use crate::settings::cloud_preferences_syncer::CloudPreferencesSyncer;
@@ -68,11 +71,78 @@ pub enum AuthManagerEvent {
     PasswordAuthFailed {
         message: String,
     },
-    /// An account was created, but its email address has to be confirmed before the user
-    /// can sign in.
+    /// The account with this email address has to be confirmed with the code that was
+    /// emailed to it before the user can sign in. Emitted after creating an account, and
+    /// after trying to sign in to one that was never confirmed.
     SignUpConfirmationRequired {
         email: String,
     },
+    /// Another confirmation code was requested for the account with this email address.
+    SignUpCodeResent,
+    /// A password reset code was requested for this email address. Emitted whether or not
+    /// the address belongs to an account, so that it can't be used to find out.
+    PasswordResetCodeRequested {
+        email: String,
+    },
+    /// The signed-in account's password or display name was changed.
+    AccountUpdated(AccountChange),
+    /// Changing the signed-in account failed. `message` is ready to be shown to the user.
+    AccountUpdateFailed {
+        change: AccountChange,
+        message: String,
+    },
+}
+
+/// Something about the signed-in account that the user can change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountChange {
+    Password,
+    DisplayName,
+}
+
+/// A password reset whose code was accepted, but whose new password has not been set yet,
+/// for example because the backend found it too weak. The code can't be used again, so the
+/// session it was exchanged for is kept for the next attempt.
+struct PendingPasswordReset {
+    email: String,
+    login: AccountLogin,
+}
+
+/// What to do after the account session could not be refreshed.
+#[derive(Debug, PartialEq, Eq)]
+enum RefreshFailureAction {
+    /// The backend ended the session or the account is gone: the user has to sign in again.
+    Reauthenticate,
+    /// The backend could not be reached or was busy: the user stays signed in, and the
+    /// refresh is tried again after this long.
+    RetryAfter(Duration),
+}
+
+/// The pause before the first retry of a failed session refresh. It doubles with each
+/// further failure, up to [`MAX_REFRESH_RETRY_DELAY`].
+const FIRST_REFRESH_RETRY_DELAY: Duration = Duration::from_secs(5);
+const MAX_REFRESH_RETRY_DELAY: Duration = Duration::from_secs(10 * 60);
+
+/// Decides what a failed refresh of the account session means. `failed_attempts` counts the
+/// failures in a row before this one.
+fn refresh_failure_action(
+    error: &UserAuthenticationError,
+    failed_attempts: u32,
+) -> RefreshFailureAction {
+    match error {
+        UserAuthenticationError::DeniedAccessToken(_)
+        | UserAuthenticationError::UserAccountDisabled(_) => RefreshFailureAction::Reauthenticate,
+        // A network that is down or a proxy that answers 503 says nothing about the
+        // session. Signing the user out for it would throw away a session that is fine.
+        UserAuthenticationError::Unexpected(_)
+        | UserAuthenticationError::InvalidStateParameter
+        | UserAuthenticationError::MissingStateParameter => {
+            let delay = FIRST_REFRESH_RETRY_DELAY
+                .saturating_mul(2u32.saturating_pow(failed_attempts.min(16)))
+                .min(MAX_REFRESH_RETRY_DELAY);
+            RefreshFailureAction::RetryAfter(delay)
+        }
+    }
 }
 
 pub type LoginGatedFeature = &'static str;
@@ -87,6 +157,17 @@ pub struct AuthManager {
     auth_client: Arc<dyn AuthClient>,
     /// A generated state token that the web app must provide back to the client.
     pending_auth_state: Option<String>,
+    pending_password_reset: Option<PendingPasswordReset>,
+    /// How often in a row refreshing the account session has failed for a reason that is
+    /// worth retrying.
+    failed_account_refreshes: u32,
+    /// Identifies the retry that is currently scheduled. A retry that wakes up to find
+    /// another number here was superseded, for example by a successful refresh.
+    account_refresh_retry: u64,
+    /// Set while the startup refresh of the account session has not succeeded yet. Whatever
+    /// refresh succeeds first, the startup one, one of its retries or one made because a
+    /// token was needed, completes the sign-in.
+    account_sign_in_pending: bool,
 }
 
 impl AuthManager {
@@ -104,6 +185,10 @@ impl AuthManager {
             server_api,
             auth_client,
             pending_auth_state: None,
+            pending_password_reset: None,
+            failed_account_refreshes: 0,
+            account_refresh_retry: 0,
+            account_sign_in_pending: false,
         }
     }
 
@@ -121,6 +206,10 @@ impl AuthManager {
             server_api,
             auth_client,
             pending_auth_state: None,
+            pending_password_reset: None,
+            failed_account_refreshes: 0,
+            account_refresh_retry: 0,
+            account_sign_in_pending: false,
         }
     }
 
@@ -236,7 +325,7 @@ impl AuthManager {
     }
 
     /// Refreshes the user's auth state using their existing credentials.
-    pub fn refresh_user(&self, ctx: &mut ModelContext<Self>) {
+    pub fn refresh_user(&mut self, ctx: &mut ModelContext<Self>) {
         let Some(credentials) = self.auth_state.credentials() else {
             log::warn!("Attempted to refresh user without credentials");
             return;
@@ -247,20 +336,15 @@ impl AuthManager {
             return;
         };
 
-        let auth_client = self.auth_client.clone();
         match token {
-            LoginToken::Supabase(refresh_token) => {
-                let _ = ctx.spawn(
-                    async move { auth_client.refresh_account(refresh_token).await },
-                    |me, result, ctx| match result {
-                        Ok(login) => me.on_account_login(login, true, ctx),
-                        Err(error) => me.on_user_fetched(Err(error), ctx),
-                    },
-                );
+            LoginToken::Supabase(_) => {
+                self.account_sign_in_pending = true;
+                self.refresh_account_session(ctx);
             }
             token @ (LoginToken::Firebase(_)
             | LoginToken::ApiKey(_)
             | LoginToken::SessionCookie) => {
+                let auth_client = self.auth_client.clone();
                 let _ = ctx.spawn(
                     async move { auth_client.fetch_user(token, true).await },
                     Self::on_user_fetched,
@@ -269,8 +353,103 @@ impl AuthManager {
         }
     }
 
+    /// Refreshes the session with the account backend, to find out whether it is still good
+    /// and to pick up the account's current profile.
+    fn refresh_account_session(&mut self, ctx: &mut ModelContext<Self>) {
+        let auth_client = self.auth_client.clone();
+        let _ = ctx.spawn(
+            async move { auth_client.refresh_account_session().await },
+            Self::on_account_session_refresh_finished,
+        );
+    }
+
+    fn on_account_session_refresh_finished(
+        &mut self,
+        result: StdResult<(), UserAuthenticationError>,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        let error = match result {
+            Ok(()) => {
+                // The new tokens and profile are applied by
+                // `Self::on_account_session_refreshed`.
+                self.finish_pending_account_sign_in(ctx);
+                return;
+            }
+            Err(error) => error,
+        };
+        if self
+            .auth_state
+            .credentials()
+            .and_then(|c| c.as_supabase().cloned())
+            .is_none()
+        {
+            // The user logged out while the refresh was under way.
+            return;
+        }
+
+        match refresh_failure_action(&error, self.failed_account_refreshes) {
+            RefreshFailureAction::Reauthenticate => {
+                log::info!("The account session can no longer be refreshed: {error:#}");
+                self.set_needs_reauth(true, ctx);
+            }
+            RefreshFailureAction::RetryAfter(delay) => {
+                log::warn!(
+                    "Could not refresh the account session, trying again in {}s: {error:#}",
+                    delay.as_secs()
+                );
+                self.failed_account_refreshes += 1;
+                self.account_refresh_retry += 1;
+                let retry = self.account_refresh_retry;
+                let _ = ctx.spawn(
+                    async move {
+                        let _ = Timer::after(delay).await;
+                    },
+                    move |me, _, ctx| {
+                        let is_signed_in = me
+                            .auth_state
+                            .credentials()
+                            .is_some_and(|credentials| credentials.as_supabase().is_some());
+                        if me.account_refresh_retry == retry
+                            && is_signed_in
+                            && !me.auth_state.needs_reauth()
+                        {
+                            me.refresh_account_session(ctx);
+                        }
+                    },
+                );
+            }
+        }
+    }
+
+    /// Applies what a refresh of the account session brought: the tokens are already in
+    /// the auth state, so this stores them, since the refresh token was replaced and the
+    /// old one no longer works, together with the account's current profile.
+    pub fn on_account_session_refreshed(&mut self, user: User, ctx: &mut ModelContext<Self>) {
+        if self.auth_state.user_id() != Some(user.local_id) {
+            // The user logged out or switched accounts in the meantime.
+            return;
+        }
+        self.auth_state.set_user(Some(user));
+        self.persist(ctx);
+        self.set_needs_reauth(false, ctx);
+        // Whatever retry was scheduled is no longer needed.
+        self.failed_account_refreshes = 0;
+        self.account_refresh_retry += 1;
+        self.finish_pending_account_sign_in(ctx);
+    }
+
+    /// Completes the sign-in at startup once the account session has been refreshed, if
+    /// that has not happened yet.
+    fn finish_pending_account_sign_in(&mut self, ctx: &mut ModelContext<Self>) {
+        if std::mem::take(&mut self.account_sign_in_pending) {
+            self.finish_account_sign_in(true, ctx);
+        }
+    }
+
     /// Signs in to an account with an email address and password. Emits
-    /// [`AuthManagerEvent::AuthComplete`] or [`AuthManagerEvent::PasswordAuthFailed`].
+    /// [`AuthManagerEvent::AuthComplete`], [`AuthManagerEvent::SignUpConfirmationRequired`]
+    /// if the account's email address was never confirmed, or
+    /// [`AuthManagerEvent::PasswordAuthFailed`].
     pub fn sign_in_with_password(
         &self,
         email: String,
@@ -278,10 +457,16 @@ impl AuthManager {
         ctx: &mut ModelContext<Self>,
     ) {
         let auth_client = self.auth_client.clone();
+        let email_for_event = email.clone();
         let _ = ctx.spawn(
             async move { auth_client.sign_in_with_password(email, password).await },
-            |me, result, ctx| match result {
+            move |me, result, ctx| match result {
                 Ok(login) => me.on_account_login(login, false, ctx),
+                Err(error) if error.code() == Some("email_not_confirmed") => {
+                    ctx.emit(AuthManagerEvent::SignUpConfirmationRequired {
+                        email: email_for_event,
+                    });
+                }
                 Err(error) => Self::on_password_auth_failed(error, ctx),
             },
         );
@@ -297,6 +482,10 @@ impl AuthManager {
         password: String,
         ctx: &mut ModelContext<Self>,
     ) {
+        if password.chars().count() < MIN_PASSWORD_LENGTH {
+            Self::on_password_auth_failed(weak_password_error(), ctx);
+            return;
+        }
         let auth_client = self.auth_client.clone();
         let email_for_event = email.clone();
         let _ = ctx.spawn(
@@ -309,6 +498,321 @@ impl AuthManager {
                     });
                 }
                 Err(error) => Self::on_password_auth_failed(error, ctx),
+            },
+        );
+    }
+
+    /// Finishes creating an account with the code that was emailed to `email`, which signs
+    /// the user in. Emits [`AuthManagerEvent::AuthComplete`] or
+    /// [`AuthManagerEvent::PasswordAuthFailed`].
+    pub fn confirm_sign_up(&self, email: String, code: String, ctx: &mut ModelContext<Self>) {
+        let auth_client = self.auth_client.clone();
+        let _ = ctx.spawn(
+            async move {
+                auth_client
+                    .verify_email_code(EmailCodeKind::SignUp, email, code)
+                    .await
+            },
+            |me, result, ctx| match result {
+                Ok(login) => me.on_account_login(login, false, ctx),
+                Err(error) => Self::on_password_auth_failed(error, ctx),
+            },
+        );
+    }
+
+    /// Asks for another confirmation code for the account that was created with `email`.
+    /// Emits [`AuthManagerEvent::SignUpCodeResent`] or
+    /// [`AuthManagerEvent::PasswordAuthFailed`].
+    pub fn resend_sign_up_code(&self, email: String, ctx: &mut ModelContext<Self>) {
+        let auth_client = self.auth_client.clone();
+        let _ = ctx.spawn(
+            async move { auth_client.resend_sign_up_code(email).await },
+            |_, result, ctx| match result {
+                Ok(()) => ctx.emit(AuthManagerEvent::SignUpCodeResent),
+                Err(error) => Self::on_password_auth_failed(error, ctx),
+            },
+        );
+    }
+
+    /// Asks for a password reset code to be emailed to `email`. Emits
+    /// [`AuthManagerEvent::PasswordResetCodeRequested`] whether or not an account with that
+    /// address exists, or [`AuthManagerEvent::PasswordAuthFailed`] if the request could not
+    /// be made at all.
+    pub fn request_password_reset(&mut self, email: String, ctx: &mut ModelContext<Self>) {
+        // A new code makes a reset that was under way with an earlier one moot.
+        self.cancel_password_reset(ctx);
+        let auth_client = self.auth_client.clone();
+        let email_for_event = email.clone();
+        let _ = ctx.spawn(
+            async move { auth_client.request_password_recovery(email).await },
+            move |_, result, ctx| match result {
+                Ok(()) => ctx.emit(AuthManagerEvent::PasswordResetCodeRequested {
+                    email: email_for_event,
+                }),
+                Err(error) if reveals_nothing_about_accounts(&error) => {
+                    Self::on_password_auth_failed(error, ctx)
+                }
+                Err(error) => {
+                    // Whatever went wrong may depend on whether the address has an
+                    // account, so the user is told the same as when it worked.
+                    log::warn!("Requesting a password reset code failed: {error:#}");
+                    ctx.emit(AuthManagerEvent::PasswordResetCodeRequested {
+                        email: email_for_event,
+                    });
+                }
+            },
+        );
+    }
+
+    /// Sets a new password for the account with `email`, proving ownership with the reset
+    /// code that was emailed to it, and signs the user in. Emits
+    /// [`AuthManagerEvent::AuthComplete`] or [`AuthManagerEvent::PasswordAuthFailed`].
+    pub fn reset_password(
+        &mut self,
+        email: String,
+        code: String,
+        new_password: String,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        // Checked before the code is spent: a code works once.
+        if new_password.chars().count() < MIN_PASSWORD_LENGTH {
+            Self::on_password_auth_failed(weak_password_error(), ctx);
+            return;
+        }
+
+        let verified = match self.pending_password_reset.take() {
+            Some(pending) if pending.email == email => Some(pending.login),
+            Some(pending) => {
+                self.end_account_session(pending.login.tokens, ctx);
+                None
+            }
+            None => None,
+        };
+        let auth_client = self.auth_client.clone();
+        let email_for_callback = email.clone();
+        let _ = ctx.spawn(
+            async move {
+                let login = match verified {
+                    Some(login) => login,
+                    None => auth_client
+                        .verify_email_code(EmailCodeKind::Recovery, email, code)
+                        .await
+                        .map_err(|error| (None, error))?,
+                };
+                let update = AccountUpdate {
+                    password: Some(new_password),
+                    ..Default::default()
+                };
+                match auth_client
+                    .update_account(login.tokens.id_token.clone(), update)
+                    .await
+                {
+                    Ok(user) => Ok(AccountLogin {
+                        user,
+                        tokens: login.tokens,
+                    }),
+                    Err(error) => Err((Some(login), error)),
+                }
+            },
+            move |me, result, ctx| match result {
+                Ok(login) => me.on_account_login(login, false, ctx),
+                Err((verified, error)) => {
+                    if let Some(login) = verified {
+                        if error.is_definitive_for_session() {
+                            // The session the code was exchanged for has expired, so the
+                            // user needs a new code.
+                            Self::on_password_auth_failed(expired_code_error(), ctx);
+                            return;
+                        }
+                        me.pending_password_reset = Some(PendingPasswordReset {
+                            email: email_for_callback,
+                            login,
+                        });
+                    }
+                    Self::on_password_auth_failed(error, ctx);
+                }
+            },
+        );
+    }
+
+    /// Abandons a password reset whose code was already accepted.
+    pub fn cancel_password_reset(&mut self, ctx: &mut ModelContext<Self>) {
+        if let Some(pending) = self.pending_password_reset.take() {
+            self.end_account_session(pending.login.tokens, ctx);
+        }
+    }
+
+    /// Changes the password of the signed-in account. The current password is checked by
+    /// signing in with it, and the session that comes out of that replaces the current
+    /// one: changing the password ends every other session of the account, including the
+    /// one this app was using. Emits [`AuthManagerEvent::AccountUpdated`] or
+    /// [`AuthManagerEvent::AccountUpdateFailed`].
+    pub fn change_password(
+        &self,
+        current_password: String,
+        new_password: String,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        let fail = |message: &'static str, ctx: &mut ModelContext<Self>| {
+            ctx.emit(AuthManagerEvent::AccountUpdateFailed {
+                change: AccountChange::Password,
+                message: i18n::tr(message).to_owned(),
+            });
+        };
+        let account = self
+            .auth_state
+            .credentials()
+            .and_then(|credentials| credentials.as_supabase().cloned())
+            .zip(self.auth_state.user_id())
+            .zip(
+                self.auth_state
+                    .user_email()
+                    .filter(|email| !email.is_empty()),
+            );
+        let Some(((previous_tokens, user_id), email)) = account else {
+            fail("Sign in to change your password.", ctx);
+            return;
+        };
+        if new_password.chars().count() < MIN_PASSWORD_LENGTH {
+            fail(WEAK_PASSWORD_MESSAGE, ctx);
+            return;
+        }
+        if new_password == current_password {
+            fail(SAME_PASSWORD_MESSAGE, ctx);
+            return;
+        }
+
+        let auth_client = self.auth_client.clone();
+        let _ = ctx.spawn(
+            async move {
+                let login = auth_client
+                    .sign_in_with_password(email, current_password.clone())
+                    .await
+                    .map_err(PasswordChangeError::CurrentPassword)?;
+                let result = if login.user.local_id == user_id {
+                    let update = AccountUpdate {
+                        password: Some(new_password),
+                        current_password: Some(current_password),
+                        display_name: None,
+                    };
+                    auth_client
+                        .update_account(login.tokens.id_token.clone(), update)
+                        .await
+                } else {
+                    Err(AccountAuthError::Unexpected(anyhow!(
+                        "signed in to a different account than the current one"
+                    )))
+                };
+                match result {
+                    Ok(user) => Ok(AccountLogin {
+                        user,
+                        tokens: login.tokens,
+                    }),
+                    Err(error) => {
+                        // The session that only existed to check the password is not
+                        // needed any more.
+                        let _ = auth_client.sign_out_account(login.tokens).await;
+                        Err(PasswordChangeError::Update(error))
+                    }
+                }
+            },
+            move |me, result, ctx| match result {
+                Ok(login) => {
+                    if me.auth_state.user_id() != Some(user_id) {
+                        // The user logged out while the request was under way.
+                        me.end_account_session(login.tokens, ctx);
+                        return;
+                    }
+                    let AccountLogin { user, tokens } = login;
+                    me.set_and_persist(Some(user), Some(Credentials::Supabase(tokens)), ctx);
+                    me.set_needs_reauth(false, ctx);
+                    // The backend ends the account's other sessions when the password
+                    // changes. Should it not have, the one that was replaced ends here.
+                    me.end_account_session(previous_tokens, ctx);
+                    ctx.emit(AuthManagerEvent::AccountUpdated(AccountChange::Password));
+                }
+                Err(error) => {
+                    let message = match &error {
+                        PasswordChangeError::CurrentPassword(error)
+                            if error.code() == Some("invalid_credentials") =>
+                        {
+                            i18n::tr("Your current password is incorrect.").to_owned()
+                        }
+                        PasswordChangeError::CurrentPassword(error)
+                        | PasswordChangeError::Update(error) => {
+                            log::warn!("Changing the password failed: {error:#}");
+                            password_auth_error_message(error)
+                        }
+                    };
+                    ctx.emit(AuthManagerEvent::AccountUpdateFailed {
+                        change: AccountChange::Password,
+                        message,
+                    });
+                }
+            },
+        );
+    }
+
+    /// Changes the name under which the signed-in account appears, among other places to
+    /// the other participants of a shared session. An empty name falls back to the part of
+    /// the email address before the `@`. Emits [`AuthManagerEvent::AccountUpdated`] or
+    /// [`AuthManagerEvent::AccountUpdateFailed`].
+    pub fn set_display_name(&self, display_name: String, ctx: &mut ModelContext<Self>) {
+        let display_name = display_name.trim().to_owned();
+        if display_name.chars().count() > MAX_DISPLAY_NAME_LENGTH {
+            ctx.emit(AuthManagerEvent::AccountUpdateFailed {
+                change: AccountChange::DisplayName,
+                message: i18n::tr!(
+                    "A display name can have at most {max} characters.",
+                    max = MAX_DISPLAY_NAME_LENGTH
+                ),
+            });
+            return;
+        }
+
+        let auth_client = self.auth_client.clone();
+        let _ = ctx.spawn(
+            async move {
+                let access_token = auth_client
+                    .account_access_token()
+                    .await
+                    .map_err(AccountAuthError::Unexpected)?;
+                let update = AccountUpdate {
+                    display_name: Some(display_name),
+                    ..Default::default()
+                };
+                auth_client.update_account(access_token, update).await
+            },
+            |me, result, ctx| match result {
+                Ok(user) => {
+                    if me.auth_state.user_id() != Some(user.local_id) {
+                        return;
+                    }
+                    me.auth_state.set_user(Some(user));
+                    me.persist(ctx);
+                    ctx.emit(AuthManagerEvent::AccountUpdated(AccountChange::DisplayName));
+                }
+                Err(error) => {
+                    log::warn!("Changing the display name failed: {error:#}");
+                    ctx.emit(AuthManagerEvent::AccountUpdateFailed {
+                        change: AccountChange::DisplayName,
+                        message: password_auth_error_message(&error),
+                    });
+                }
+            },
+        );
+    }
+
+    /// Ends a session on the account backend so that its tokens stop working. Best effort:
+    /// it can't be done while offline.
+    fn end_account_session(&self, tokens: FirebaseAuthTokens, ctx: &mut ModelContext<Self>) {
+        let auth_client = self.auth_client.clone();
+        let _ = ctx.spawn(
+            async move { auth_client.sign_out_account(tokens).await },
+            |_, result, _| {
+                if let Err(error) = result {
+                    log::warn!("Failed to end the account session: {error:#}");
+                }
             },
         );
     }
@@ -330,10 +834,20 @@ impl AuthManager {
         from_refresh: bool,
         ctx: &mut ModelContext<Self>,
     ) {
+        // Signing in settles a password reset that was left half done.
+        self.cancel_password_reset(ctx);
         let AccountLogin { user, tokens } = login;
         self.set_and_persist(Some(user), Some(Credentials::Supabase(tokens)), ctx);
         self.set_needs_reauth(false, ctx);
+        self.failed_account_refreshes = 0;
+        self.account_refresh_retry += 1;
+        self.account_sign_in_pending = false;
+        self.finish_account_sign_in(from_refresh, ctx);
+    }
 
+    /// What follows once the account session is in place, after signing in and after
+    /// refreshing the session at startup.
+    fn finish_account_sign_in(&mut self, from_refresh: bool, ctx: &mut ModelContext<Self>) {
         if !from_refresh {
             GeneralSettings::handle(ctx).update(ctx, |settings, ctx| {
                 report_if_error!(settings.did_non_anonymous_user_log_in.set_value(true, ctx));
@@ -360,12 +874,6 @@ impl AuthManager {
         }
 
         ctx.emit(AuthManagerEvent::AuthComplete);
-    }
-
-    /// Writes the current credentials to secure storage again. Called after the account
-    /// session was refreshed in the background, which replaces its refresh token.
-    pub fn persist_refreshed_account_session(&self, ctx: &mut ModelContext<Self>) {
-        self.persist(ctx);
     }
 
     /// Callback for handling a successful fetch of a user from warp-server and Firebase.
@@ -597,21 +1105,20 @@ impl AuthManager {
         // in the same process.
         self.pending_auth_state = None;
 
-        // End the session on the account backend too, so that its refresh token stops
-        // working. This is best effort: the local state is cleared either way.
+        // End the session on the account backend too, so that neither its access token nor
+        // its refresh token works any more. That needs the backend to be reachable; the
+        // local credentials are cleared either way.
         if let Some(Credentials::Supabase(tokens)) = self.auth_state.credentials() {
-            let auth_client = self.auth_client.clone();
-            let _ = ctx.spawn(
-                async move { auth_client.sign_out_account(tokens.id_token).await },
-                |_, result, _| {
-                    if let Err(error) = result {
-                        log::warn!("Failed to end the account session: {error:#}");
-                    }
-                },
-            );
+            self.end_account_session(tokens, ctx);
         }
+        self.cancel_password_reset(ctx);
+        self.failed_account_refreshes = 0;
+        self.account_refresh_retry += 1;
+        self.account_sign_in_pending = false;
 
         self.set_and_persist(None, None, ctx);
+        // Nobody is signed in any more, so there is no login left to renew.
+        self.auth_state.set_needs_reauth(false);
     }
 
     /// Sets whether or not this user's Firebase credentials are invalid and thus needs to reauth.
@@ -753,27 +1260,6 @@ impl AuthManager {
         state
     }
 
-    pub fn sign_up_url(&mut self) -> String {
-        let state = self.generate_auth_state();
-        format!(
-            // TODO: we should probably be able to remove the public_beta flag
-            "{}/signup/remote?scheme={}&state={}&public_beta=true",
-            ChannelState::server_root_url(),
-            ChannelState::url_scheme(),
-            state,
-        )
-    }
-
-    pub fn sign_in_url(&mut self) -> String {
-        let state = self.generate_auth_state();
-        format!(
-            "{}/login/remote?scheme={}&state={}",
-            ChannelState::server_root_url(),
-            ChannelState::url_scheme(),
-            state,
-        )
-    }
-
     pub fn link_sso_url(&mut self, email: &str) -> String {
         let state = self.generate_auth_state();
         format!(
@@ -830,7 +1316,54 @@ impl AuthManager {
     }
 }
 
-/// Describes a failed sign-in or sign-up to the user, in the UI language.
+/// Why changing the password failed.
+enum PasswordChangeError {
+    /// Signing in with the current password, which is how it is checked, failed.
+    CurrentPassword(AccountAuthError),
+    /// The backend refused to set the new password.
+    Update(AccountAuthError),
+}
+
+const WEAK_PASSWORD_MESSAGE: &str = "This password is too weak. Use at least 6 characters.";
+const SAME_PASSWORD_MESSAGE: &str =
+    "The new password must be different from your current password.";
+
+/// What the backend answers to a password that is too short, for passwords that are not
+/// worth sending.
+fn weak_password_error() -> AccountAuthError {
+    AccountAuthError::Rejected {
+        code: "weak_password".to_owned(),
+        message: String::new(),
+    }
+}
+
+/// What the backend answers to a code that is wrong, used up or too old.
+fn expired_code_error() -> AccountAuthError {
+    AccountAuthError::Rejected {
+        code: "otp_expired".to_owned(),
+        message: String::new(),
+    }
+}
+
+/// Whether showing this failure of a request for a password reset code tells the user
+/// nothing about whether the address has an account: the request never got an answer, what
+/// was typed is not an email address at all, or too many requests were made.
+///
+/// Everything else is kept from the user, including `email_address_invalid` and
+/// `email_address_not_authorized`: the backend only finds out that it can't deliver to an
+/// address when it tries to, and it only tries for addresses that have an account.
+fn reveals_nothing_about_accounts(error: &AccountAuthError) -> bool {
+    match error.code() {
+        None => true,
+        Some(code) => matches!(
+            code,
+            "validation_failed" | "over_email_send_rate_limit" | "over_request_rate_limit"
+        ),
+    }
+}
+
+/// Describes a failed request to the account backend to the user, in the UI language.
+/// Neither passwords nor codes are part of the message.
 fn password_auth_error_message(error: &AccountAuthError) -> String {
     let AccountAuthError::Rejected { code, message } = error else {
         return i18n::tr("Could not reach the account service. Check your network connection.")
@@ -839,15 +1372,31 @@ fn password_auth_error_message(error: &AccountAuthError) -> String {
     let known = match code.as_str() {
         "invalid_credentials" => "Incorrect email or password.",
         "email_not_confirmed" => {
-            "Please confirm your email address first. Check your inbox for the confirmation link."
+            "This email address has not been confirmed yet. Enter the code that was emailed to you."
         }
         "user_already_exists" | "email_exists" => "An account with this email already exists.",
-        "weak_password" => "This password is too weak. Use at least 6 characters.",
+        "weak_password" => WEAK_PASSWORD_MESSAGE,
+        "same_password" => SAME_PASSWORD_MESSAGE,
         "email_address_invalid" | "validation_failed" => "Please enter a valid email address.",
-        "over_email_send_rate_limit" | "over_request_rate_limit" => {
-            "Too many attempts. Please try again later."
+        "otp_expired" => "That code is incorrect or has expired. Check it, or request a new one.",
+        "over_email_send_rate_limit" => {
+            "Too many emails have been requested. Please wait a while before asking for another code."
+        }
+        "over_request_rate_limit" => "Too many attempts. Please try again later.",
+        "email_address_not_authorized" => {
+            "The account service can't send email to this address."
         }
         "signup_disabled" | "email_provider_disabled" => "Sign-ups are currently disabled.",
+        "reauthentication_needed" | "reauthentication_not_valid" => {
+            "For your security, log out and sign in again before changing your password."
+        }
+        "current_password_required" | "current_password_mismatch" | "current_password_invalid" => {
+            "Your current password is incorrect."
+        }
+        "user_banned" => "This account has been disabled.",
+        "session_not_found" | "session_expired" | "bad_jwt" | "user_not_found" => {
+            "Your login has expired. Please sign in again."
+        }
         // The account service's own description, which is only available in English.
         _ => return message.clone(),
     };

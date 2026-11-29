@@ -86,7 +86,6 @@ mod warpify_page;
 
 pub use code_page::CodeSettingsPageView;
 pub use features_page::FeaturesPageAction;
-pub use main_page::handle_experiment_change;
 pub use privacy_page::PrivacyPageAction;
 pub use settings_page::{
     render_body_item_label, render_info_icon, render_input_list, render_separator, AdditionalInfo,
@@ -306,7 +305,6 @@ pub mod flags {
     pub const SYNTAX_HIGHLIGHTING_FLAG: &str = "syntax_highlighting";
     pub const SAME_LINE_PROMPT: &str = "Same_Line_Prompt_Enabled";
     pub const TELEMETRY_FLAG: &str = "telemetry";
-    pub const SETTINGS_SYNC_FLAG: &str = "settings_sync";
     pub const SAFE_MODE_FLAG: &str = "safe_mode";
     pub const CRASH_REPORTING_FLAG: &str = "crash_reporting";
     pub const DIM_INACTIVE_PANES_FLAG: &str = "Dim_Inactive_Panes";
@@ -368,7 +366,6 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
     context: &ContextPredicate,
     builder: fn(SettingsAction) -> T,
 ) {
-    main_page::init_actions_from_parent_view(app, context, builder);
     appearance_page::init_actions_from_parent_view(app, context, builder);
     features_page::init_actions_from_parent_view(app, context, builder);
     warpify_page::init_actions_from_parent_view(app, context, builder);
@@ -689,6 +686,13 @@ pub enum SettingsAction {
     Down,
     /// For internal, debug-related settings which don't appear in the UI.
     Debug(DebugSettingsAction),
+}
+
+impl SettingsAction {
+    /// Opens the form for changing the account's password on the account page.
+    pub fn show_change_password_form() -> Self {
+        Self::MainPageToggle(MainPageAction::ShowChangePasswordForm)
+    }
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -1393,6 +1397,12 @@ impl SettingsView {
             MainSettingsPageEvent::CheckForUpdate => ctx.emit(SettingsViewEvent::CheckForUpdate),
             MainSettingsPageEvent::SignupAnonymousUser => {
                 ctx.emit(SettingsViewEvent::SignupAnonymousUser)
+            }
+            MainSettingsPageEvent::ShowToast { message, flavor } => {
+                ctx.emit(SettingsViewEvent::ShowToast {
+                    message: message.clone(),
+                    flavor: *flavor,
+                })
             }
         }
     }

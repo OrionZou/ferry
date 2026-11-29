@@ -8,12 +8,10 @@ use warpui::{Action, AppContext, Element, SingletonEntity};
 
 use crate::appearance::Appearance;
 
-const LOGIN_TROUBLESHOOTING_DOCS_URL: &str =
-    "https://docs.warp.dev/support-and-community/troubleshooting-and-support/troubleshooting-login-issues";
-
 /// Represents reasons why login failed.
 pub enum LoginFailureReason {
-    InvalidRedirectUrl { was_pasted: bool },
+    /// A sign-in link was opened that carries no usable credential.
+    InvalidRedirectUrl,
     FailedUserAuthentication,
     InvalidStateParameter,
     MissingStateParameter,
@@ -22,41 +20,21 @@ pub enum LoginFailureReason {
 impl LoginFailureReason {
     /// Returns an error message to be presented to the user when login fails.
     pub(crate) fn to_formatted_text(&self) -> FormattedText {
-        fn with_troubleshooting_text(
-            mut fragments: Vec<FormattedTextFragment>,
-        ) -> Vec<FormattedTextFragment> {
-            fragments.extend([
-                FormattedTextFragment::plain_text(i18n::tr(" Not the first time? See our ")),
-                FormattedTextFragment::hyperlink(
-                    i18n::tr("troubleshooting docs"),
-                    LOGIN_TROUBLESHOOTING_DOCS_URL,
-                ),
-                FormattedTextFragment::plain_text("."),
-            ]);
-            fragments
-        }
-        let fragments = match self {
-            LoginFailureReason::InvalidRedirectUrl { was_pasted } => {
-                let text = if *was_pasted {
-                    i18n::tr("An invalid auth token was entered into the modal.")
-                } else {
-                    i18n::tr("Failed to log in. Try manually copying the auth token from the \
-                        authentication web page and pasting into the modal.")
-                };
-                with_troubleshooting_text(vec![FormattedTextFragment::plain_text(text)])
-            }
+        let text = match self {
+            LoginFailureReason::InvalidRedirectUrl => i18n::tr(
+                "This sign-in link is not valid. Sign in with your email address and password instead.",
+            ),
             LoginFailureReason::FailedUserAuthentication => {
-                with_troubleshooting_text(vec![FormattedTextFragment::plain_text(
-                    i18n::tr("Request to log in failed."),
-                )])
+                i18n::tr("Signing in failed. Check your network connection and try again.")
             }
-            LoginFailureReason::InvalidStateParameter | LoginFailureReason::MissingStateParameter => {
-                with_troubleshooting_text(vec![FormattedTextFragment::plain_text(
-                    i18n::tr("The redirect URL pasted did not originate from this app. Please click the button below to try again."),
-                )])
-            }
+            LoginFailureReason::InvalidStateParameter
+            | LoginFailureReason::MissingStateParameter => i18n::tr(
+                "This sign-in link did not come from this app. Sign in with your email address and password instead.",
+            ),
         };
-        FormattedText::new([FormattedTextLine::Line(fragments)])
+        FormattedText::new([FormattedTextLine::Line(vec![
+            FormattedTextFragment::plain_text(text),
+        ])])
     }
 }
 

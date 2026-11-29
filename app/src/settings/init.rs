@@ -126,6 +126,8 @@ pub fn init(
         migrate_native_settings_to_settings_file(ctx);
     }
 
+    super::cloud_preferences::keep_settings_sync_off(ctx);
+
     let use_thin_strokes = *FontSettings::as_ref(ctx).use_thin_strokes;
 
     let general_settings = GeneralSettings::as_ref(ctx);

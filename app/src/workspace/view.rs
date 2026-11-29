@@ -213,7 +213,6 @@ use crate::server::telemetry::{
     NotificationsTurnedOnSource, PaletteSource, TabRenameEvent,
 };
 use crate::session_management::{SessionNavigationData, SessionSource, TabNavigationData};
-use crate::settings::cloud_preferences::CloudPreferencesSettings;
 use crate::settings::{
     active_theme_kind, respect_system_theme, AccessibilitySettings, AliasExpansionSettings,
     AppEditorSettings, BlockVisibilitySettings, ChangelogSettings, CodeSettings, CtrlTabBehavior,
@@ -223,7 +222,9 @@ use crate::settings::{
 };
 use crate::settings_view::keybindings::{KeybindingChangedEvent, KeybindingChangedNotifier};
 use crate::settings_view::pane_manager::SettingsPaneManager;
-use crate::settings_view::{flags, SettingsSection, SettingsView, SettingsViewEvent};
+use crate::settings_view::{
+    flags, SettingsAction, SettingsSection, SettingsView, SettingsViewEvent,
+};
 #[cfg(all(target_os = "windows", feature = "local_tty"))]
 use crate::shell_indicator::ShellIndicatorType;
 use crate::tab::{
@@ -14360,7 +14361,7 @@ impl Workspace {
             severity: BannerSeverity::Warning,
             heading: Some(i18n::tr("Your login has expired.").into()),
             description: i18n::tr(
-                "Please sign in again to restore access to cloud-based features.",
+                "Please sign in again to keep using your account and session sharing.",
             )
             .into(),
             secondary_button: None,
@@ -15161,11 +15162,6 @@ impl Workspace {
             context.set.insert(flags::TELEMETRY_FLAG);
         }
 
-        let cloud_preferences_settings = CloudPreferencesSettings::as_ref(app);
-        if *cloud_preferences_settings.settings_sync_enabled.value() {
-            context.set.insert(flags::SETTINGS_SYNC_FLAG);
-        }
-
         if *block_list_settings
             .show_jump_to_bottom_of_block_button
             .value()
@@ -15872,6 +15868,15 @@ impl TypedActionView for Workspace {
             }
             ShowReferralSettingsPage => {
                 self.show_settings_with_section(Some(SettingsSection::Referrals), ctx);
+            }
+            ChangePassword => {
+                self.show_settings_with_section(Some(SettingsSection::Account), ctx);
+                let window_id = ctx.window_id();
+                ctx.dispatch_typed_action_for_view(
+                    window_id,
+                    self.settings_pane.id(),
+                    &SettingsAction::show_change_password_form(),
+                );
             }
             JoinSlack => self.join_slack(ctx),
             ViewUserDocs => self.view_user_docs(ctx),

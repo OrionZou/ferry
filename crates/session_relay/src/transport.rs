@@ -46,8 +46,11 @@ const MIN_SEND_INTERVAL: Duration = Duration::from_millis(20);
 const SESSION_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
 
 /// How often the access token is checked for renewal. Channels are closed when the token
-/// they were joined with expires.
-const TOKEN_CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
+/// they were joined with expires, so a session that outlives its token (an hour) depends on
+/// the next one being pushed to every channel in time. The account hands out a new token
+/// once the current one has a few minutes left; checking every minute leaves several tries
+/// before the old one runs out, should the account service be unreachable for a moment.
+const TOKEN_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 
 /// How long to wait for Realtime to answer a request to join a channel.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(20);

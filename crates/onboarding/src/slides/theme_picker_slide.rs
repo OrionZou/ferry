@@ -33,7 +33,7 @@ pub enum ThemePickerSlideEvent {
     },
     /// Emitted when the user clicks the "Privacy Settings" link on the terminal
     /// intention theme slide. The parent orchestrator is expected to open the
-    /// privacy settings (e.g. via a LoginSlideView in privacy-only mode).
+    /// privacy settings (the app leaves onboarding for the Privacy settings page).
     PrivacySettingsRequested,
 }
 
@@ -159,8 +159,7 @@ impl ThemePickerSlide {
         content.push(self.render_sync_with_os_section(appearance));
 
         // The Privacy Settings / Terms of Service disclaimer block sits below the
-        // theme options: this is the last slide, and the login slide (which
-        // surfaces the same links) is only shown when the user asks for it.
+        // theme options: this is the last slide, so the links are always shown here.
         content.push(self.render_disclaimer_section(appearance));
 
         slide_content::onboarding_slide_content(

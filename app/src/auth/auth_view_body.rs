@@ -80,6 +80,10 @@ struct MouseStateHandles {
     sign_up_mouse_state_handle: MouseStateHandle,
     submit_password_form_mouse_state_handle: MouseStateHandle,
     switch_password_form_mode_mouse_state_handle: MouseStateHandle,
+    forgot_password_mouse_state_handle: MouseStateHandle,
+    resend_code_mouse_state_handle: MouseStateHandle,
+    enter_reset_code_mouse_state_handle: MouseStateHandle,
+    back_to_sign_in_mouse_state_handle: MouseStateHandle,
     learn_more_mouse_state_handle: MouseStateHandle,
     privacy_settings_mouse_state_handle: MouseStateHandle,
     close_button_mouse_state_handle: MouseStateHandle,
@@ -101,27 +105,70 @@ pub struct AuthViewBody {
     allow_loginless: bool,
     email_input: ViewHandle<EditorView>,
     password_input: ViewHandle<EditorView>,
+    /// Takes the one-time code that was emailed to the user.
+    code_input: ViewHandle<EditorView>,
     password_form_mode: PasswordFormMode,
     password_form_status: PasswordFormStatus,
+    /// The email address that the steps which ask for an emailed code are about.
+    code_email: String,
 }
 
-/// Whether the email and password form signs in to an existing account or creates one.
+/// What the account form is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PasswordFormMode {
+    /// Signs in to an existing account with an email address and password.
     SignIn,
+    /// Creates an account with an email address and password.
     SignUp,
+    /// Finishes creating an account with the code that was emailed to its address.
+    ConfirmSignUp,
+    /// Asks for the email address to send a password reset code to.
+    ForgotPassword,
+    /// Sets a new password with the reset code that was emailed.
+    ResetPassword,
 }
 
-/// What the email and password form is currently telling the user.
+/// The inputs of the account form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FormField {
+    Email,
+    Password,
+    Code,
+}
+
+impl PasswordFormMode {
+    /// The inputs the form shows in this mode, from top to bottom.
+    fn fields(self) -> &'static [FormField] {
+        match self {
+            Self::SignIn | Self::SignUp => &[FormField::Email, FormField::Password],
+            Self::ConfirmSignUp => &[FormField::Code],
+            Self::ForgotPassword => &[FormField::Email],
+            Self::ResetPassword => &[FormField::Code, FormField::Password],
+        }
+    }
+}
+
+/// What the account form is currently telling the user.
 enum PasswordFormStatus {
     Idle,
     /// A request is in flight; the form can't be submitted again until it finishes.
     Submitting,
     /// The last attempt failed. Holds the message to show.
     Failed(String),
-    /// An account was created for this email address, and has to be confirmed through the
-    /// link that was emailed to it.
-    ConfirmationSent(String),
+    /// Something the user should know that is not a failure, such as that a new code was
+    /// sent.
+    Notice(String),
+}
+
+/// The shortest and longest one-time code the account backend may be set up to send.
+const EMAIL_CODE_LENGTHS: std::ops::RangeInclusive<usize> = 6..=10;
+
+/// Turns what the user typed or pasted into the code field into the code itself, or
+/// `None` if it can't be one. Spaces are dropped, since codes are often shown in groups.
+fn normalize_email_code(input: &str) -> Option<String> {
+    let code: String = input.chars().filter(|c| !c.is_whitespace()).collect();
+    (EMAIL_CODE_LENGTHS.contains(&code.len()) && code.chars().all(|c| c.is_ascii_digit()))
+        .then_some(code)
 }
 
 /// State for two-step loginless flow for anonymous users
@@ -147,6 +194,11 @@ pub enum AuthViewBodyAction {
     SignupAnonymousUser,
     SubmitPasswordForm,
     SwitchPasswordFormMode,
+    ForgotPassword,
+    /// Goes on to the step that takes a reset code, for a code the user already has.
+    EnterResetCode,
+    ResendCode,
+    BackToSignIn,
     ShowOverlay(AuthViewOverlay),
     HideOverlay,
     ToggleTelemetry,
@@ -156,28 +208,9 @@ pub enum AuthViewBodyAction {
 
 impl AuthViewBody {
     pub fn new(variant: AuthViewVariant, ctx: &mut ViewContext<Self>) -> Self {
-        let email_input = Self::build_form_input("Email", false, ctx);
-        let password_input = Self::build_form_input("Password", true, ctx);
-
-        ctx.subscribe_to_view(&email_input, |me, _, event, ctx| {
-            use crate::editor::Event::{Enter, Navigate};
-            match event {
-                Enter | Navigate(NavigationKey::Tab | NavigationKey::ShiftTab) => {
-                    ctx.focus(&me.password_input)
-                }
-                _ => {}
-            }
-        });
-        ctx.subscribe_to_view(&password_input, |me, _, event, ctx| {
-            use crate::editor::Event::{Enter, Navigate};
-            match event {
-                Enter => me.submit_password_form(ctx),
-                Navigate(NavigationKey::Tab | NavigationKey::ShiftTab) => {
-                    ctx.focus(&me.email_input)
-                }
-                _ => {}
-            }
-        });
+        let email_input = Self::build_form_input("Email", FormField::Email, ctx);
+        let password_input = Self::build_form_input("Password", FormField::Password, ctx);
+        let code_input = Self::build_form_input("Code from the email", FormField::Code, ctx);
 
         ctx.subscribe_to_model(&AuthManager::handle(ctx), |me, _, event, ctx| {
             me.handle_auth_manager_event(event, ctx);
@@ -200,17 +233,19 @@ impl AuthViewBody {
             allow_loginless,
             email_input,
             password_input,
+            code_input,
             password_form_mode: PasswordFormMode::SignUp,
             password_form_status: PasswordFormStatus::Idle,
+            code_email: String::new(),
         }
     }
 
     fn build_form_input(
         placeholder: &'static str,
-        is_password: bool,
+        field: FormField,
         ctx: &mut ViewContext<Self>,
     ) -> ViewHandle<EditorView> {
-        ctx.add_typed_action_view(|ctx| {
+        let input = ctx.add_typed_action_view(|ctx| {
             let appearance = Appearance::as_ref(ctx);
             let mut editor = EditorView::single_line(
                 SingleLineEditorOptions {
@@ -225,8 +260,9 @@ impl AuthViewBody {
                         ..Default::default()
                     },
                     soft_wrap: false,
-                    is_password,
-                    // Tab moves between the two fields instead of being typed into them.
+                    // What is typed into the password field is never shown.
+                    is_password: field == FormField::Password,
+                    // Tab moves between the fields instead of being typed into them.
                     propagate_and_no_op_vertical_navigation_keys:
                         PropagateAndNoOpNavigationKeys::Always,
                     ..Default::default()
@@ -235,16 +271,96 @@ impl AuthViewBody {
             );
             editor.set_placeholder_text(i18n::tr(placeholder), ctx);
             editor
-        })
+        });
+        ctx.subscribe_to_view(&input, move |me, _, event, ctx| {
+            use crate::editor::Event::{Enter, Navigate};
+            match event {
+                Enter => me.advance_from_field(field, ctx),
+                Navigate(NavigationKey::Tab) => me.focus_neighbor_field(field, 1, ctx),
+                Navigate(NavigationKey::ShiftTab) => me.focus_neighbor_field(field, -1, ctx),
+                _ => {}
+            }
+        });
+        input
     }
 
-    /// Shows the email and password form in the given mode and focuses it.
+    fn input(&self, field: FormField) -> &ViewHandle<EditorView> {
+        match field {
+            FormField::Email => &self.email_input,
+            FormField::Password => &self.password_input,
+            FormField::Code => &self.code_input,
+        }
+    }
+
+    fn all_inputs(&self) -> [&ViewHandle<EditorView>; 3] {
+        [&self.email_input, &self.password_input, &self.code_input]
+    }
+
+    /// Enter moves on to the next field, and submits the form from the last one.
+    fn advance_from_field(&mut self, field: FormField, ctx: &mut ViewContext<Self>) {
+        let fields = self.password_form_mode.fields();
+        if fields.last() == Some(&field) {
+            self.submit_password_form(ctx);
+        } else {
+            self.focus_neighbor_field(field, 1, ctx);
+        }
+    }
+
+    /// Focuses the field `offset` places after `field`, wrapping around.
+    fn focus_neighbor_field(
+        &mut self,
+        field: FormField,
+        offset: isize,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let fields = self.password_form_mode.fields();
+        let Some(position) = fields.iter().position(|candidate| *candidate == field) else {
+            return;
+        };
+        let count = fields.len() as isize;
+        let neighbor = fields[(position as isize + offset).rem_euclid(count) as usize];
+        ctx.focus(self.input(neighbor));
+    }
+
+    fn focus_first_field(&mut self, ctx: &mut ViewContext<Self>) {
+        if let Some(field) = self.password_form_mode.fields().first() {
+            ctx.focus(self.input(*field));
+        }
+    }
+
+    /// Shows the account form in the given mode and focuses it.
     pub fn show_password_form(&mut self, mode: PasswordFormMode, ctx: &mut ViewContext<Self>) {
+        if self.password_form_mode == PasswordFormMode::ResetPassword
+            && mode != PasswordFormMode::ResetPassword
+        {
+            // Leaving the reset form abandons a reset whose code was already accepted.
+            AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| {
+                auth_manager.cancel_password_reset(ctx);
+            });
+        }
         self.password_form_mode = mode;
         self.password_form_status = PasswordFormStatus::Idle;
         self.auth_step = AuthStep::EmailPassword;
         self.set_password_form_editable(true, ctx);
-        ctx.focus(&self.email_input);
+
+        // The email address is kept when moving between the steps; secrets are not.
+        for input in [&self.password_input, &self.code_input] {
+            input.update(ctx, |editor, ctx| {
+                editor.clear_buffer_and_reset_undo_stack(ctx)
+            });
+        }
+        let password_placeholder = match mode {
+            PasswordFormMode::ResetPassword => "New password",
+            PasswordFormMode::SignIn
+            | PasswordFormMode::SignUp
+            | PasswordFormMode::ConfirmSignUp
+            | PasswordFormMode::ForgotPassword => "Password",
+        };
+        self.password_input.update(ctx, |editor, ctx| {
+            editor.set_placeholder_text(i18n::tr(password_placeholder), ctx)
+        });
+
+        self.focus_first_field(ctx);
         ctx.notify();
     }
 
@@ -253,11 +369,16 @@ impl AuthViewBody {
             false => InteractionState::Disabled,
             true => InteractionState::Editable,
         };
-        for input in [&self.email_input, &self.password_input] {
+        for input in self.all_inputs() {
             input.update(ctx, |editor, ctx| {
                 editor.set_interaction_state(interaction_state, ctx)
             });
         }
+    }
+
+    fn fail_password_form(&mut self, message: &'static str, ctx: &mut ViewContext<Self>) {
+        self.password_form_status = PasswordFormStatus::Failed(i18n::tr(message).to_owned());
+        ctx.notify();
     }
 
     fn submit_password_form(&mut self, ctx: &mut ViewContext<Self>) {
@@ -265,64 +386,171 @@ impl AuthViewBody {
             return;
         }
 
-        let email = self.email_input.as_ref(ctx).buffer_text(ctx);
-        let email = email.trim();
+        let email = self
+            .email_input
+            .as_ref(ctx)
+            .buffer_text(ctx)
+            .trim()
+            .to_owned();
         let password = self.password_input.as_ref(ctx).buffer_text(ctx);
-        if email.is_empty() || password.is_empty() {
-            self.password_form_status = PasswordFormStatus::Failed(
-                i18n::tr("Enter your email address and password.").to_owned(),
-            );
-            ctx.notify();
-            return;
+        let code = normalize_email_code(&self.code_input.as_ref(ctx).buffer_text(ctx));
+        let code_email = self.code_email.clone();
+        let mode = self.password_form_mode;
+
+        // Checks that need no round trip.
+        match mode {
+            PasswordFormMode::SignIn | PasswordFormMode::SignUp => {
+                if email.is_empty() || password.is_empty() {
+                    self.fail_password_form("Enter your email address and password.", ctx);
+                    return;
+                }
+            }
+            PasswordFormMode::ForgotPassword => {
+                if email.is_empty() {
+                    self.fail_password_form("Enter your email address.", ctx);
+                    return;
+                }
+            }
+            PasswordFormMode::ConfirmSignUp => {
+                if code.is_none() {
+                    self.fail_password_form("Enter the code from the email.", ctx);
+                    return;
+                }
+            }
+            PasswordFormMode::ResetPassword => {
+                if code.is_none() {
+                    self.fail_password_form("Enter the code from the email.", ctx);
+                    return;
+                }
+                if password.is_empty() {
+                    self.fail_password_form("Enter a new password.", ctx);
+                    return;
+                }
+            }
         }
+        let code = code.unwrap_or_default();
 
         self.password_form_status = PasswordFormStatus::Submitting;
         self.set_password_form_editable(false, ctx);
-        let (email, mode) = (email.to_owned(), self.password_form_mode);
         AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| match mode {
             PasswordFormMode::SignIn => auth_manager.sign_in_with_password(email, password, ctx),
             PasswordFormMode::SignUp => auth_manager.sign_up_with_password(email, password, ctx),
+            PasswordFormMode::ConfirmSignUp => auth_manager.confirm_sign_up(code_email, code, ctx),
+            PasswordFormMode::ForgotPassword => auth_manager.request_password_reset(email, ctx),
+            PasswordFormMode::ResetPassword => {
+                auth_manager.reset_password(code_email, code, password, ctx)
+            }
+        });
+        ctx.notify();
+    }
+
+    /// Asks for the code of the current step to be emailed again.
+    fn resend_code(&mut self, ctx: &mut ViewContext<Self>) {
+        if matches!(self.password_form_status, PasswordFormStatus::Submitting) {
+            return;
+        }
+        let email = self.code_email.clone();
+        let mode = self.password_form_mode;
+        match mode {
+            PasswordFormMode::ConfirmSignUp | PasswordFormMode::ResetPassword => {}
+            PasswordFormMode::SignIn
+            | PasswordFormMode::SignUp
+            | PasswordFormMode::ForgotPassword => return,
+        }
+        self.password_form_status = PasswordFormStatus::Submitting;
+        self.set_password_form_editable(false, ctx);
+        AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| {
+            if mode == PasswordFormMode::ConfirmSignUp {
+                auth_manager.resend_sign_up_code(email, ctx);
+            } else {
+                auth_manager.request_password_reset(email, ctx);
+            }
         });
         ctx.notify();
     }
 
     fn handle_auth_manager_event(&mut self, event: &AuthManagerEvent, ctx: &mut ViewContext<Self>) {
+        if let AuthManagerEvent::AuthComplete = event {
+            self.clear_password_form(ctx);
+            ctx.notify();
+            return;
+        }
+        // There is one of these forms per place the user can sign in from. Only the one
+        // that made the request reacts to its outcome.
+        if !matches!(self.password_form_status, PasswordFormStatus::Submitting) {
+            return;
+        }
+
         match event {
             AuthManagerEvent::PasswordAuthFailed { message } => {
                 self.password_form_status = PasswordFormStatus::Failed(message.clone());
                 self.set_password_form_editable(true, ctx);
-                ctx.focus(&self.password_input);
+                // Where the user most likely has to correct something.
+                let field = match self.password_form_mode {
+                    PasswordFormMode::SignIn | PasswordFormMode::SignUp => FormField::Password,
+                    PasswordFormMode::ForgotPassword => FormField::Email,
+                    PasswordFormMode::ConfirmSignUp | PasswordFormMode::ResetPassword => {
+                        FormField::Code
+                    }
+                };
+                ctx.focus(self.input(field));
             }
             AuthManagerEvent::SignUpConfirmationRequired { email } => {
-                // Once the address is confirmed, the user signs in with the same form.
-                self.password_form_mode = PasswordFormMode::SignIn;
-                self.password_form_status = PasswordFormStatus::ConfirmationSent(email.clone());
+                self.code_email = email.clone();
+                self.show_password_form(PasswordFormMode::ConfirmSignUp, ctx);
+            }
+            AuthManagerEvent::SignUpCodeResent => {
+                self.password_form_status = PasswordFormStatus::Notice(
+                    i18n::tr("We sent you a new code. It can take a minute to arrive.").to_owned(),
+                );
                 self.set_password_form_editable(true, ctx);
-                self.password_input
-                    .update(ctx, |editor, ctx| editor.clear_buffer(ctx));
+                self.focus_first_field(ctx);
             }
-            AuthManagerEvent::AuthComplete => {
-                self.clear_password_form(ctx);
+            AuthManagerEvent::PasswordResetCodeRequested { email } => {
+                if self.password_form_mode == PasswordFormMode::ResetPassword {
+                    // The user asked for the code again.
+                    self.password_form_status = PasswordFormStatus::Notice(
+                        i18n::tr("If this address has an account, a new code is on its way.")
+                            .to_owned(),
+                    );
+                    self.set_password_form_editable(true, ctx);
+                    self.focus_first_field(ctx);
+                } else {
+                    self.code_email = email.clone();
+                    self.show_password_form(PasswordFormMode::ResetPassword, ctx);
+                }
             }
-            AuthManagerEvent::AuthFailed(_)
+            AuthManagerEvent::AuthComplete
+            | AuthManagerEvent::AuthFailed(_)
             | AuthManagerEvent::CreateAnonymousUserFailed
             | AuthManagerEvent::SkippedLogin
             | AuthManagerEvent::NeedsReauth
             | AuthManagerEvent::AttemptedLoginGatedFeature { .. }
-            | AuthManagerEvent::LoginOverrideDetected(_) => return,
+            | AuthManagerEvent::LoginOverrideDetected(_)
+            | AuthManagerEvent::AccountUpdated(_)
+            | AuthManagerEvent::AccountUpdateFailed { .. } => return,
         }
         ctx.notify();
     }
 
     fn clear_password_form(&mut self, ctx: &mut ViewContext<Self>) {
         self.password_form_status = PasswordFormStatus::Idle;
+        self.code_email.clear();
         self.set_password_form_editable(true, ctx);
-        for input in [&self.email_input, &self.password_input] {
-            input.update(ctx, |editor, ctx| editor.clear_buffer(ctx));
+        for input in self.all_inputs() {
+            input.update(ctx, |editor, ctx| {
+                editor.clear_buffer_and_reset_undo_stack(ctx)
+            });
         }
     }
 
     pub fn reset_login_screen(&mut self, ctx: &mut ViewContext<Self>) {
+        if self.password_form_mode == PasswordFormMode::ResetPassword {
+            AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| {
+                auth_manager.cancel_password_reset(ctx);
+            });
+            self.password_form_mode = PasswordFormMode::SignIn;
+        }
         self.clear_password_form(ctx);
         self.auth_step = AuthStep::SelectAuthPathway;
         self.loginless_step = LoginlessStep::Start;
@@ -791,9 +1019,14 @@ impl AuthViewBody {
             .with_margin_bottom(AUTH_MODAL_GAP)
             .finish();
 
-        let header_text = match self.password_form_mode {
+        let mode = self.password_form_mode;
+        let header_text = match mode {
             PasswordFormMode::SignIn => "Sign in to your account",
             PasswordFormMode::SignUp => "Create an account",
+            PasswordFormMode::ConfirmSignUp => "Confirm your email address",
+            PasswordFormMode::ForgotPassword | PasswordFormMode::ResetPassword => {
+                "Reset your password"
+            }
         };
         let header = Container::new(
             ui_builder
@@ -811,23 +1044,44 @@ impl AuthViewBody {
         .with_margin_bottom(AUTH_MODAL_GAP)
         .finish();
 
-        let mut contents = vec![
-            logo,
-            header,
-            self.render_form_input(&self.email_input, appearance),
-            self.render_form_input(&self.password_input, appearance),
-        ];
+        let mut contents = vec![logo, header];
+
+        // What the step is about, for the steps that need explaining.
+        let explanation = match mode {
+            PasswordFormMode::SignIn | PasswordFormMode::SignUp => None,
+            PasswordFormMode::ConfirmSignUp => Some(i18n::tr!(
+                "We emailed a code to {email}. Enter it to finish creating your account. If the email has a link instead of a code, open the link, then sign in. If you already have an account with this address, sign in instead.",
+                email = self.code_email
+            )),
+            PasswordFormMode::ForgotPassword => Some(
+                i18n::tr("Enter your account's email address and we'll send you a code to reset your password.")
+                    .to_owned(),
+            ),
+            // Worded the same whether or not the address has an account.
+            PasswordFormMode::ResetPassword => Some(i18n::tr!(
+                "If {email} has an account, we emailed it a code. Enter the code and choose a new password.",
+                email = self.code_email
+            )),
+        };
+        if let Some(explanation) = explanation {
+            contents.push(
+                Container::new(ui_builder.paragraph(explanation).build().finish())
+                    .with_margin_bottom(AUTH_MODAL_GAP)
+                    .finish(),
+            );
+        }
+
+        for field in mode.fields() {
+            contents.push(self.render_form_input(self.input(*field), appearance));
+        }
 
         let status = match &self.password_form_status {
             PasswordFormStatus::Idle | PasswordFormStatus::Submitting => None,
             PasswordFormStatus::Failed(message) => {
                 Some((message.clone(), appearance.theme().ui_error_color()))
             }
-            PasswordFormStatus::ConfirmationSent(email) => Some((
-                i18n::tr!(
-                    "We sent a confirmation link to {email}. Open it, then sign in here.",
-                    email = email
-                ),
+            PasswordFormStatus::Notice(message) => Some((
+                message.clone(),
                 appearance.theme().active_ui_text_color().into(),
             )),
         };
@@ -849,11 +1103,20 @@ impl AuthViewBody {
         }
 
         let is_submitting = matches!(self.password_form_status, PasswordFormStatus::Submitting);
-        let submit_label = match (self.password_form_mode, is_submitting) {
+        let submit_label = match (mode, is_submitting) {
             (PasswordFormMode::SignIn, false) => "Sign in",
             (PasswordFormMode::SignIn, true) => "Signing in…",
             (PasswordFormMode::SignUp, false) => "Sign up",
             (PasswordFormMode::SignUp, true) => "Creating account…",
+            (PasswordFormMode::ConfirmSignUp, false) => "Confirm",
+            (PasswordFormMode::ForgotPassword, false) => "Send code",
+            (PasswordFormMode::ResetPassword, false) => "Reset password",
+            (
+                PasswordFormMode::ConfirmSignUp
+                | PasswordFormMode::ForgotPassword
+                | PasswordFormMode::ResetPassword,
+                true,
+            ) => "Please wait…",
         };
         let (button_color, button_variant) = action_button_color_and_variant(appearance);
         let button_styles = UiComponentStyles {
@@ -895,42 +1158,80 @@ impl AuthViewBody {
                 .finish(),
         );
 
-        let (switch_prompt, switch_link) = match self.password_form_mode {
-            PasswordFormMode::SignIn => ("Don't have an account? ", "Sign up"),
-            PasswordFormMode::SignUp => ("Already have an account? ", "Sign in"),
-        };
-        contents.push(
-            Container::new(
-                Flex::row()
-                    .with_child(
-                        ui_builder
-                            .span(i18n::tr(switch_prompt).to_owned())
-                            .build()
-                            .finish(),
+        let link =
+            |label: &'static str, action: AuthViewBodyAction, mouse_state: &MouseStateHandle| {
+                ui_builder
+                    .link(
+                        i18n::tr(label).to_owned(),
+                        None,
+                        Some(Box::new(move |ctx| ctx.dispatch_typed_action(action))),
+                        mouse_state.clone(),
                     )
-                    .with_child(
-                        ui_builder
-                            .link(
-                                i18n::tr(switch_link).to_owned(),
-                                None,
-                                Some(Box::new(|ctx| {
-                                    ctx.dispatch_typed_action(
-                                        AuthViewBodyAction::SwitchPasswordFormMode,
-                                    );
-                                })),
-                                self.mouse_state_handles
-                                    .switch_password_form_mode_mouse_state_handle
-                                    .clone(),
-                            )
-                            .soft_wrap(false)
-                            .build()
-                            .finish(),
-                    )
-                    .finish(),
+                    .soft_wrap(false)
+                    .build()
+                    .finish()
+            };
+        let handles = &self.mouse_state_handles;
+        let back_to_sign_in = || {
+            link(
+                "Back to sign in",
+                AuthViewBodyAction::BackToSignIn,
+                &handles.back_to_sign_in_mouse_state_handle,
             )
-            .with_margin_top(AUTH_MODAL_GAP)
-            .finish(),
-        );
+        };
+        let resend_code = || {
+            link(
+                "Resend code",
+                AuthViewBodyAction::ResendCode,
+                &handles.resend_code_mouse_state_handle,
+            )
+        };
+        let switch_mode = |prompt: &'static str, label: &'static str| {
+            Flex::row()
+                .with_child(
+                    ui_builder
+                        .span(i18n::tr(prompt).to_owned())
+                        .build()
+                        .finish(),
+                )
+                .with_child(link(
+                    label,
+                    AuthViewBodyAction::SwitchPasswordFormMode,
+                    &handles.switch_password_form_mode_mouse_state_handle,
+                ))
+                .finish()
+        };
+        // The ways out of the step, one per line.
+        let footer_rows: Vec<Box<dyn Element>> = match mode {
+            PasswordFormMode::SignIn => vec![
+                link(
+                    "Forgot password?",
+                    AuthViewBodyAction::ForgotPassword,
+                    &handles.forgot_password_mouse_state_handle,
+                ),
+                switch_mode("Don't have an account? ", "Sign up"),
+            ],
+            PasswordFormMode::SignUp => vec![switch_mode("Already have an account? ", "Sign in")],
+            PasswordFormMode::ConfirmSignUp | PasswordFormMode::ResetPassword => {
+                vec![resend_code(), back_to_sign_in()]
+            }
+            PasswordFormMode::ForgotPassword => vec![
+                link(
+                    "I already have a code",
+                    AuthViewBodyAction::EnterResetCode,
+                    &handles.enter_reset_code_mouse_state_handle,
+                ),
+                back_to_sign_in(),
+            ],
+        };
+        for (index, row) in footer_rows.into_iter().enumerate() {
+            let margin_top = if index == 0 { AUTH_MODAL_GAP } else { 8. };
+            contents.push(
+                Container::new(Flex::row().with_child(row).finish())
+                    .with_margin_top(margin_top)
+                    .finish(),
+            );
+        }
 
         // The full-screen variant has no close button, so keep the way to continue
         // without an account reachable from the form.
@@ -1002,9 +1303,31 @@ impl TypedActionView for AuthViewBody {
             AuthViewBodyAction::SwitchPasswordFormMode => {
                 let mode = match self.password_form_mode {
                     PasswordFormMode::SignIn => PasswordFormMode::SignUp,
-                    PasswordFormMode::SignUp => PasswordFormMode::SignIn,
+                    PasswordFormMode::SignUp
+                    | PasswordFormMode::ConfirmSignUp
+                    | PasswordFormMode::ForgotPassword
+                    | PasswordFormMode::ResetPassword => PasswordFormMode::SignIn,
                 };
                 self.show_password_form(mode, ctx);
+            }
+            AuthViewBodyAction::ForgotPassword => {
+                self.show_password_form(PasswordFormMode::ForgotPassword, ctx);
+            }
+            AuthViewBodyAction::EnterResetCode => {
+                let email = self.email_input.as_ref(ctx).buffer_text(ctx);
+                let email = email.trim();
+                if email.is_empty() {
+                    self.fail_password_form("Enter your email address.", ctx);
+                } else {
+                    self.code_email = email.to_owned();
+                    self.show_password_form(PasswordFormMode::ResetPassword, ctx);
+                }
+            }
+            AuthViewBodyAction::ResendCode => {
+                self.resend_code(ctx);
+            }
+            AuthViewBodyAction::BackToSignIn => {
+                self.show_password_form(PasswordFormMode::SignIn, ctx);
             }
             AuthViewBodyAction::ShowOverlay(overlay) => {
                 if let AuthViewOverlay::PrivacySettings = overlay {
@@ -1055,7 +1378,7 @@ impl View for AuthViewBody {
     fn accessibility_contents(&self, _: &AppContext) -> Option<AccessibilityContent> {
         Some(AccessibilityContent::new(
             "Welcome to Warp!",
-            "Press enter to open your browser to Sign Up or Sign In.",
+            "Press enter to sign up or sign in with your email address and password.",
             WarpA11yRole::HelpRole,
         ))
     }
@@ -1063,7 +1386,7 @@ impl View for AuthViewBody {
     fn on_focus(&mut self, focus_ctx: &FocusContext, ctx: &mut ViewContext<Self>) {
         if focus_ctx.is_self_focused() {
             if matches!(self.auth_step, AuthStep::EmailPassword) {
-                ctx.focus(&self.email_input);
+                self.focus_first_field(ctx);
             }
             ctx.notify();
         }
@@ -1145,3 +1468,7 @@ impl View for AuthViewBody {
         stack.finish()
     }
 }
+
+#[cfg(test)]
+#[path = "auth_view_body_tests.rs"]
+mod tests;

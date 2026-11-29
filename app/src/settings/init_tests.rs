@@ -671,3 +671,74 @@ fn test_preferences_store_with_removed_ai_keys_still_loads() {
         });
     });
 }
+
+/// A settings file written by a build that could sync settings through Warp's servers may
+/// have sync turned on. This build has nothing to sync with: the file must load, and sync
+/// must end up off and stay off.
+#[test]
+fn test_settings_file_with_settings_sync_enabled_loads_with_sync_off() {
+    use settings::ToggleableSetting as _;
+
+    use crate::settings::cloud_preferences::keep_settings_sync_off;
+    use crate::settings::CloudPreferencesSettings;
+
+    warpui::App::test((), |mut app| async move {
+        let _guard = FeatureFlag::SettingsFile.override_enabled(true);
+
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("settings.toml");
+        std::fs::write(
+            &file_path,
+            "[account]\nis_settings_sync_enabled = true\n\n[appearance.text]\nfont_size = 15.0\n",
+        )
+        .unwrap();
+        let (preferences, parse_error) =
+            user_preferences::toml_backed::TomlBackedUserPreferences::new(file_path.clone());
+        assert!(
+            parse_error.is_none(),
+            "settings file should parse: {parse_error:?}"
+        );
+
+        app.update(|ctx| {
+            ctx.add_singleton_model(move |_| PublicPreferences::new(Box::new(preferences)));
+            ctx.add_singleton_model(|_| {
+                PrivatePreferences::new(
+                    Box::<user_preferences::in_memory::InMemoryPreferences>::default(),
+                )
+            });
+            ctx.add_singleton_model(|_| SettingsManager::default());
+            FontSettings::register(ctx);
+            CloudPreferencesSettings::register(ctx);
+        });
+
+        let sync_enabled = |app: &warpui::App| {
+            app.read(|ctx| {
+                *CloudPreferencesSettings::as_ref(ctx)
+                    .settings_sync_enabled
+                    .value()
+            })
+        };
+        // The file's value is read as it is, and the settings next to it too.
+        assert!(sync_enabled(&app));
+        app.read(|ctx| {
+            assert_eq!(
+                SettingsManager::as_ref(ctx).validate_all_public_settings(ctx),
+                Vec::<String>::new()
+            );
+        });
+
+        app.update(keep_settings_sync_off);
+        assert!(!sync_enabled(&app));
+
+        // Nothing can turn it back on, be it leftover code or an edit of the file.
+        app.update(|ctx| {
+            CloudPreferencesSettings::handle(ctx).update(ctx, |settings, ctx| {
+                settings
+                    .settings_sync_enabled
+                    .toggle_and_save_value(ctx)
+                    .unwrap();
+            });
+        });
+        assert!(!sync_enabled(&app));
+    });
+}

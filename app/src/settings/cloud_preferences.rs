@@ -1,13 +1,16 @@
 pub use cloud_object_models::{CloudPreference, CloudPreferenceModel, Platform, Preference};
 use settings::macros::define_settings_group;
-use settings::{RespectUserSyncSetting, SupportedPlatforms, SyncToCloud};
+use settings::{RespectUserSyncSetting, Setting as _, SupportedPlatforms, SyncToCloud};
+use warpui::{AppContext, SingletonEntity as _};
 
 use crate::cloud_object::model::generic_string_model::StringModel;
 use crate::cloud_object::model::json_model::JsonModel;
 use crate::cloud_object::{
     GenericStringObjectFormat, GenericStringObjectUniqueKey, JsonObjectType, Revision, UniquePer,
 };
+use crate::report_if_error;
 use crate::server::sync_queue::QueueItem;
+
 define_settings_group!(CloudPreferencesSettings, settings: [
    settings_sync_enabled: IsSettingsSyncEnabled {
        type: bool,
@@ -19,6 +22,27 @@ define_settings_group!(CloudPreferencesSettings, settings: [
        description: "Whether settings are synced across devices via the cloud.",
    },
 ]);
+
+/// Makes sure settings sync is off and stays off.
+///
+/// Settings were synced through Warp's servers, which this build has no account on, so there
+/// is nothing to sync with and no way to turn it on. The setting is still defined, so that a
+/// settings file written by a build that had it turned on loads without complaint; whenever
+/// it is found on, at startup or after the file is edited, it is turned back off.
+pub fn keep_settings_sync_off(ctx: &mut AppContext) {
+    fn turn_off(ctx: &mut AppContext) {
+        CloudPreferencesSettings::handle(ctx).update(ctx, |settings, ctx| {
+            if *settings.settings_sync_enabled.value() {
+                report_if_error!(settings.settings_sync_enabled.set_value(false, ctx));
+            }
+        });
+    }
+
+    turn_off(ctx);
+    ctx.subscribe_to_model(&CloudPreferencesSettings::handle(ctx), |_, _, ctx| {
+        turn_off(ctx);
+    });
+}
 
 /// Defines a based model for syncing cloud preferences.
 impl StringModel for Preference {
