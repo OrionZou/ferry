@@ -6,6 +6,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use settings::macros::{define_settings_group, maybe_define_setting, register_settings_events};
 use settings::{RespectUserSyncSetting, Setting, SupportedPlatforms, SyncToCloud};
+use warp_core::channel::ChannelState;
 use warp_core::report_if_error;
 use warp_graphql::mutations::update_user_settings::UpdateUserSettingsInput;
 use warpui::{AppContext, Entity, ModelContext, SingletonEntity, UpdateModel};
@@ -190,8 +191,11 @@ impl PrivacySettingsSnapshot {
         self.is_telemetry_force_enabled
     }
 
+    /// Builds without a telemetry config (such as this open-source channel) have nowhere to send
+    /// events, so telemetry is off for them whatever the user's settings say.
     pub fn should_disable_telemetry(&self) -> bool {
-        !self.is_telemetry_enabled && !self.is_telemetry_force_enabled
+        !ChannelState::is_telemetry_available()
+            || (!self.is_telemetry_enabled && !self.is_telemetry_force_enabled)
     }
 
     pub fn should_collect_ugc_telemetry(&self) -> bool {

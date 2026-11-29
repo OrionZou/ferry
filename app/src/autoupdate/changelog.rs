@@ -23,6 +23,13 @@ pub async fn get_current_changelog(server_api: Arc<ServerApi>) -> Result<Option<
 
     let channel = ChannelState::channel();
 
+    // Integration tests and the open-source build don't ship release notes, so there is nothing
+    // to fetch.
+    match channel {
+        Channel::Oss | Channel::Integration => return Ok(None),
+        Channel::Stable | Channel::Preview | Channel::Dev | Channel::Local => {}
+    }
+
     if should_fetch_changelog_json(channel) {
         log::info!("Attempting to fetch changelog.json");
         match fetch_current_changelog(server_api.http_client(), rand.as_str()).await {

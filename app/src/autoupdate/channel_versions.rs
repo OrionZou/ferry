@@ -26,6 +26,15 @@ pub async fn fetch_channel_versions(
             .context("Failed to parse channel versions JSON");
     }
 
+    // Channels that don't ship release artifacts have no versions to look up, so don't ask
+    // Warp's servers (or the GCP fallback) about them.
+    match ChannelState::channel() {
+        Channel::Oss | Channel::Integration => {
+            anyhow::bail!("This build doesn't check Warp's servers for new versions")
+        }
+        Channel::Stable | Channel::Preview | Channel::Dev | Channel::Local => {}
+    }
+
     let channel_versions = server_api
         .fetch_channel_versions(include_changelogs, is_daily)
         .await
