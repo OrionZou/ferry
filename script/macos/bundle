@@ -24,6 +24,16 @@
 #
 # Once the stapling is done, the app can be shared.
 #
+# Builds without an Apple Developer ID certificate (e.g. the OSS channel built
+# by someone other than Warp) should pass `--adhoc` (alias: `--no-sign`). This
+# skips steps 2, 5 and 7 entirely (no keychain, no certificate, no
+# notarization credentials are read), ad-hoc signs the app with
+# `codesign --force --deep -s -`, and builds an unsigned DMG without running
+# the Finder AppleScript that create-dmg normally uses for layout (so it works
+# over SSH and never triggers an Automation permission prompt). Gatekeeper
+# will treat the result as coming from an unidentified developer. See
+# script/macos/README-packaging.md.
+#
 # Three passwords are read from GCP Secret Manager (or from env if --read-passwords-from-env is set) if you are codesigning.
 # 1) WARP_NOTARIZATION_PASSWORD:  This is an "app-specific password" that
 #    is tied to the zach@warp.dev account.  See https://support.apple.com/en-us/HT204397
@@ -105,6 +115,7 @@ DEBUG=false
 ARTIFACT="app"
 CODESIGN=true
 SELFSIGN=false
+ADHOC_SIGN=false
 OPEN_AFTER_BUNDLE=false
 READ_PASSWORDS_FROM_ENV=false
 
@@ -134,6 +145,15 @@ while (( "$#" )); do
       echo "Skipping code signing."
       CODESIGN=false
       SELFSIGN=false
+      shift
+      ;;
+    # No Developer ID certificate available: ad-hoc sign the app
+    # (`codesign -s -`) and skip keychain creation and notarization.
+    --adhoc|--no-sign)
+      echo "Ad-hoc signing; skipping Developer ID signing and notarization."
+      CODESIGN=false
+      SELFSIGN=false
+      ADHOC_SIGN=true
       shift
       ;;
     # Sign with a local Apple Development cert instead of the official Warp cert.
@@ -450,9 +470,45 @@ if [[ "$ARTIFACT" == "app" ]]; then
     </array>" "$BUNDLE_DIR"/$WARP_APP_NAME.app/Contents/Info.plist
   fi
 
-  # Temporary key that ChatGPT Desktop can use to determine if the latest version of Warp supports the ChatGPT integration.
-  # Once support has been rolled out for a sufficient amount of time we (and ChatGPT) can remove this.
-  plutil -insert SUPPORTS_CHAT_GPT_WORK_WITH_APPS -bool true "$BUNDLE_DIR"/$WARP_APP_NAME.app/Contents/Info.plist
+  if [[ $RELEASE_CHANNEL = "oss" ]]; then
+    OSS_PLIST="$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/Info.plist"
+    # The OSS build has no AI features, so it does not advertise the ChatGPT
+    # integration key below.
+    #
+    # cargo-bundle copies the `copyright` from app/Cargo.toml, which names
+    # Warp's company; this community build is not an official Warp product.
+    plutil -replace NSHumanReadableCopyright -string \
+      "Community build of the open-source Warp terminal (AGPL-3.0/MIT). Not an official Warp product." \
+      "$OSS_PLIST"
+    # Without an official release tag, version the bundle as
+    # <crate version>.<commit count> and record the commit it was built from.
+    # (CFBundleVersion must be period-separated integers.)
+    OSS_BASE_VERSION="$(plutil -extract CFBundleShortVersionString raw "$OSS_PLIST")"
+    OSS_GIT_SHA="$(git -C "$WORKSPACE_ROOT_DIR" rev-parse --short=8 HEAD 2>/dev/null || echo unknown)"
+    OSS_GIT_COUNT="$(git -C "$WORKSPACE_ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo 0)"
+    if [[ -z "$GIT_RELEASE_TAG" ]]; then
+      plutil -replace CFBundleVersion -string "$OSS_BASE_VERSION.$OSS_GIT_COUNT" "$OSS_PLIST"
+    fi
+    plutil -replace GitCommit -string "$OSS_GIT_SHA" "$OSS_PLIST"
+    # Programs run in the terminal are attributed to this app by TCC. Besides
+    # the descriptions added by script/update_plist, describe the protected
+    # folders, Bluetooth and the local network so those prompts carry an
+    # explanation (TCC terminates apps that touch Bluetooth without one).
+    for OSS_USAGE in \
+      "NSDesktopFolderUsageDescription|A program in $WARP_APP_NAME wants to access files in your Desktop folder." \
+      "NSDocumentsFolderUsageDescription|A program in $WARP_APP_NAME wants to access files in your Documents folder." \
+      "NSDownloadsFolderUsageDescription|A program in $WARP_APP_NAME wants to access files in your Downloads folder." \
+      "NSRemovableVolumesUsageDescription|A program in $WARP_APP_NAME wants to access files on a removable volume." \
+      "NSNetworkVolumesUsageDescription|A program in $WARP_APP_NAME wants to access files on a network volume." \
+      "NSBluetoothAlwaysUsageDescription|A program in $WARP_APP_NAME wants to use Bluetooth." \
+      "NSLocalNetworkUsageDescription|A program in $WARP_APP_NAME wants to connect to devices on your local network."; do
+      plutil -replace "${OSS_USAGE%%|*}" -string "${OSS_USAGE#*|}" "$OSS_PLIST"
+    done
+  else
+    # Temporary key that ChatGPT Desktop can use to determine if the latest version of Warp supports the ChatGPT integration.
+    # Once support has been rolled out for a sufficient amount of time we (and ChatGPT) can remove this.
+    plutil -insert SUPPORTS_CHAT_GPT_WORK_WITH_APPS -bool true "$BUNDLE_DIR"/$WARP_APP_NAME.app/Contents/Info.plist
+  fi
 
   # Add LSBackgroundOnly key and set it to false since we need a UI app
   plutil -insert LSBackgroundOnly -bool false "$BUNDLE_DIR"/$WARP_APP_NAME.app/Contents/Info.plist
@@ -569,6 +625,25 @@ EOF
       "../../MacOS/$WARP_BIN"
   fi
 
+  # The OSS channel must not ship crash reporting or auto-update machinery.
+  if [[ $RELEASE_CHANNEL = "oss" ]]; then
+    OSS_FORBIDDEN_FEATURES_RE=",(cocoa_sentry|crash_reporting|autoupdate),"
+    if [[ ",$FEATURES," =~ $OSS_FORBIDDEN_FEATURES_RE ]]; then
+      echo "Error: OSS bundle must not enable crash_reporting/cocoa_sentry/autoupdate (features: $FEATURES)" >&2
+      exit 1
+    fi
+    FRAMEWORKS_DIR="$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/Frameworks"
+    if [[ -d "$FRAMEWORKS_DIR" ]]; then
+      for fw in "$FRAMEWORKS_DIR"/Sentry*.framework "$FRAMEWORKS_DIR"/Sparkle*.framework; do
+        if [[ -e "$fw" ]]; then
+          echo "Removing $fw from the OSS bundle"
+          rm -rf "$fw"
+        fi
+      done
+      rmdir "$FRAMEWORKS_DIR" 2>/dev/null || true
+    fi
+  fi
+
   # Store the built artifact locations for GitHub Actions outputs.
   BINARY_PATH="target/$DEFAULT_TARGET/$TARGET_PROFILE_DIR/$WARP_BIN"
   DMG_PATH="$OUT_DIR/$FINAL_DMG_NAME"
@@ -636,7 +711,10 @@ fi
 ## Step 2: Create code-signing keychain ##
 ##########################################
 
-if [[ $READ_PASSWORDS_FROM_ENV != true ]]; then
+if [[ $ADHOC_SIGN = true ]]; then
+  echo "Skipping Developer ID keychain setup (ad-hoc signing)."
+  CODESIGN=false
+elif [[ $READ_PASSWORDS_FROM_ENV != true ]]; then
   echo "Skipping code-signing because passwords are not available in environment."
   CODESIGN=false
 fi
@@ -682,7 +760,16 @@ fi
 ## Step 3: Codesign the app ##
 ##############################
 
-if [[ $SELFSIGN = true ]]; then
+if [[ $ADHOC_SIGN = true ]]; then
+  if [[ "$ARTIFACT" == app ]]; then
+    echo "Ad-hoc signing $BUNDLE_DIR/$WARP_APP_NAME.app..."
+    codesign --force --deep -s - "$BUNDLE_DIR/$WARP_APP_NAME.app"
+    codesign --verify --deep --strict --verbose=2 "$BUNDLE_DIR/$WARP_APP_NAME.app"
+  elif [[ "$ARTIFACT" == cli || "$ARTIFACT" == warpctrl ]]; then
+    echo "Ad-hoc signing $OUT_DIR/$WARP_BIN..."
+    codesign --force -s - "$OUT_DIR/$WARP_BIN"
+  fi
+elif [[ $SELFSIGN = true ]]; then
   SIGNING_CERT="$(security find-identity -p codesigning -v | grep "Apple Development" | awk '{print $2}' | head -1)"
   if [[ -z "$SIGNING_CERT" ]]; then
     echo "No Apple Development cert found, falling back to ad-hoc signing."
@@ -734,7 +821,7 @@ if [[ "$ARTIFACT" = app ]]; then
     local source_folder="$1"
 
     local args=(
-      --volname Warp
+      --volname "$DMG_VOLNAME"
       # For --no-internet-enable, see https://github.com/create-dmg/create-dmg/issues/179
       --no-internet-enable
       --background app/assets/resources/mac/warp_install_image.png
@@ -753,7 +840,10 @@ if [[ "$ARTIFACT" = app ]]; then
 
     # Skip running an AppleScript to format the DMG contents if running in Namespace - this consistently times out.
     # See https://github.com/create-dmg/create-dmg/issues/72
-    if [[ "${RUNNER_NAME:-}" == nsc-* ]]; then
+    # Also skip it for ad-hoc builds: driving Finder needs an Automation
+    # permission that a non-interactive (e.g. SSH) session cannot grant, and
+    # create-dmg would hang waiting for the prompt.
+    if [[ "${RUNNER_NAME:-}" == nsc-* || $ADHOC_SIGN = true ]]; then
       args+=(--skip-jenkins)
     fi
 
@@ -762,9 +852,26 @@ if [[ "$ARTIFACT" = app ]]; then
     create-dmg "${args[@]}"
   }
 
+  # The OSS volume is named after the app rather than "Warp".
+  if [[ $RELEASE_CHANNEL = "oss" ]]; then
+    DMG_VOLNAME="$WARP_APP_NAME"
+  else
+    DMG_VOLNAME="Warp"
+  fi
+
   # If we're codesigning, stage the signed app and use that to create the DMG.
-  # Otherwise, create a DMG from the bundle dir directly.
-  if [[ $CODESIGN = true ]]; then
+  # For ad-hoc builds, stage only the app so the DMG doesn't pick up other
+  # files from the bundle dir. Otherwise, create a DMG from the bundle dir directly.
+  if [[ $ADHOC_SIGN = true ]]; then
+    DMG_STAGING_DIR="$BUNDLE_DIR/dmg-staging/$WARP_BIN"
+    rm -rf "$DMG_STAGING_DIR"
+    mkdir -p "$DMG_STAGING_DIR" "$DMG_DIR"
+    cleanup_dmg_files "$DMG_DIR"
+    cp -R "$BUNDLE_DIR/$WARP_APP_NAME.app" "$DMG_STAGING_DIR"
+
+    create_warp_dmg "$DMG_STAGING_DIR"
+    rm -rf "$DMG_STAGING_DIR"
+  elif [[ $CODESIGN = true ]]; then
     if test -d "$DMG_DIR"; then
       echo "Clearing old dmg directory $DMG_DIR"
       rm -r "$DMG_DIR"

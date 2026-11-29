@@ -1,14 +1,18 @@
-Package: warp-terminal@@CHANNEL_SUFFIX@@
+Package: @@PACKAGE_NAME@@
 Version: @@VERSION@@
-Section: devel
-Depends: fontconfig, libegl1, libwayland-client0, libwayland-egl1, libx11-6, libxcb1, libxcursor1, libxi6, libxkbcommon-x11-0, zlib1g
-Recommends: libgl1-mesa-dri, yaru-icon-theme | adwaita-icon-theme-full
+Section: x11
+Depends: @@DEPENDS@@
+Recommends: @@RECOMMENDS@@
+Suggests: gnome-keyring | kwalletmanager
 Priority: optional
 Architecture: @@ARCH@@
-Maintainer: Warp Linux Maintainers <linux-maintainers@warp.dev>
-Homepage: https://warp.dev/
-Description: Warp, the Rust-based terminal for developers and teams
- Warp is a modern, Rust-based terminal with AI built in so teams can
- build great software, faster. Bringing collaboration to the command line,
- Warp lets teams save and share commands for streamlined onboarding and
- incident response.
+Installed-Size: @@INSTALLED_SIZE@@
+Maintainer: @@MAINTAINER@@
+Homepage: @@HOMEPAGE@@
+Description: Slimmed community build of the Warp terminal
+ An unofficial, slimmed-down build of the open-source Warp terminal. It is not
+ made, endorsed or supported by Warp (Denver Technologies, Inc.).
+ .
+ This build has no AI features, no crash reporting or telemetry and no
+ auto-updater, and it never contacts Warp's servers. Accounts and terminal
+ session sharing use the maintainer's own backend.

@@ -1,4 +1,8 @@
-use super::{Error, SecureStorage};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::{run_with_timeout, Error, SecureStorage};
 
 #[test]
 fn test_encrypt_decrypt_returns_same_value() {
@@ -76,4 +80,26 @@ fn default_fallback_does_not_create_missing_directory() {
 
     assert!(storage.write_fallback_value("key", "value").is_err());
     assert!(!fallback_dir.exists());
+}
+
+#[test]
+fn run_with_timeout_returns_result_of_fast_function() {
+    let result = run_with_timeout(Duration::from_secs(5), || 42);
+    assert_eq!(result, Some(42));
+}
+
+#[test]
+fn run_with_timeout_gives_up_on_slow_function() {
+    let finished = Arc::new(AtomicBool::new(false));
+    let result = run_with_timeout(Duration::from_millis(50), {
+        let finished = finished.clone();
+        move || {
+            std::thread::sleep(Duration::from_secs(5));
+            finished.store(true, Ordering::SeqCst);
+            42
+        }
+    });
+    assert_eq!(result, None);
+    // We must not have waited for the slow function to finish.
+    assert!(!finished.load(Ordering::SeqCst));
 }

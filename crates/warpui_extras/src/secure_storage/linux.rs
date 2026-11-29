@@ -6,6 +6,9 @@ use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::PathBuf;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use anyhow::{anyhow, Context};
 use rand::RngCore;
@@ -14,6 +17,38 @@ use secret_service::blocking::{Item, SecretService};
 use secret_service::EncryptionType;
 
 use super::Error;
+
+/// How long to wait for the Secret Service to answer before giving up on it.
+///
+/// When the session bus advertises an activatable `org.freedesktop.secrets`
+/// service that never claims its name (for example a keyring daemon that
+/// attaches to a different session), the first call only fails once a D-Bus
+/// timeout expires: the 25 second method-call timeout or dbus-daemon's
+/// `service_start_timeout` (two minutes by default). Secure storage is read on
+/// the main thread at startup, so without a bound the app would hang for that
+/// long before showing a window.
+const SECRET_SERVICE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Runs `func` on a helper thread and returns its result, or `None` if it did
+/// not finish within `timeout`. On timeout the helper thread is left to finish
+/// (and drop its result) on its own.
+fn run_with_timeout<T: Send + 'static>(
+    timeout: Duration,
+    func: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let spawned = thread::Builder::new()
+        .name("secret-service-connect".to_owned())
+        .spawn(move || {
+            // The receiver may be gone if we timed out; that's fine.
+            let _ = sender.send(func());
+        });
+    if let Err(err) = spawned {
+        log::error!("Failed to spawn Secret Service connection thread: {err:#}");
+        return None;
+    }
+    receiver.recv_timeout(timeout).ok()
+}
 
 /// Implementation of the SecureStorage service using the Secret Service API.
 pub struct SecureStorage {
@@ -70,11 +105,22 @@ impl SecureStorage {
     /// return the error on an initialization failure.
     fn collection(&self) -> Result<&secret_service::blocking::Collection<'_>, Error> {
         self.collection
-            .get_or_init(|| match Collection::open_default_collection() {
-                Ok(collection) => Some(collection),
-                Err(err) => {
-                    log::error!("Failed to acquire default Secret Service collection: {err:#}");
-                    None
+            .get_or_init(|| {
+                match run_with_timeout(SECRET_SERVICE_CONNECT_TIMEOUT, || {
+                    Collection::open_default_collection()
+                }) {
+                    Some(Ok(collection)) => Some(collection),
+                    Some(Err(err)) => {
+                        log::error!("Failed to acquire default Secret Service collection: {err:#}");
+                        None
+                    }
+                    None => {
+                        log::error!(
+                            "Timed out after {SECRET_SERVICE_CONNECT_TIMEOUT:?} waiting for the \
+                             Secret Service; continuing without it"
+                        );
+                        None
+                    }
                 }
             })
             .as_ref()

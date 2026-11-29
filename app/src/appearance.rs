@@ -188,12 +188,21 @@ impl AppearanceManager {
                 // Reset to nil to use the bundle's default icon.
                 // SAFETY: `setApplicationIconImage:` accepts `nil` to restore the bundled icon.
                 unsafe { ns_app.setApplicationIconImage(None) };
-                workspace.setIcon_forFile_options(
-                    None,
-                    &bundle_path,
-                    NSWorkspaceIconCreationOptions::empty(),
-                );
-                workspace.noteFileSystemChanged_(&bundle_path);
+                // Only clear a custom Finder icon if one was set (it lives in an `Icon\r`
+                // file inside the bundle). Writing to the bundle when there is nothing to
+                // clear is a no-op, but for apps without a Developer ID team (e.g. ad-hoc
+                // signed builds) macOS blocks the write on an "App Management" permission
+                // prompt, which stalls startup on the main thread.
+                let custom_icon_path =
+                    std::path::Path::new(&bundle_path.to_string()).join("Icon\r");
+                if custom_icon_path.exists() {
+                    workspace.setIcon_forFile_options(
+                        None,
+                        &bundle_path,
+                        NSWorkspaceIconCreationOptions::empty(),
+                    );
+                    workspace.noteFileSystemChanged_(&bundle_path);
+                }
                 return;
             }
 

@@ -70,8 +70,10 @@ tar cvf "$PKGDIR/data.tar" -C "$PKGDIR/stage" .
 # Move the Arch-specific package metadata into the package directory.
 VERSION="$GIT_RELEASE_TAG"
 RELEASE=1
+# The /usr/bin launcher name must match Exec= in the channel's desktop file.
+LAUNCHER_NAME="${LAUNCHER_NAME:-$PACKAGE_NAME}"
 sed \
-    "s#@@CHANNEL_SUFFIX@@#$CHANNEL_SUFFIX#g; s#@@VERSION@@#$VERSION#g; s#@@RELEASE@@#$RELEASE#g; s#@@ARCH@@#$ARCH#g; s#@@OUTDIR@@#$OUT_DIR#g; s#@@BINARY_NAME@@#$BINARY_NAME#g" \
+    "s#@@CHANNEL_SUFFIX@@#$CHANNEL_SUFFIX#g; s#@@VERSION@@#$VERSION#g; s#@@RELEASE@@#$RELEASE#g; s#@@ARCH@@#$ARCH#g; s#@@OUTDIR@@#$OUT_DIR#g; s#@@BINARY_NAME@@#$BINARY_NAME#g; s#@@LAUNCHER_NAME@@#$LAUNCHER_NAME#g" \
     < "$WORKSPACE_ROOT_DIR/resources/linux/arch/$ARTIFACT/PKGBUILD.template" \
     > "$PKGDIR/PKGBUILD"
 

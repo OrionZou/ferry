@@ -13,6 +13,8 @@
 #   - BINARY_NAME: The name that the compiled executable should have on the target machine.
 #   - APPIMAGE_NAME: The name of the AppImage file to produce.
 
+set -e
+
 STAGE_DIR="$DIST_DIR/appimagepkg"
 APP_DIR="$DIST_DIR/AppDir"
 
@@ -22,7 +24,9 @@ if [ "$ARTIFACT" = "cli" ]; then
 else
   CHANNEL_SUFFIX="${BINARY_NAME#warp}"
 fi
-PACKAGE_NAME="warp-terminal$CHANNEL_SUFFIX"
+# PACKAGE_NAME and INSTALL_DIR may be provided by the bundle script (the oss
+# channel ships as `warp-slim` under /opt/warp-slim).
+PACKAGE_NAME="${PACKAGE_NAME:-warp-terminal$CHANNEL_SUFFIX}"
 
 
 # Adding NO_STRIP to stop linuxdeploy from attempting to strip symbols
@@ -52,12 +56,12 @@ mkdir -p "$STAGE_DIR"
 
 # Populate the directory with the package contents, in the appropriate
 # locations.
-OPT_DIR="/opt/warpdotdev/$PACKAGE_NAME"
+OPT_DIR="${INSTALL_DIR:-/opt/warpdotdev/$PACKAGE_NAME}"
 source "$WORKSPACE_ROOT_DIR/script/linux/bundle_install" "$STAGE_DIR"
 
 # Modify the "Exec=" line in the .desktop file to use the name of the installed
 # binary and not our /usr/bin symlink (which doesn't exist in an AppImage).
-sed -i -E 's/Exec=warp-terminal/Exec=warp/' "$STAGE_DIR/usr/share/applications/$BUNDLE_ID.desktop"
+sed -i -E "s/^Exec=[^ ]+/Exec=$BINARY_NAME/" "$STAGE_DIR/usr/share/applications/$BUNDLE_ID.desktop"
 
 # Find all icon files from inside the package staging directory.
 ICON_FILES=( $(find "$STAGE_DIR/usr/share/icons" -name "*.png") )
@@ -65,25 +69,48 @@ ICON_FILES=( $(find "$STAGE_DIR/usr/share/icons" -name "*.png") )
 # Make sure there's no lingering AppDir from a previous execution.
 rm -rf "$APP_DIR"
 
-# Run linuxdeploy to create an appropriately-structured AppDir and turn it into
-# an AppImage, located in OUT_DIR.
+# Run linuxdeploy to create an appropriately-structured AppDir.
 #
 # We use a custom input plugin (bundled-resources) to copy Warp's bundled
 # resources into the AppDir alongside the executable, since linuxdeploy only
 # deploys the binary, desktop file, and icons by default.
 cd "$OUT_DIR"
-echo "Running linuxdeploy to create the AppImage"
+echo "Running linuxdeploy to create the AppDir"
 export WARP_BINARY_NAME="$BINARY_NAME"
 export WARP_PACKAGE_NAME="$PACKAGE_NAME"
+export WARP_INSTALL_DIR="$OPT_DIR"
 export WARP_BUNDLED_RESOURCES_DIR="${STAGE_DIR}${OPT_DIR}/resources"
 export PATH="$WORKSPACE_ROOT_DIR/script/linux:$PATH"
+# Allow the tool AppImages to run on machines without libfuse2.
+export APPIMAGE_EXTRACT_AND_RUN="${APPIMAGE_EXTRACT_AND_RUN:-1}"
+
+# If a pinned appimagetool and static type2 runtime are installed (see
+# script/linux/install_appimagetool), use them to produce an AppImage that
+# doesn't need libfuse2 at runtime (Ubuntu 24.04 doesn't ship it by default).
+# Otherwise fall back to linuxdeploy's own appimage output plugin.
+APPIMAGE_RUNTIME_FILE="${APPIMAGE_RUNTIME_FILE:-$(ls "$HOME"/.local/share/appimage/runtime-*-"$(uname -m)" 2>/dev/null | sort | tail -n 1)}"
+if command -v appimagetool >/dev/null 2>&1 && [ -f "$APPIMAGE_RUNTIME_FILE" ]; then
+  LINUXDEPLOY_OUTPUT=()
+else
+  echo "appimagetool/static runtime not found; using linuxdeploy's appimage plugin (needs libfuse2 at runtime)"
+  LINUXDEPLOY_OUTPUT=(--output appimage)
+fi
+
 linuxdeploy \
   --appdir "$APP_DIR" \
   --executable "${STAGE_DIR}${OPT_DIR}/$BINARY_NAME" \
   --desktop-file "$STAGE_DIR/usr/share/applications/$BUNDLE_ID.desktop" \
   $(for i in "${ICON_FILES[@]}"; do echo "--icon-file $i "; done) \
   --plugin warp \
-  --output appimage
+  "${LINUXDEPLOY_OUTPUT[@]}"
+
+if [ ${#LINUXDEPLOY_OUTPUT[@]} -eq 0 ]; then
+  echo "Running appimagetool with runtime $APPIMAGE_RUNTIME_FILE"
+  # No update information is embedded: this build has no update server.
+  ARCH="$BUILD_ARCH" appimagetool --no-appstream \
+    --runtime-file "$APPIMAGE_RUNTIME_FILE" \
+    "$APP_DIR" "$OUT_DIR/$APPIMAGE_NAME"
+fi
 
 APPIMAGE_PATH="$OUT_DIR/$APPIMAGE_NAME"
 

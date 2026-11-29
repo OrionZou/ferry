@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+#
+# Builds the warp-slim Linux packages (.deb and AppImage, x86_64) from a
+# release build of the OSS channel and copies them to target/packages/.
+#
+# Usage:
+#   script/linux/build_slim_packages [--skip-build]
+#
+# Environment:
+#   CARGO_BUILD_JOBS    Parallel rustc jobs (default: 3; the ThinLTO link of the
+#                       app needs a lot of memory, lower this if rustc is OOM-killed).
+#   PROTOC              Path to protoc (default: ~/.local/protoc/bin/protoc if present).
+#   PACKAGE_VERSION     Override the package version (default: 0.1.0+<git sha>[.dirty]).
+#   PACKAGE_MAINTAINER  Override the Debian Maintainer field (default: git user.name/email).
+#   PACKAGE_HOMEPAGE    Optional Debian Homepage field.
+#
+# Required tools: cargo, fakeroot, dpkg-deb, dpkg-shlibdeps (dpkg-dev),
+# cargo-about, linuxdeploy (script/linux/install_linuxdeploy) and, for an
+# AppImage that doesn't need libfuse2, appimagetool + the static runtime
+# (script/linux/install_appimagetool). See script/linux/README-packaging.md.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WORKSPACE_ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+cd "$WORKSPACE_ROOT_DIR"
+
+BUNDLE_ARGS=()
+SKIP_BUILD=false
+while (( "$#" )); do
+  case "$1" in
+    --skip-build)
+      SKIP_BUILD=true
+      BUNDLE_ARGS+=(--skip-build)
+      shift
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-3}"
+if [[ -z "${PROTOC:-}" && -x "$HOME/.local/protoc/bin/protoc" ]]; then
+  export PROTOC="$HOME/.local/protoc/bin/protoc"
+fi
+export PATH="$HOME/.local/bin:$PATH"
+
+missing=()
+for tool in cargo fakeroot dpkg-deb dpkg-shlibdeps cargo-about linuxdeploy; do
+  command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+done
+if (( ${#missing[@]} )); then
+  echo "Missing required tools: ${missing[*]} (see script/linux/README-packaging.md)" >&2
+  exit 1
+fi
+
+# Must match the profile, features and binary that script/linux/bundle uses
+# for `--channel oss` (so the steps below reuse the same compiled crates).
+CARGO_PROFILE="release-lto"
+FEATURES="release_bundle,gui"
+OUT_DIR="$WORKSPACE_ROOT_DIR/target/$CARGO_PROFILE/bundle/linux"
+PACKAGES_DIR="$WORKSPACE_ROOT_DIR/target/packages"
+# Read at compile time; keep identical to what script/linux/bundle exports so
+# cargo doesn't rebuild the app between steps.
+export APPIMAGE_NAME="WarpOss-$(uname -m).AppImage"
+
+if [[ "$SKIP_BUILD" == false ]]; then
+  # Generate the settings schema once, with the same features as the app, and
+  # let prepare_bundled_resources copy it (it would otherwise rebuild the app
+  # crate with default features, twice).
+  SCHEMA_CACHE="$WORKSPACE_ROOT_DIR/target/$CARGO_PROFILE/settings_schema.oss.json"
+  echo "Generating settings schema at $SCHEMA_CACHE"
+  cargo run -p warp --profile "$CARGO_PROFILE" --features "$FEATURES" \
+    --bin generate_settings_schema -- --channel oss "$SCHEMA_CACHE"
+  export SETTINGS_SCHEMA_CACHE="$SCHEMA_CACHE"
+else
+  SCHEMA_CACHE="$WORKSPACE_ROOT_DIR/target/$CARGO_PROFILE/settings_schema.oss.json"
+  if [[ -f "$SCHEMA_CACHE" ]]; then
+    export SETTINGS_SCHEMA_CACHE="$SCHEMA_CACHE"
+  fi
+fi
+
+rm -f "$OUT_DIR"/*.deb "$OUT_DIR"/*.AppImage
+"$SCRIPT_DIR/bundle" --channel oss --packages deb,appimage "${BUNDLE_ARGS[@]}"
+
+DEB_SRC="$(ls "$OUT_DIR"/*.deb)"
+VERSION="$(dpkg-deb -f "$DEB_SRC" Version)"
+PACKAGE="$(dpkg-deb -f "$DEB_SRC" Package)"
+
+mkdir -p "$PACKAGES_DIR"
+DEB_DEST="$PACKAGES_DIR/$(basename "$DEB_SRC")"
+APPIMAGE_DEST="$PACKAGES_DIR/$PACKAGE-$VERSION-$(uname -m).AppImage"
+cp "$DEB_SRC" "$DEB_DEST"
+cp "$OUT_DIR/$APPIMAGE_NAME" "$APPIMAGE_DEST"
+chmod 755 "$APPIMAGE_DEST"
+(cd "$PACKAGES_DIR" && sha256sum "$(basename "$DEB_DEST")" "$(basename "$APPIMAGE_DEST")" > "SHA256SUMS-$VERSION")
+
+echo
+echo "Packages:"
+ls -l "$DEB_DEST" "$APPIMAGE_DEST"

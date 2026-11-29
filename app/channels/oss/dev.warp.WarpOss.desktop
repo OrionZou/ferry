@@ -4,13 +4,16 @@ Version=1.0
 
 Type=Application
 
-Name=WarpOss
-GenericName=TerminalEmulator
+Name=Warp Slim
+GenericName=Terminal Emulator
+Comment=Slimmed community build of the Warp terminal
 
-Exec=warp-terminal-oss %U
+# The launcher installed by the Linux packages (see script/linux/bundle); the
+# AppImage build rewrites this line to point at its bundled binary.
+Exec=warp-oss %U
 StartupWMClass=dev.warp.WarpOss
 
-Keywords=shell;prompt;command;commandline;cmd;
+Keywords=shell;prompt;command;commandline;cmd;terminal;
 
 Icon=dev.warp.WarpOss
 

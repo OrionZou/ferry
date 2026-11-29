@@ -187,8 +187,34 @@ elif [[ $RELEASE_CHANNEL = "oss" ]]; then
   BINARY_NAME="warp-oss"
   APP_NAME="WarpOss"
   # The OSS channel does not ship Sentry, so drop the crash_reporting feature
-  # (which would otherwise pull in the Sentry SDK as a dependency).
+  # (which would otherwise pull in the Sentry SDK as a dependency). The
+  # `autoupdate` feature is never enabled for Linux bundles.
   FEATURES="release_bundle"
+  # The slim fork ships the OSS channel under its own package name and install
+  # location so that it can't be mistaken for (or collide with) Warp's
+  # official `warp-terminal*` packages. See script/linux/README-packaging.md.
+  if [[ "$ARTIFACT" == "app" ]]; then
+    PACKAGE_NAME="warp-slim"
+    INSTALL_DIR="/opt/warp-slim"
+    # Name of the launcher placed in /usr/bin; must match `Exec=` in
+    # app/channels/oss/dev.warp.WarpOss.desktop.
+    LAUNCHER_NAME="warp-oss"
+  fi
+fi
+
+# Version used for package metadata. Official Warp builds pass --release-tag;
+# without one we derive a version from the checked-out commit instead of
+# inventing a Warp release tag. The tag is deliberately *not* exported as
+# GIT_RELEASE_TAG, so the binary itself behaves like an untagged build.
+if [[ -z "$PACKAGE_VERSION" ]]; then
+  if [[ -n "$GIT_RELEASE_TAG" ]]; then
+    PACKAGE_VERSION="$(echo "$GIT_RELEASE_TAG" | sed -E "s/^v//; s/([a-z]+)_/\1./")"
+  else
+    PACKAGE_VERSION="0.1.0+$(git -C "$WORKSPACE_ROOT_DIR" rev-parse --short=8 HEAD)"
+    if [[ -n "$(git -C "$WORKSPACE_ROOT_DIR" status --porcelain 2>/dev/null)" ]]; then
+      PACKAGE_VERSION="$PACKAGE_VERSION.dirty"
+    fi
+  fi
 fi
 
 # Artifact-specific binary naming
@@ -305,7 +331,14 @@ export \
   APPIMAGE_NAME \
   BUILD_ARCH \
   ARTIFACT \
-  CARGO_PROFILE
+  CARGO_PROFILE \
+  PACKAGE_VERSION
+# Optional per-channel package naming overrides (see the oss channel above).
+for var in PACKAGE_NAME INSTALL_DIR LAUNCHER_NAME; do
+  if [[ -n "${!var}" ]]; then
+    export "$var"
+  fi
+done
 
 # Build the AppImage bundle.
 if [[ ${PACKAGES[@]} =~ "appimage" ]]; then

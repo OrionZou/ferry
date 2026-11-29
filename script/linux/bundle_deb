@@ -12,6 +12,16 @@
 #   - EXECUTABLE_PATH: The path to the compiled executable we want to install.
 #   - BINARY_NAME: The name that the compiled executable should have on the target machine.
 #   - ARTIFACT: Which artifact to build: app or cli.
+#
+# Optional environment variables (set by the bundle script for the oss channel):
+#   - PACKAGE_VERSION: The package version (otherwise derived from GIT_RELEASE_TAG).
+#   - PACKAGE_NAME: The Debian package name.
+#   - INSTALL_DIR: The absolute install directory on the target machine.
+#   - LAUNCHER_NAME: The name of the launcher symlink placed in /usr/bin.
+#
+# Unlike Warp's official packages, the maintainer scripts generated here never
+# install an apt repository or signing key: installing or removing the package
+# does not touch /etc/apt.
 
 set -e
 
@@ -21,20 +31,21 @@ if [ "$ARTIFACT" = "cli" ]; then
 else
   CHANNEL_SUFFIX="${BINARY_NAME#warp}"
 fi
-REPO_NAME="warpdotdev$CHANNEL_SUFFIX"
 
 # On Linux, we keep the `-stable` suffix for stable to avoid package conflicts.
-# The binary name is still `oz`, and the repo name is still `warpdotdev`.
+# The binary name is still `oz`.
 if [ "$ARTIFACT" = "cli" -a "$RELEASE_CHANNEL" = "stable" ]; then
   CHANNEL_SUFFIX="-stable"
 fi
 
 case "$ARTIFACT" in
   app)
-    PACKAGE_NAME="warp-terminal$CHANNEL_SUFFIX"
+    PACKAGE_NAME="${PACKAGE_NAME:-warp-terminal$CHANNEL_SUFFIX}"
+    LAUNCHER_NAME="${LAUNCHER_NAME:-warp-terminal$CHANNEL_SUFFIX}"
     ;;
   cli)
-    PACKAGE_NAME="oz$CHANNEL_SUFFIX"
+    PACKAGE_NAME="${PACKAGE_NAME:-oz$CHANNEL_SUFFIX}"
+    LAUNCHER_NAME="${LAUNCHER_NAME:-$BINARY_NAME}"
     ;;
   *)
     echo "::error ::Unknown ARTIFACT: $ARTIFACT (expected 'app' or 'cli')"
@@ -42,15 +53,6 @@ case "$ARTIFACT" in
     ;;
 esac
 TEMPLATE_DIR="$WORKSPACE_ROOT_DIR/resources/linux/debian/$ARTIFACT"
-
-# Add a simple test to make sure we're generating the appropriate repository
-# name for the stable channel.
-if [ "$RELEASE_CHANNEL" = "stable" ]; then
-  if [ "$REPO_NAME" != "warpdotdev" ]; then
-    echo "::error ::Unexpected repo name for $RELEASE_CHANNEL channel: $REPO_NAME (expected \"warpdotdev\")"
-    exit 1
-  fi
-fi
 
 BUILD_ARCH="${BUILD_ARCH:-$(uname -m)}"
 if [ "$BUILD_ARCH" = "aarch64" ]; then
@@ -79,33 +81,85 @@ mkdir -p "$PKGDIR"
 
 # Populate the directory with the package contents, in the appropriate
 # locations.
-OPT_DIR="/opt/warpdotdev/$PACKAGE_NAME"
+OPT_DIR="${INSTALL_DIR:-/opt/warpdotdev/$PACKAGE_NAME}"
 source "$WORKSPACE_ROOT_DIR/script/linux/bundle_install" "$PKGDIR"
+
+# Ship the /usr/bin launcher symlink as package content (rather than creating
+# it in postinst) so dpkg owns it and removes it together with the package.
+if [ "$ARTIFACT" = "app" ]; then
+  mkdir -p "$PKGDIR/usr/bin"
+  ln -s "$OPT_DIR/$BINARY_NAME" "$PKGDIR/usr/bin/$LAUNCHER_NAME"
+fi
+
+# Ship the licenses where Debian tooling expects them.
+if [ "$ARTIFACT" = "app" ]; then
+  DOC_DIR="$PKGDIR/usr/share/doc/$PACKAGE_NAME"
+  mkdir -p "$DOC_DIR"
+  {
+    echo "$PACKAGE_NAME is an unofficial build of the Warp terminal source code."
+    echo "Third-party license notices are installed in $OPT_DIR/resources/THIRD_PARTY_LICENSES.txt."
+    for license in LICENSE-AGPL LICENSE-MIT; do
+      printf '\n==> %s <==\n\n' "$license"
+      cat "$WORKSPACE_ROOT_DIR/$license"
+    done
+  } > "$DOC_DIR/copyright"
+fi
+
+# Normalize permissions (the build tree may have been created with a
+# group-writable umask): directories 755, files 644 or 755.
+find "$PKGDIR" -type d -exec chmod 755 {} +
+find "$PKGDIR" -type f -exec chmod go-w {} +
 
 # Move the Debian-specific package metadata into the package directory.
 DEBIAN_DIR="$PKGDIR/DEBIAN"
-VERSION="$(echo "$GIT_RELEASE_TAG" | sed -E "s/^v//; s/([a-z]+)_/\1./")"
+VERSION="${PACKAGE_VERSION:-$(echo "$GIT_RELEASE_TAG" | sed -E "s/^v//; s/([a-z]+)_/\1./")}"
+if [ -z "$VERSION" ]; then
+  echo "::error ::No package version (set PACKAGE_VERSION or pass --release-tag)"
+  exit 1
+fi
+INSTALLED_SIZE="$(du -sk "$PKGDIR" | cut -f1)"
+
+# Runtime dependencies of the app. The binary itself only links against libc,
+# libgcc, zlib and liblzma (see `readelf -d`); everything else (X11/XCB,
+# Wayland, EGL/Vulkan, xkbcommon, fontconfig) is loaded with dlopen at runtime,
+# so dpkg-shlibdeps can't discover it and it is listed explicitly here.
+# Verified against Ubuntu 24.04; see script/linux/README-packaging.md.
+if [ "$ARTIFACT" = "app" ]; then
+  DEPENDS="${DEB_DEPENDS:-@@SHLIBDEPS@@}"
+  RECOMMENDS="${DEB_RECOMMENDS:-libvulkan1, mesa-vulkan-drivers | libgl1-mesa-dri, xdg-utils, yaru-theme-icon | adwaita-icon-theme}"
+else
+  DEPENDS="${DEB_DEPENDS:-zlib1g}"
+  RECOMMENDS="${DEB_RECOMMENDS:-}"
+fi
+DLOPEN_DEPENDS="libegl1, libfontconfig1, libwayland-client0, libwayland-cursor0, libwayland-egl1, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0"
+if [[ "$DEPENDS" == *@@SHLIBDEPS@@* ]]; then
+  # Ask dpkg-shlibdeps for the libraries the binary links against directly
+  # (this yields versioned libc6/libgcc-s1/zlib1g/liblzma5 dependencies).
+  if command -v dpkg-shlibdeps >/dev/null 2>&1; then
+    SHLIBDEPS_DIR="$DIST_DIR/shlibdeps"
+    rm -rf "$SHLIBDEPS_DIR"
+    mkdir -p "$SHLIBDEPS_DIR/debian"
+    printf 'Source: %s\n\nPackage: %s\nArchitecture: any\n' "$PACKAGE_NAME" "$PACKAGE_NAME" > "$SHLIBDEPS_DIR/debian/control"
+    SHLIBDEPS="$(cd "$SHLIBDEPS_DIR" && dpkg-shlibdeps -O "$PKGDIR$OPT_DIR/$BINARY_NAME" | sed -n 's/^shlibs:Depends=//p')"
+    rm -rf "$SHLIBDEPS_DIR"
+  fi
+  SHLIBDEPS="${SHLIBDEPS:-libc6 (>= 2.35), libgcc-s1 (>= 4.2), liblzma5 (>= 5.1.1alpha+20120614), zlib1g (>= 1:1.2.0)}"
+  DEPENDS="${DEPENDS/@@SHLIBDEPS@@/$SHLIBDEPS, $DLOPEN_DEPENDS}"
+fi
+MAINTAINER="${PACKAGE_MAINTAINER:-$(git -C "$WORKSPACE_ROOT_DIR" config user.name) <$(git -C "$WORKSPACE_ROOT_DIR" config user.email)>}"
+if [ "$MAINTAINER" = " <>" ]; then
+  MAINTAINER="warp-slim maintainers <warp-slim@localhost>"
+fi
+HOMEPAGE="${PACKAGE_HOMEPAGE:-}"
+
+SUBST="s#@@CHANNEL_SUFFIX@@#$CHANNEL_SUFFIX#g; s#@@PACKAGE_NAME@@#$PACKAGE_NAME#g; s#@@LAUNCHER_NAME@@#$LAUNCHER_NAME#g; s#@@BINARY_NAME@@#$BINARY_NAME#g; s#@@OPTDIR@@#$OPT_DIR#g; s#@@VERSION@@#$VERSION#g; s#@@ARCH@@#$ARCH#g; s#@@INSTALLED_SIZE@@#$INSTALLED_SIZE#g"
 mkdir "$DEBIAN_DIR"
-sed \
-    "s#@@CHANNEL_SUFFIX@@#$CHANNEL_SUFFIX#g; s#@@VERSION@@#$VERSION#g; s#@@ARCH@@#$ARCH#g" \
-    < "$TEMPLATE_DIR/control.template" \
-    > "$DEBIAN_DIR/control"
-sed \
-    "s#@@CHANNEL_SUFFIX@@#$CHANNEL_SUFFIX#g; s#@@BINARY_NAME@@#$BINARY_NAME#g; s#@@OPTDIR@@#$OPT_DIR#g; s#@@REPO_NAME@@#$REPO_NAME#g; s#@@CHANNEL@@#$RELEASE_CHANNEL#g; s#@@ARCH@@#$ARCH#g" \
-    < "$TEMPLATE_DIR/postinst.template" \
-    > "$DEBIAN_DIR/postinst"
-sed \
-    "s#@@REPO_NAME@@#$REPO_NAME#g; s#@@CHANNEL@@#$RELEASE_CHANNEL#g; s#@@ARCH@@#$ARCH#g" \
-    < "$WORKSPACE_ROOT_DIR/resources/linux/debian/common/postinst.repo.template" \
-    >> "$DEBIAN_DIR/postinst"
-sed \
-    "s#@@CHANNEL_SUFFIX@@#$CHANNEL_SUFFIX#g; s#@@OPTDIR@@#$OPT_DIR#g; s#@@REPO_NAME@@#$REPO_NAME#g" \
-    < "$TEMPLATE_DIR/postrm.template" \
-    > "$DEBIAN_DIR/postrm"
-sed \
-    "s#@@REPO_NAME@@#$REPO_NAME#g" \
-    < "$WORKSPACE_ROOT_DIR/resources/linux/debian/common/postrm.repo.template" \
-    >> "$DEBIAN_DIR/postrm"
+sed "$SUBST" < "$TEMPLATE_DIR/control.template" \
+  | sed "s#@@DEPENDS@@#$DEPENDS#g; s#@@RECOMMENDS@@#$RECOMMENDS#g; s#@@MAINTAINER@@#$MAINTAINER#g; s#@@HOMEPAGE@@#$HOMEPAGE#g" \
+  | sed -E '/^(Recommends|Homepage): *$/d' \
+  > "$DEBIAN_DIR/control"
+sed "$SUBST" < "$TEMPLATE_DIR/postinst.template" > "$DEBIAN_DIR/postinst"
+sed "$SUBST" < "$TEMPLATE_DIR/postrm.template" > "$DEBIAN_DIR/postrm"
 
 # Make the package scripts executable.
 chmod 755 \
@@ -113,7 +167,8 @@ chmod 755 \
     "$DEBIAN_DIR/postrm"
 
 # Build the actual package.
+DEB_PATH="$OUT_DIR/${PACKAGE_NAME}_${VERSION}_${ARCH}.deb"
 cd "$DIST_DIR/debpkg"
-fakeroot dpkg-deb -b "$PACKAGE_NAME-$ARCH" "$OUT_DIR"
+fakeroot dpkg-deb --root-owner-group -Zxz -b "$FULL_PACKAGE_NAME" "$DEB_PATH"
 
-echo "Successfully built .deb package at $OUT_DIR/${PACKAGE_NAME}_${VERSION}_${ARCH}.deb!"
+echo "Successfully built .deb package at $DEB_PATH!"

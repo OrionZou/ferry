@@ -15,6 +15,9 @@
 #   WARP_BINARY_NAME:           Name of the binary (e.g. "warp-dev").
 #   WARP_PACKAGE_NAME:          Package directory name (e.g. "warp-terminal-dev").
 #   WARP_BUNDLED_RESOURCES_DIR: Path to the staged resources directory to copy.
+#
+# Optional environment variables:
+#   WARP_INSTALL_DIR:           Absolute install dir (default /opt/warpdotdev/<package>).
 
 set -e
 
@@ -57,8 +60,10 @@ if [ ! -f "$SRC_BIN" ]; then
   exit 1
 fi
 
-# Create the /opt install directory inside the AppDir.
-OPT_DIR="$APPDIR/opt/warpdotdev/$WARP_PACKAGE_NAME"
+# Create the /opt install directory inside the AppDir. WARP_INSTALL_DIR (an
+# absolute path such as /opt/warp-slim) overrides the default layout.
+INSTALL_DIR="${WARP_INSTALL_DIR:-/opt/warpdotdev/$WARP_PACKAGE_NAME}"
+OPT_DIR="$APPDIR$INSTALL_DIR"
 mkdir -p "$OPT_DIR"
 
 # Move the binary from usr/bin/ to opt/warpdotdev/<package>/.
@@ -68,7 +73,7 @@ mv "$SRC_BIN" "$OPT_DIR/$WARP_BINARY_NAME"
 # Create a relative symlink so usr/bin/<name> still resolves to the binary.
 # From usr/bin/ to opt/warpdotdev/<package>/ is ../../opt/warpdotdev/<package>/.
 echo "Creating symlink at usr/bin/$WARP_BINARY_NAME"
-ln -s "../../opt/warpdotdev/$WARP_PACKAGE_NAME/$WARP_BINARY_NAME" "$SRC_BIN"
+ln -s "../..$INSTALL_DIR/$WARP_BINARY_NAME" "$SRC_BIN"
 
 # Copy bundled resources alongside the binary.
 DEST_RESOURCES="$OPT_DIR/resources"

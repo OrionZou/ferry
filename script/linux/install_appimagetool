@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+#
+# Installs pinned, checksum-verified copies of appimagetool and the static
+# AppImage type2 runtime into ~/.local (no root required).
+#
+# The runtime from AppImage/type2-runtime is statically linked and mounts the
+# image with fusermount3, so the resulting AppImage runs on Ubuntu 24.04
+# without the legacy libfuse2 package (the runtime embedded in linuxdeploy's
+# appimage plugin needs libfuse.so.2).
+#
+# Installed files:
+#   ~/.local/bin/appimagetool                       (symlink)
+#   ~/.local/bin/appimagetool-<version>-x86_64.AppImage
+#   ~/.local/share/appimage/runtime-<version>-x86_64
+#
+# Downloads honour the usual https_proxy/HTTPS_PROXY environment variables.
+
+set -euo pipefail
+
+ARCH="$(uname -m)"
+if [[ "$ARCH" != "x86_64" ]]; then
+  echo "Only x86_64 is supported by this script (got $ARCH)." >&2
+  exit 1
+fi
+
+APPIMAGETOOL_VERSION="1.9.1"
+APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+RUNTIME_VERSION="20251108"
+RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+
+LOCAL_BIN="$HOME/.local/bin"
+RUNTIME_DIR="$HOME/.local/share/appimage"
+mkdir -p "$LOCAL_BIN" "$RUNTIME_DIR"
+
+# download URL DEST SHA256: downloads with retries and verifies the checksum.
+download() {
+  local url="$1" dest="$2" sha256="$3"
+  if [[ -f "$dest" ]] && echo "$sha256  $dest" | sha256sum -c --status; then
+    echo "Already installed: $dest"
+    return
+  fi
+  local tmp
+  tmp="$(mktemp "$dest.XXXXXX")"
+  local attempt
+  for attempt in $(seq 1 10); do
+    if curl -fsSL --output "$tmp" "$url"; then
+      break
+    fi
+    echo "Download failed (attempt $attempt), retrying..." >&2
+    sleep 3
+  done
+  if ! echo "$sha256  $tmp" | sha256sum -c --status; then
+    echo "Checksum mismatch for $url" >&2
+    rm -f "$tmp"
+    exit 1
+  fi
+  chmod 755 "$tmp"
+  mv "$tmp" "$dest"
+  echo "Installed $dest"
+}
+
+APPIMAGETOOL_PATH="$LOCAL_BIN/appimagetool-$APPIMAGETOOL_VERSION-$ARCH.AppImage"
+download \
+  "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-$ARCH.AppImage" \
+  "$APPIMAGETOOL_PATH" "$APPIMAGETOOL_SHA256"
+ln -sf "$APPIMAGETOOL_PATH" "$LOCAL_BIN/appimagetool"
+
+download \
+  "https://github.com/AppImage/type2-runtime/releases/download/$RUNTIME_VERSION/runtime-$ARCH" \
+  "$RUNTIME_DIR/runtime-$RUNTIME_VERSION-$ARCH" "$RUNTIME_SHA256"
