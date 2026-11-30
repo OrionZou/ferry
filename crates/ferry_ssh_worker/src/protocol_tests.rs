@@ -21,6 +21,13 @@ fn messages_round_trip() {
             version: PROTOCOL_VERSION,
             request: Request::List,
         }),
+        ClientMessage::Hello(Hello {
+            version: PROTOCOL_VERSION,
+            request: Request::History {
+                session: "work".into(),
+                max_bytes: 1024,
+            },
+        }),
         ClientMessage::Input {
             offset: 7,
             data: b"ls\r".to_vec(),
@@ -64,6 +71,7 @@ fn messages_round_trip() {
             attached_clients: 1,
             busy: true,
         }]),
+        ServerMessage::History(b"earlier\r\n".to_vec()),
         ServerMessage::Error("nope".into()),
     ];
     let mut stream = Vec::new();

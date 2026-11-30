@@ -103,16 +103,30 @@ pub fn worker_list_args(config_path: &Path, target: &Target) -> Vec<String> {
 /// The shell command that attaches to the session `session` on `target` with
 /// `ferry-ssh-worker`, creating it if it does not exist. `session` must have passed
 /// [`validate_session_name`].
+/// With `history_bytes`, that much earlier output is replayed when attaching (the worker's
+/// default otherwise).
 pub fn worker_attach_command(
     worker: &Path,
     config_path: &Path,
     target: &Target,
     session: &str,
+    history_bytes: Option<u64>,
 ) -> String {
     let mut args = vec![worker.display().to_string()];
+    if let Some(bytes) = history_bytes {
+        args.push("--history".to_owned());
+        args.push(bytes.to_string());
+    }
     args.extend(worker_target_args(config_path, target));
     args.push(session.to_owned());
     join_quoted(&args)
+}
+
+/// The command, run in a remote session, that prints the session's earlier output with the
+/// worker at `remote_worker` (a path on the remote host). It starts with a space so that
+/// shells set to ignore such commands keep it out of their history.
+pub fn remote_history_command(remote_worker: &str) -> String {
+    format!(" {} history", quote(remote_worker))
 }
 
 /// The shell command that logs in to `target` with plain `ssh`, so that the user can confirm

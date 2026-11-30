@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use pathfinder_color::ColorU;
 use remote_hosts::command::{
-    ssh_login_command, validate_session_name, worker_attach_command, SessionNameError, Target,
-    MAX_SESSION_NAME_CHARS,
+    remote_history_command, ssh_login_command, validate_session_name, worker_attach_command,
+    SessionNameError, Target, MAX_SESSION_NAME_CHARS,
 };
 use remote_hosts::probe::ProbeFailure;
 use warp_core::ui::theme::color::internal_colors;
@@ -73,12 +73,14 @@ pub enum RemoteHostsPanelAction {
 pub enum RemoteHostsPanelEvent {
     /// Open a new terminal tab titled `title` and run `command` in it. With `remote_shell`,
     /// the command opens that shell remotely and the tab sets it up for Ferry's blocks;
-    /// `was_set_up_before` says the shell already existed and may carry an earlier setup.
+    /// `was_set_up_before` says the shell already existed and may carry an earlier setup, and
+    /// `after_setup` is run in it once it is set up.
     RunInNewTab {
         title: String,
         command: String,
         remote_shell: Option<ShellType>,
         was_set_up_before: bool,
+        after_setup: Option<String>,
     },
     OpenFile(PathBuf),
 }
@@ -181,7 +183,6 @@ impl RemoteHostsPanel {
         let Some(HostStatus::Online { target, listing }) = model.status(key) else {
             return;
         };
-        let command = worker_attach_command(&worker_path(), model.config_path(), target, session);
         // Typing Ferry's shell setup into a session where a program is running would go to that
         // program, so only a shell waiting at its prompt is set up.
         let existing = listing.session(session);
@@ -191,6 +192,19 @@ impl RemoteHostsPanel {
         } else {
             ShellType::from_name(listing.shell_of(session))
         };
+        // Earlier output replayed on attach would end up in the block that the setup hides, so
+        // an existing session set up again shows it with a history command afterwards instead.
+        let after_setup = match (existing, remote_shell, &listing.worker) {
+            (Some(_), Some(_), Some(remote_worker)) => Some(remote_history_command(remote_worker)),
+            _ => None,
+        };
+        let command = worker_attach_command(
+            &worker_path(),
+            model.config_path(),
+            target,
+            session,
+            after_setup.as_ref().map(|_| 0),
+        );
         let title = format!("{}: {session}", entry.name);
         self.session_error = None;
         ctx.emit(RemoteHostsPanelEvent::RunInNewTab {
@@ -198,6 +212,7 @@ impl RemoteHostsPanel {
             command,
             remote_shell,
             was_set_up_before: existing.is_some(),
+            after_setup,
         });
         ctx.notify();
     }
@@ -217,6 +232,7 @@ impl RemoteHostsPanel {
             command,
             remote_shell: None,
             was_set_up_before: false,
+            after_setup: None,
         });
     }
 

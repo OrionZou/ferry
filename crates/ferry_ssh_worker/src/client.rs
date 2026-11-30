@@ -313,6 +313,12 @@ impl Client {
                 Ok(Event::StdinClosed) => {}
                 Ok(Event::Server(generation, message)) => {
                     if self.is_current(generation) {
+                        // Refused while attaching again, as when the session has ended.
+                        if let ServerMessage::Error(message) = &message {
+                            if !self.is_attached() {
+                                bail!("{message}");
+                            }
+                        }
                         self.last_heard = Instant::now();
                         // A connection that went silent answered again.
                         if self.is_attached() && self.disconnected_since.take().is_some() {
@@ -425,7 +431,7 @@ impl Client {
                 }
             }
             ServerMessage::InputAck { received } => self.trim_unacked(received),
-            ServerMessage::Pong | ServerMessage::Sessions(_) => {}
+            ServerMessage::Pong | ServerMessage::Sessions(_) | ServerMessage::History(_) => {}
             ServerMessage::Exited { .. } => {}
             ServerMessage::Error(message) => {
                 notice(&message);

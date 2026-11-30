@@ -21,19 +21,27 @@ fn main() {
 
 #[cfg(unix)]
 mod cli {
+    use std::io::Write as _;
+
     use anyhow::{bail, Context as _, Result};
     use ferry_ssh_worker::client::{self, AttachOptions};
     use ferry_ssh_worker::protocol::{
-        write_frame, ClientMessage, Hello, Request, ServerMessage, PROTOCOL_VERSION,
+        write_frame, ClientMessage, Hello, Request, ServerMessage, SessionInfo, PROTOCOL_VERSION,
     };
     use ferry_ssh_worker::remote::{self, SshTarget};
-    use ferry_ssh_worker::{daemon, proxy};
+    use ferry_ssh_worker::terminal::text;
+    use ferry_ssh_worker::{daemon, history, proxy};
 
     const USAGE: &str = "\
 Usage:
   ferry-ssh-worker [options] DESTINATION SESSION   attach to SESSION, creating it if needed
   ferry-ssh-worker --list [--json] [options] DESTINATION
   ferry-ssh-worker install [options] DESTINATION
+
+On the remote host:
+  ferry-ssh-worker list [--json]                   sessions on this host
+  ferry-ssh-worker history [--session NAME] [--max-bytes N]
+                                                   earlier output of a session
 
 DESTINATION is anything ssh accepts, such as a host alias or user@host.
 While attached, press Ctrl-^ then . to detach; the session keeps running.
@@ -52,7 +60,26 @@ Options:
         match args.first().map(String::as_str) {
             Some("daemon") => daemon::run().map(|_| 0),
             Some("proxy") => proxy::run().map(|_| 0),
-            Some("list") if args.len() == 1 => list_local(),
+            Some("list") => list_local(args.iter().any(|arg| arg == "--json")),
+            Some("history") => {
+                let mut session = None;
+                let mut max_bytes = DEFAULT_HISTORY;
+                let mut rest = args[1..].iter();
+                while let Some(arg) = rest.next() {
+                    match arg.as_str() {
+                        "--session" => session = rest.next().cloned(),
+                        "--max-bytes" => {
+                            max_bytes = rest
+                                .next()
+                                .context("--max-bytes needs a value")?
+                                .parse()
+                                .context("--max-bytes needs a number")?
+                        }
+                        other => bail!("unknown argument {other}"),
+                    }
+                }
+                history_local(session, max_bytes)
+            }
             Some("protocol-version") => {
                 println!("{PROTOCOL_VERSION} {}", env!("CARGO_PKG_VERSION"));
                 Ok(0)
@@ -200,25 +227,147 @@ Options:
         Ok(())
     }
 
-    /// `ferry-ssh-worker list` on the remote host: the daemon's sessions as JSON, or `[]`
-    /// when no daemon is running.
-    fn list_local() -> Result<i32> {
-        let Some(mut stream) = proxy::connect_existing()? else {
-            println!("[]");
-            return Ok(0);
-        };
-        let hello = ClientMessage::Hello(Hello {
-            version: PROTOCOL_VERSION,
-            request: Request::List,
-        });
-        write_frame(&mut stream, &hello.encode())?;
-        match ServerMessage::read_from(&mut stream)? {
-            ServerMessage::Sessions(sessions) => {
-                println!("{}", serde_json::to_string(&sessions)?);
-                Ok(0)
+    /// `ferry-ssh-worker list [--json]` on the remote host: the daemon's sessions, as a table
+    /// in a terminal and as JSON otherwise (or with `--json`).
+    fn list_local(json: bool) -> Result<i32> {
+        let sessions = match proxy::connect_existing()? {
+            None => Vec::new(),
+            Some(mut stream) => {
+                let hello = ClientMessage::Hello(Hello {
+                    version: PROTOCOL_VERSION,
+                    request: Request::List,
+                });
+                write_frame(&mut stream, &hello.encode())?;
+                match ServerMessage::read_from(&mut stream)? {
+                    ServerMessage::Sessions(sessions) => sessions,
+                    ServerMessage::Error(message) => bail!("{message}"),
+                    other => bail!("unexpected answer {other:?}"),
+                }
             }
-            ServerMessage::Error(message) => bail!("{message}"),
-            other => bail!("unexpected answer {other:?}"),
+        };
+        // SAFETY: isatty only inspects the descriptor.
+        let to_terminal = unsafe { libc::isatty(1) } == 1;
+        if json || !to_terminal {
+            println!("{}", serde_json::to_string(&sessions)?);
+            return Ok(0);
+        }
+        print!("{}", sessions_table(&sessions, now_unix()));
+        Ok(0)
+    }
+
+    fn now_unix() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|time| time.as_secs())
+            .unwrap_or_default()
+    }
+
+    /// How long ago `then` was, briefly: `5s`, `3m`, `2h`, `4d`.
+    fn ago(then: u64, now: u64) -> String {
+        let seconds = now.saturating_sub(then);
+        match seconds {
+            0..60 => format!("{seconds}s"),
+            60..3600 => format!("{}m", seconds / 60),
+            3600..86400 => format!("{}h", seconds / 3600),
+            _ => format!("{}d", seconds / 86400),
         }
     }
+
+    pub(crate) fn sessions_table(sessions: &[SessionInfo], now: u64) -> String {
+        if sessions.is_empty() {
+            return format!("{}\n", text("No sessions.", "没有会话。"));
+        }
+        let header = [
+            text("SESSION", "会话"),
+            text("STATE", "状态"),
+            text("ATTACHED", "已接入"),
+            text("CREATED", "创建于"),
+            text("LAST OUTPUT", "最近输出"),
+            text("SHELL", "shell"),
+        ];
+        let rows: Vec<[String; 6]> = sessions
+            .iter()
+            .map(|session| {
+                [
+                    session.name.clone(),
+                    if session.busy {
+                        text("running", "运行程序中")
+                    } else {
+                        text("idle", "空闲")
+                    }
+                    .to_owned(),
+                    session.attached_clients.to_string(),
+                    format!("{} {}", ago(session.created_unix, now), text("ago", "前")),
+                    format!(
+                        "{} {}",
+                        ago(session.last_output_unix, now),
+                        text("ago", "前")
+                    ),
+                    session.shell.clone(),
+                ]
+            })
+            .collect();
+        let width = |column: usize| {
+            rows.iter()
+                .map(|row| row[column].chars().count())
+                .chain([header[column].chars().count()])
+                .max()
+                .unwrap_or(0)
+        };
+        let widths: Vec<usize> = (0..6).map(width).collect();
+        let line = |cells: Vec<&str>| {
+            let mut line = cells
+                .iter()
+                .zip(&widths)
+                .map(|(cell, width)| {
+                    let pad = width.saturating_sub(cell.chars().count());
+                    format!("{cell}{}", " ".repeat(pad))
+                })
+                .collect::<Vec<_>>()
+                .join("  ");
+            line.truncate(line.trim_end().len());
+            line + "\n"
+        };
+        let mut table = line(header.to_vec());
+        for row in &rows {
+            table += &line(row.iter().map(String::as_str).collect());
+        }
+        table
+    }
+
+    /// `ferry-ssh-worker history` inside a session: prints the session's earlier output,
+    /// marked so that a later history leaves it out.
+    fn history_local(session: Option<String>, max_bytes: u64) -> Result<i32> {
+        let session = session
+            .or_else(|| std::env::var("FERRY_SSH_WORKER_SESSION").ok())
+            .context(text(
+                "not inside a ferry-ssh-worker session; name one with --session",
+                "当前不在 ferry-ssh-worker 会话里；请用 --session 指定会话",
+            ))?;
+        let mut stream =
+            proxy::connect_existing()?.context("no ferry-ssh-worker daemon is running here")?;
+        let hello = ClientMessage::Hello(Hello {
+            version: PROTOCOL_VERSION,
+            request: Request::History { session, max_bytes },
+        });
+        write_frame(&mut stream, &hello.encode())?;
+        let data = match ServerMessage::read_from(&mut stream)? {
+            ServerMessage::History(data) => data,
+            ServerMessage::Error(message) => bail!("{message}"),
+            other => bail!("unexpected answer {other:?}"),
+        };
+        let mut stdout = std::io::stdout().lock();
+        stdout.write_all(history::BEGIN_MARKER)?;
+        stdout.write_all(&data)?;
+        if !data.is_empty() && !data.ends_with(b"\n") {
+            stdout.write_all(b"\r\n")?;
+        }
+        stdout.write_all(history::END_MARKER)?;
+        stdout.flush()?;
+        Ok(0)
+    }
+
+    #[cfg(test)]
+    #[path = "main_tests.rs"]
+    mod tests;
 }

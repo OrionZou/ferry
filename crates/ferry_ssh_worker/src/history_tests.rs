@@ -1,0 +1,130 @@
+use super::*;
+
+fn clean_text(output: &[u8]) -> String {
+    String::from_utf8(clean(output, usize::MAX)).unwrap()
+}
+
+#[test]
+fn keeps_ordinary_output() {
+    assert_eq!(clean_text(b"$ ls\r\na  b\r\n"), "$ ls\r\na  b\r\n");
+}
+
+#[test]
+fn drops_shell_integration_hooks() {
+    let output = b"echo hi\r\n\x1bP$d7b2268{\"hook\":1}\x1b\\hi\r\n\x1b]9278;f;{}\x07done\r\n\x1b]0;title\x07";
+    assert_eq!(
+        clean_text(output),
+        "echo hi\r\nhi\r\ndone\r\n\x1b]0;title\x07"
+    );
+}
+
+#[test]
+fn drops_full_screen_programs() {
+    let output = b"vim x\r\n\x1b[?1049h\x1b[2J~\r\n~\r\n\x1b[?1049lafter\r\n";
+    assert_eq!(clean_text(output), "vim x\r\nafter\r\n");
+}
+
+#[test]
+fn drops_earlier_history_and_setup_lines() {
+    let mut output = Vec::new();
+    output.extend_from_slice(b" [ -z $WARP_BOOTSTRAPPED ] && eval 'x'\r\n");
+    output.extend_from_slice(b"first\r\n");
+    output.extend_from_slice(b" '/opt/ferry/ferry-ssh-worker' history\r\n");
+    output.extend_from_slice(BEGIN_MARKER);
+    output.extend_from_slice(b"first\r\n");
+    output.extend_from_slice(END_MARKER);
+    output.extend_from_slice(b"second\r\n");
+    assert_eq!(clean_text(&output), "first\r\nsecond\r\n");
+}
+
+#[test]
+fn unterminated_sequences_run_to_the_end() {
+    assert_eq!(clean_text(b"ok\r\n\x1bP$dpartial"), "ok\r\n");
+    let mut output = b"ok\r\n".to_vec();
+    output.extend_from_slice(BEGIN_MARKER);
+    output.extend_from_slice(b"cut");
+    assert_eq!(clean_text(&output), "ok\r\n");
+}
+
+#[test]
+fn keeps_the_tail_from_a_line_start() {
+    assert_eq!(clean(b"one\ntwo\nthree\n", 9), b"three\n");
+    assert_eq!(clean(b"one\ntwo\n", 100), b"one\ntwo\n");
+}
+
+#[test]
+fn drops_the_echoed_setup_script() {
+    let output = "\
+first\r\n\
+me@box:~$  [ -z $WARP_BOOTSTRAPPED ] && eval 'x'\r\n\
+me@box:~$  # comment\r\n\
+me@box:~$  read -r -d '' WARP_BOOTSTRAP_VAR << 'EOM'\r\n\
+> if [ -z \"$X\" ]; then\r\n\
+>   warp_bootstrapped\r\n\
+> fi\r\n\
+> EOM\r\n\
+me@box:~$  # or everything freezes up\r\n\
+me@box:~$  stty sane\r\n\
+me@box:~$  eval \"$WARP_BOOTSTRAP_VAR\"; unset WARP_BOOTSTRAP_VAR\r\n\
+Welcome\r\n\
+second\r\n";
+    assert_eq!(
+        clean_text(output.as_bytes()),
+        "first\r\nWelcome\r\nsecond\r\n"
+    );
+
+    let zsh = "a\r\n [ -z $WARP_BOOTSTRAPPED ] && eval 'x'\r\n read -r -d '' WARP_BOOTSTRAP_VAR << 'EOM'; eval \"$WARP_BOOTSTRAP_VAR\"; unset WARP_BOOTSTRAP_VAR\r\nheredoc> body\r\nheredoc> EOM\r\nb\r\n";
+    assert_eq!(clean_text(zsh.as_bytes()), "a\r\nb\r\n");
+
+    let fish = "a\r\n test -z \"$WARP_BOOTSTRAPPED\"; and eval x\r\nbegin\r\n  set -g WARP_BOOTSTRAPPED 1\r\n  set -g fish_private_mode $saved_fish_private_mode\r\nend\r\nb\r\n";
+    assert_eq!(clean_text(fish.as_bytes()), "a\r\nb\r\n");
+}
+
+#[test]
+fn a_setup_line_without_a_script_only_drops_itself() {
+    assert_eq!(
+        clean_text(b"a\r\n [ -z $WARP_BOOTSTRAPPED ] && eval 'x'\r\nb\r\n"),
+        "a\r\nb\r\n"
+    );
+}
+
+#[test]
+fn recognises_setup_lines_behind_control_sequences() {
+    let output = b"a\r\n\x1b[?2004l\r\x1b[?2004h\x1b]0;t\x07\x1b[01;32mme\x1b[00m$  [ -z $WARP_BOOTSTRAPPED ] && eval 'x'\r\n\x1b[?2004l\r\x1b[?2004h>  body\r\n\x1b[?2004l\r\x1b[?2004h> EOM\r\n\x1b[?2004l\r\x1b[?2004h\x1b[01;32mme\x1b[00m$  stty sane\r\nb\r\n";
+    assert_eq!(clean_text(output), "a\r\nb\r\n");
+    assert_eq!(
+        visible_text(b"\x1b[?2004l\r\x1b[?2004h> EOM\r\n"),
+        "> EOM\r\n"
+    );
+}
+
+fn hook(json: &str) -> Vec<u8> {
+    let mut sequence = b"\x1bP$d".to_vec();
+    sequence.extend(
+        json.bytes()
+            .flat_map(|byte| format!("{byte:02x}").into_bytes()),
+    );
+    sequence.extend_from_slice(b"\x1b\\");
+    sequence
+}
+
+#[test]
+fn drops_what_the_setup_printed_until_it_is_complete() {
+    let mut output = b"before\r\n$  [ -z $WARP_BOOTSTRAPPED ] && eval 'x'\r\n".to_vec();
+    output.extend(hook(r#"{"hook": "InitShell", "value": {}}"#));
+    output.extend_from_slice(b"> EOM\r\nWelcome to the host\r\n");
+    output.extend(hook(
+        r#"{"hook": "Bootstrapped", "value": {"shell": "bash"}}"#,
+    ));
+    output.extend(hook(r#"{"hook": "Precmd", "value": {}}"#));
+    output.extend_from_slice(b"echo after\r\nafter\r\n");
+    assert_eq!(clean_text(&output), "before\r\necho after\r\nafter\r\n");
+}
+
+#[test]
+fn a_lone_setup_hook_leaves_no_trace() {
+    let mut output = b"a\r\n".to_vec();
+    output.extend(hook(r#"{"hook": "Bootstrapped"}"#));
+    output.extend_from_slice(b"b\r\n");
+    assert_eq!(clean_text(&output), "a\r\nb\r\n");
+}

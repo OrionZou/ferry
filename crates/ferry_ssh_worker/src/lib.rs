@@ -15,6 +15,7 @@
 
 pub mod client;
 pub mod daemon;
+pub mod history;
 pub mod output_log;
 pub mod protocol;
 pub mod proxy;

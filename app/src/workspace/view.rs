@@ -6348,12 +6348,14 @@ impl Workspace {
                 command,
                 remote_shell,
                 was_set_up_before,
+                after_setup,
             } => {
                 me.run_in_new_terminal_tab(
                     title.clone(),
                     command,
                     *remote_shell,
                     *was_set_up_before,
+                    after_setup.clone(),
                     ctx,
                 );
             }
@@ -6375,6 +6377,7 @@ impl Workspace {
         command: &str,
         remote_shell: Option<ShellType>,
         was_set_up_before: bool,
+        after_setup: Option<String>,
         ctx: &mut ViewContext<Self>,
     ) {
         let startup_directory =
@@ -6399,6 +6402,7 @@ impl Workspace {
                         command,
                         shell_type,
                         was_set_up_before,
+                        after_setup,
                         ctx,
                     );
                 }

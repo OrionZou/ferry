@@ -9,7 +9,7 @@ use std::io::{self, Read, Write};
 use serde::{Deserialize, Serialize};
 
 /// Changes whenever the messages change incompatibly. Client and daemon must agree on it.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// The largest frame either side accepts.
 pub const MAX_FRAME_LEN: usize = 4 << 20;
@@ -24,6 +24,12 @@ pub struct Hello {
 pub enum Request {
     Attach(AttachRequest),
     List,
+    /// The session's output from before it was last attached afresh, cleaned up for showing
+    /// it again (see [`crate::history`]).
+    History {
+        session: String,
+        max_bytes: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +87,7 @@ pub enum ServerMessage {
     Exited { code: i32 },
     Pong,
     Sessions(Vec<SessionInfo>),
+    History(Vec<u8>),
     Error(String),
 }
 
@@ -96,6 +103,7 @@ mod kind {
     pub const PONG: u8 = 105;
     pub const SESSIONS: u8 = 106;
     pub const ERROR: u8 = 107;
+    pub const HISTORY: u8 = 108;
 }
 
 #[derive(Serialize, Deserialize)]
@@ -200,6 +208,7 @@ impl ServerMessage {
             ServerMessage::Exited { code } => (kind::EXITED, json(&Code { code: *code })),
             ServerMessage::Pong => (kind::PONG, Vec::new()),
             ServerMessage::Sessions(sessions) => (kind::SESSIONS, json(sessions)),
+            ServerMessage::History(data) => (kind::HISTORY, data.clone()),
             ServerMessage::Error(message) => (kind::ERROR, json(message)),
         };
         frame(kind, &payload)
@@ -220,6 +229,7 @@ impl ServerMessage {
             },
             kind::PONG => ServerMessage::Pong,
             kind::SESSIONS => ServerMessage::Sessions(from_json(payload)?),
+            kind::HISTORY => ServerMessage::History(payload.to_vec()),
             kind::ERROR => ServerMessage::Error(from_json(payload)?),
             _ => return Err(invalid("unknown server message")),
         })

@@ -24,7 +24,7 @@ use crate::protocol::{
     write_frame, AttachRequest, Attached, ClientMessage, Request, ServerMessage, SessionInfo,
     MAX_DATA_CHUNK, PROTOCOL_VERSION,
 };
-use crate::pty;
+use crate::{history, pty};
 
 /// How much output each session keeps for clients that reconnect or attach later.
 const OUTPUT_LOG_CAPACITY: usize = 4 << 20;
@@ -73,6 +73,9 @@ struct SessionState {
     clients: HashMap<u64, Sender<ServerMessage>>,
     /// Input bytes received per client id, for dropping input sent twice.
     input_received: HashMap<String, u64>,
+    /// Where the output stood when a client last attached afresh (not resuming). What came
+    /// before is the session's earlier work; what follows includes the new terminal's setup.
+    fresh_attach_offset: u64,
 }
 
 struct Daemon {
@@ -176,6 +179,29 @@ fn serve_connection(daemon: &Arc<Daemon>, stream: UnixStream) -> Result<()> {
             Ok(())
         }
         Request::Attach(request) => serve_attach(daemon, request, reader, writer),
+        Request::History { session, max_bytes } => {
+            let found = daemon
+                .sessions
+                .lock()
+                .expect("sessions lock")
+                .get(&session)
+                .cloned();
+            let message = match found {
+                Some(session) => {
+                    let state = session.state.lock().expect("session lock");
+                    let (from, data) = state.log.read_from(0);
+                    let earlier = state.fresh_attach_offset.saturating_sub(from) as usize;
+                    let max_bytes = usize::try_from(max_bytes).unwrap_or(usize::MAX);
+                    ServerMessage::History(history::clean(
+                        &data[..earlier.min(data.len())],
+                        max_bytes.min(MAX_DATA_CHUNK * 8),
+                    ))
+                }
+                None => ServerMessage::Error(format!("there is no session named {session:?}")),
+            };
+            write_frame(&mut writer, &message.encode())?;
+            Ok(())
+        }
     }
 }
 
@@ -205,6 +231,13 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
     if let Some(session) = sessions.get(&request.session) {
         return Ok((session.clone(), false));
     }
+    // A client resuming after a lost connection must not get a new, empty session under the
+    // old name: the session it was attached to has ended.
+    anyhow::ensure!(
+        request.resume_output_offset.is_none(),
+        "session {:?} has ended",
+        request.session
+    );
     anyhow::ensure!(
         sessions.len() < MAX_SESSIONS,
         "too many sessions ({MAX_SESSIONS})"
@@ -223,6 +256,7 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
             last_output: SystemTime::now(),
             clients: HashMap::new(),
             input_received: HashMap::new(),
+            fresh_attach_offset: 0,
         }),
     });
     sessions.insert(request.session.clone(), session.clone());
@@ -329,6 +363,9 @@ fn serve_attach(
             None => state.log.end().saturating_sub(request.history_bytes),
         };
         let (from, data) = state.log.read_from(wanted);
+        if request.resume_output_offset.is_none() {
+            state.fresh_attach_offset = state.log.end();
+        }
         let input_received = state
             .input_received
             .get(&request.client_id)

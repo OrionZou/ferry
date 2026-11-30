@@ -1814,6 +1814,9 @@ pub struct TerminalView {
     /// The next subshell bootstrap goes to a shell that may have been set up before (a remote
     /// session attached again), so Ferry's earlier setup is cleared first.
     reset_next_subshell_bootstrap: bool,
+
+    /// A command to run in the next subshell once it is set up for blocks.
+    command_after_subshell_setup: Option<String>,
     env_vars: Vec<EnvVar>,
 
     show_snackbar: bool,
@@ -2619,6 +2622,7 @@ impl TerminalView {
             settings_import_onboarding_block: None,
             pending_auto_bootstrap_shell_type: None,
             reset_next_subshell_bootstrap: false,
+            command_after_subshell_setup: None,
             pending_env_var_collection: None,
             env_vars: Vec::new(),
             show_snackbar: true,
@@ -4026,16 +4030,19 @@ impl TerminalView {
     /// Like [`Self::set_pending_command`], for a command that opens a `shell_type` subshell
     /// (such as a remote session), which is then set up for blocks without asking.
     /// `was_set_up_before` says that the shell may already carry Ferry's setup from an earlier
-    /// attach, which is then cleared so that the setup runs again.
+    /// attach, which is then cleared so that the setup runs again. `after_setup` is run in the
+    /// subshell once it is set up.
     pub fn set_pending_subshell_command(
         &mut self,
         exec: &str,
         shell_type: ShellType,
         was_set_up_before: bool,
+        after_setup: Option<String>,
         ctx: &mut ViewContext<Self>,
     ) {
         self.pending_auto_bootstrap_shell_type = Some(shell_type);
         self.reset_next_subshell_bootstrap = was_set_up_before;
+        self.command_after_subshell_setup = after_setup;
         self.set_pending_command(exec, ctx);
     }
 
@@ -4433,6 +4440,16 @@ impl TerminalView {
         let active_session_id = self.active_block_session_id();
         self.warpify_state.on_warpify_start(active_session_id);
         self.refresh_warp_prompt(ctx);
+
+        // Runs once the subshell's first prompt is ready: on its next completed block, or
+        // after a short wait if that already happened.
+        if let Some(command) = self.command_after_subshell_setup.take() {
+            self.set_pending_command(&command, ctx);
+            let _ = ctx.spawn(
+                warpui::r#async::Timer::after(Duration::from_millis(500)),
+                |me, _, ctx| me.execute_pending_command((), ctx),
+            );
+        }
     }
 
     fn handle_ssh_success_block_events(
