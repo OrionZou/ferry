@@ -1,6 +1,7 @@
 //! The remote hosts panel: hosts named in `~/.ferry/ssh_config` (which includes
 //! `~/.ssh/config`) and the account's other Ferry installations, each checked over SSH and
-//! reachable with mosh + zellij.
+//! reached with `ferry-ssh-worker`: sessions that keep running when the connection drops,
+//! shown with Ferry's own terminal.
 //!
 //! [`RemoteHosts`] is the app-wide model that knows the hosts and their state and reports this
 //! installation to the account's device list. [`view::RemoteHostsPanel`] shows it in the left
@@ -17,9 +18,9 @@ use async_io::{Async, Timer};
 use futures::future::{join_all, select, Either};
 use futures::FutureExt as _;
 use instant::Instant;
-use remote_hosts::command::Target;
+use remote_hosts::command::{worker_list_args, Target};
 use remote_hosts::device::{self, DeviceRecord};
-use remote_hosts::probe::{self, ProbeFailure, ProbeReport};
+use remote_hosts::probe::{self, ProbeFailure, WorkerListing};
 use remote_hosts::ssh_config::{self, SshConfig};
 use warp_core::channel::ChannelState;
 use warpui::{Entity, ModelContext, SingletonEntity};
@@ -80,10 +81,10 @@ enum EntryKind {
 #[derive(Clone, Debug)]
 pub enum HostStatus {
     Checking,
-    /// Logging in over SSH works and mosh and zellij are installed.
+    /// Logging in over SSH works and `ferry-ssh-worker` is (or can be put) there.
     Online {
         target: Target,
-        report: ProbeReport,
+        listing: WorkerListing,
     },
     Offline(OfflineReason),
 }
@@ -95,18 +96,15 @@ pub enum OfflineReason {
         failure: ProbeFailure,
         target: Option<Target>,
     },
-    /// Logged in, but `mosh-server` or `zellij` is missing on the host.
-    MissingTools {
-        target: Target,
-        mosh_server: bool,
-        zellij: bool,
-    },
+    /// Logged in, but the host has no compatible `ferry-ssh-worker` and the local one cannot
+    /// run there.
+    NoWorker { os: String, arch: String },
     /// The device reported that no SSH server runs on it.
     NoSshServer,
     /// None of the device's addresses answered.
     NoReachableAddress,
-    /// `ssh` could not be started on this machine.
-    NoSshClient,
+    /// `ferry-ssh-worker` could not be started on this machine.
+    NoLocalWorker,
 }
 
 impl HostStatus {
@@ -520,17 +518,17 @@ async fn check_host(config_path: &Path, kind: EntryKind) -> HostStatus {
         }
     };
 
-    let mut command = command::r#async::Command::new("ssh");
+    let mut command = command::r#async::Command::new(worker_path());
     command
-        .args(probe::probe_args(config_path, &target))
+        .args(worker_list_args(config_path, &target))
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     let output = command.output().boxed();
     let output = match select(output, Timer::after(PROBE_TIMEOUT)).await {
         Either::Left((Ok(output), _)) => output,
         Either::Left((Err(error), _)) => {
-            log::warn!("Could not run ssh: {error}");
-            return HostStatus::Offline(OfflineReason::NoSshClient);
+            log::warn!("Could not run ferry-ssh-worker: {error}");
+            return HostStatus::Offline(OfflineReason::NoLocalWorker);
         }
         Either::Right(_) => {
             return HostStatus::Offline(OfflineReason::Probe {
@@ -545,17 +543,26 @@ async fn check_host(config_path: &Path, kind: EntryKind) -> HostStatus {
         &String::from_utf8_lossy(&output.stderr),
     );
     match outcome {
-        Ok(report) if report.can_connect() => HostStatus::Online { target, report },
-        Ok(report) => HostStatus::Offline(OfflineReason::MissingTools {
-            target,
-            mosh_server: report.mosh_server.is_some(),
-            zellij: report.zellij.is_some(),
+        Ok(listing) if listing.can_connect() => HostStatus::Online { target, listing },
+        Ok(listing) => HostStatus::Offline(OfflineReason::NoWorker {
+            os: listing.os,
+            arch: listing.arch,
         }),
         Err(failure) => HostStatus::Offline(OfflineReason::Probe {
             failure,
             target: Some(target),
         }),
     }
+}
+
+/// The `ferry-ssh-worker` that came with this app: next to its binary (also inside the macOS
+/// bundle), or else the one on `PATH`.
+pub fn worker_path() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("ferry-ssh-worker")))
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| PathBuf::from("ferry-ssh-worker"))
 }
 
 /// The best of a device's addresses at which an SSH server answers: tried all at once,

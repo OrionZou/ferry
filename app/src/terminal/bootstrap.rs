@@ -260,6 +260,22 @@ pub fn init_subshell_command(
     }
 }
 
+/// Shell code that undoes an earlier Ferry setup in a subshell, so that it can be set up
+/// again: a remote session attached anew is still set up from the previous attach, but
+/// reports to a session id that no longer exists. Only Ferry's own prompt hooks are removed.
+pub fn reset_subshell_setup(shell_type: ShellType) -> Option<&'static str> {
+    match shell_type {
+        ShellType::Bash => Some(
+            r#"unset WARP_BOOTSTRAPPED; precmd_functions=("${precmd_functions[@]/#warp_*/}"); precmd_functions=("${precmd_functions[@]/#user_prompt_command/}"); preexec_functions=("${preexec_functions[@]/#warp_*/}")"#,
+        ),
+        ShellType::Zsh => Some(
+            r#"unset WARP_BOOTSTRAPPED; precmd_functions=(${precmd_functions:#warp_*}); preexec_functions=(${preexec_functions:#warp_*})"#,
+        ),
+        ShellType::Fish => Some("set -e WARP_BOOTSTRAPPED"),
+        ShellType::PowerShell => None,
+    }
+}
+
 /// Returns the init subshell script for the given `shell_type` (e.g. the script that emits the
 /// subshell version of the InitShell DCS hook).
 ///

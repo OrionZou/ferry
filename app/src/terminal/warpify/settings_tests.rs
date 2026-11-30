@@ -170,3 +170,24 @@ fn test_wsl_subshell_detection_fail() {
         )
     });
 }
+
+#[test]
+fn ferry_ssh_worker_attach_opens_a_subshell() {
+    for command in [
+        "ferry-ssh-worker mac work",
+        "/opt/ferry/ferry-ssh-worker -F /home/me/.ferry/ssh_config -p 1111 -l me 10.0.0.2 work",
+        "'/Applications/My Ferry.app/Contents/MacOS/ferry-ssh-worker' mac '工作'",
+    ] {
+        assert!(super::is_ferry_ssh_worker_attach(command), "{command}");
+    }
+    for command in [
+        "ferry-ssh-worker --list mac",
+        "ferry-ssh-worker install mac",
+        "ferry-ssh-worker --help",
+        "my-ferry-ssh-worker mac work",
+        "echo ferry-ssh-worker mac work",
+        "ferry-ssh-worker 'unterminated",
+    ] {
+        assert!(!super::is_ferry_ssh_worker_attach(command), "{command}");
+    }
+}

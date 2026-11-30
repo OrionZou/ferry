@@ -11,9 +11,8 @@ dirs.workspace = true
 gethostname = "1.1.0"
 log.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 nix = { workspace = true, features = ["net"] }
 
-[dev-dependencies]
-serde_json.workspace = true

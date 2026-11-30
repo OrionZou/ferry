@@ -467,10 +467,32 @@ impl Entity for WarpifySettings {
 
 impl SingletonEntity for WarpifySettings {}
 
+/// Whether `command` attaches to a remote session with `ferry-ssh-worker`, which opens the
+/// remote login shell (rather than listing sessions or installing).
+fn is_ferry_ssh_worker_attach(command: &str) -> bool {
+    let Some(words) = shlex::split(command) else {
+        return false;
+    };
+    let Some(program) = words.first() else {
+        return false;
+    };
+    let is_worker = program == "ferry-ssh-worker" || program.ends_with("/ferry-ssh-worker");
+    is_worker
+        && !words.iter().skip(1).any(|word| {
+            matches!(
+                word.as_str(),
+                "--list" | "--help" | "-h" | "--version" | "-V" | "install" | "list"
+            )
+        })
+}
+
 /// This is the other impl block for this model. This one contains the actual subshell-specific
 /// logic.
 impl WarpifySettings {
     fn is_built_in_subshell_match(command: &str) -> bool {
+        if is_ferry_ssh_worker_attach(command) {
+            return true;
+        }
         for command_regex in SUBSHELL_COMMAND_REGEXES.iter() {
             if command_regex.is_match(command) {
                 return true;

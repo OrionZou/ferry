@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use pathfinder_color::ColorU;
 use remote_hosts::command::{
-    mosh_command, ssh_login_command, validate_session_name, RemoteTools, SessionNameError, Target,
+    ssh_login_command, validate_session_name, worker_attach_command, SessionNameError, Target,
     MAX_SESSION_NAME_CHARS,
 };
 use remote_hosts::probe::ProbeFailure;
@@ -27,9 +27,10 @@ use warpui::{
     ViewHandle,
 };
 
-use super::{HostEntry, HostKey, HostSource, HostStatus, OfflineReason, RemoteHosts};
+use super::{worker_path, HostEntry, HostKey, HostSource, HostStatus, OfflineReason, RemoteHosts};
 use crate::appearance::Appearance;
 use crate::editor::{EditorView, Event as EditorEvent, SingleLineEditorOptions, TextOptions};
+use crate::terminal::shell::ShellType;
 
 const HORIZONTAL_PADDING: f32 = 8.;
 const STATUS_DOT_SIZE: f32 = 8.;
@@ -70,10 +71,14 @@ pub enum RemoteHostsPanelAction {
 }
 
 pub enum RemoteHostsPanelEvent {
-    /// Open a new terminal tab titled `title` and run `command` in it.
+    /// Open a new terminal tab titled `title` and run `command` in it. With `remote_shell`,
+    /// the command opens that shell remotely and the tab sets it up for Ferry's blocks;
+    /// `was_set_up_before` says the shell already existed and may carry an earlier setup.
     RunInNewTab {
         title: String,
         command: String,
+        remote_shell: Option<ShellType>,
+        was_set_up_before: bool,
     },
     OpenFile(PathBuf),
 }
@@ -95,7 +100,7 @@ impl RemoteHostsPanel {
             EditorView::single_line(options, ctx)
         });
         session_editor.update(ctx, |editor, ctx| {
-            editor.set_placeholder_text(i18n::tr("zellij session name"), ctx);
+            editor.set_placeholder_text(i18n::tr("Session name"), ctx);
         });
         ctx.subscribe_to_view(&session_editor, |me, _, event, ctx| match event {
             EditorEvent::Enter => me.connect_with_typed_name(ctx),
@@ -135,11 +140,11 @@ impl RemoteHostsPanel {
             .retain(|key, _| model.entries().iter().any(|entry| entry.key == *key));
         for entry in model.entries() {
             let states = self.host_mouse_states.entry(entry.key.clone()).or_default();
-            if let Some(HostStatus::Online { report, .. }) = model.status(&entry.key) {
+            if let Some(HostStatus::Online { listing, .. }) = model.status(&entry.key) {
                 states
                     .sessions
-                    .retain(|name, _| report.sessions.iter().any(|s| s.name == *name));
-                for session in &report.sessions {
+                    .retain(|name, _| listing.sessions.iter().any(|s| s.name == *name));
+                for session in &listing.sessions {
                     states.sessions.entry(session.name.clone()).or_default();
                 }
             }
@@ -173,26 +178,27 @@ impl RemoteHostsPanel {
         let Some(entry) = model.entries().iter().find(|entry| entry.key == *key) else {
             return;
         };
-        let Some(HostStatus::Online { target, report }) = model.status(key) else {
+        let Some(HostStatus::Online { target, listing }) = model.status(key) else {
             return;
         };
-        let (Some(mosh_server), Some(zellij)) = (&report.mosh_server, &report.zellij) else {
-            return;
+        let command = worker_attach_command(&worker_path(), model.config_path(), target, session);
+        // Typing Ferry's shell setup into a session where a program is running would go to that
+        // program, so only a shell waiting at its prompt is set up.
+        let existing = listing.session(session);
+        let is_busy = existing.is_some_and(|session| session.busy);
+        let remote_shell = if is_busy {
+            None
+        } else {
+            ShellType::from_name(listing.shell_of(session))
         };
-        let command = mosh_command(
-            model.config_path(),
-            target,
-            &RemoteTools {
-                mosh_server,
-                zellij,
-                os: &report.os,
-                utf8_locale: report.utf8_locale,
-            },
-            session,
-        );
         let title = format!("{}: {session}", entry.name);
         self.session_error = None;
-        ctx.emit(RemoteHostsPanelEvent::RunInNewTab { title, command });
+        ctx.emit(RemoteHostsPanelEvent::RunInNewTab {
+            title,
+            command,
+            remote_shell,
+            was_set_up_before: existing.is_some(),
+        });
         ctx.notify();
     }
 
@@ -206,7 +212,12 @@ impl RemoteHostsPanel {
         };
         let command = ssh_login_command(model.config_path(), &target);
         let title = entry.name.clone();
-        ctx.emit(RemoteHostsPanelEvent::RunInNewTab { title, command });
+        ctx.emit(RemoteHostsPanelEvent::RunInNewTab {
+            title,
+            command,
+            remote_shell: None,
+            was_set_up_before: false,
+        });
     }
 
     fn render_header(&self, appearance: &Appearance, app: &AppContext) -> Box<dyn Element> {
@@ -415,7 +426,7 @@ impl RemoteHostsPanel {
             None | Some(HostStatus::Checking) => {
                 column.add_child(small_text(i18n::tr("Checking…"), sub_text, appearance));
             }
-            Some(HostStatus::Online { report, .. }) => {
+            Some(HostStatus::Online { listing, .. }) => {
                 column.add_child(self.render_connect_row(states, appearance));
                 if let Some(error) = &self.session_error {
                     column.add_child(small_text(
@@ -424,33 +435,27 @@ impl RemoteHostsPanel {
                         appearance,
                     ));
                 }
-                if report.sessions.is_empty() {
+                if listing.sessions.is_empty() {
                     column.add_child(small_text(
-                        i18n::tr("No zellij sessions yet. Type a name to create one."),
+                        i18n::tr("No sessions yet. Type a name to create one."),
                         sub_text,
                         appearance,
                     ));
                 } else {
                     column.add_child(small_text(
-                        i18n::tr("zellij sessions (click one to attach):"),
+                        i18n::tr("Sessions (click one to attach):"),
                         sub_text,
                         appearance,
                     ));
                 }
-                // Running sessions first, then ones that can be resurrected.
-                let sessions = report
-                    .sessions
-                    .iter()
-                    .filter(|session| !session.exited)
-                    .chain(report.sessions.iter().filter(|session| session.exited));
-                for session in sessions {
+                for session in &listing.sessions {
                     let Some(mouse_state) = states.sessions.get(&session.name) else {
                         continue;
                     };
                     column.add_child(render_session_row(
                         &entry.key,
                         &session.name,
-                        session.exited,
+                        session.busy,
                         mouse_state.clone(),
                         appearance,
                     ));
@@ -619,7 +624,7 @@ impl TypedActionView for RemoteHostsPanel {
 fn render_session_row(
     key: &HostKey,
     name: &str,
-    exited: bool,
+    busy: bool,
     mouse_state: MouseStateHandle,
     appearance: &Appearance,
 ) -> Box<dyn Element> {
@@ -652,9 +657,9 @@ fn render_session_row(
                 )
                 .finish(),
             );
-        if exited {
+        if busy {
             row.add_child(
-                Text::new_inline(i18n::tr("exited").to_owned(), font, 10.)
+                Text::new_inline(i18n::tr("running a program").to_owned(), font, 10.)
                     .with_color(sub_text)
                     .finish(),
             );
@@ -767,12 +772,12 @@ fn login_target(status: &HostStatus) -> Option<Target> {
                 | ProbeFailure::Other(_),
             target,
         }) => target.clone(),
-        HostStatus::Offline(OfflineReason::MissingTools { target, .. }) => Some(target.clone()),
         HostStatus::Offline(
             OfflineReason::Probe { .. }
+            | OfflineReason::NoWorker { .. }
             | OfflineReason::NoSshServer
             | OfflineReason::NoReachableAddress
-            | OfflineReason::NoSshClient,
+            | OfflineReason::NoLocalWorker,
         )
         | HostStatus::Online { .. }
         | HostStatus::Checking => None,
@@ -804,25 +809,19 @@ fn offline_reason_text(reason: &OfflineReason) -> String {
                 i18n::tr!("The check failed: {detail}", detail = detail)
             }
         },
-        OfflineReason::MissingTools {
-            mosh_server,
-            zellij,
-            ..
-        } => match (mosh_server, zellij) {
-            (false, false) => i18n::tr("mosh and zellij are not installed on this host.").to_owned(),
-            (false, true) => i18n::tr("mosh is not installed on this host.").to_owned(),
-            (true, false) | (true, true) => {
-                i18n::tr("zellij is not installed on this host.").to_owned()
-            }
-        },
+        OfflineReason::NoWorker { os, arch } => i18n::tr!(
+            "This host ({os} {arch}) has no ferry-ssh-worker, and this computer's cannot run there. Install Ferry on it first.",
+            os = os,
+            arch = arch
+        ),
         OfflineReason::NoSshServer => {
             i18n::tr("No SSH server is running on this device.").to_owned()
         }
         OfflineReason::NoReachableAddress => {
             i18n::tr("None of this device's addresses can be reached from here.").to_owned()
         }
-        OfflineReason::NoSshClient => {
-            i18n::tr("ssh could not be started on this computer.").to_owned()
+        OfflineReason::NoLocalWorker => {
+            i18n::tr("ferry-ssh-worker could not be started on this computer.").to_owned()
         }
     }
 }

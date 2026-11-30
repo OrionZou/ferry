@@ -1810,6 +1810,10 @@ pub struct TerminalView {
     /// The type of the subshell that we will bootstrap/"warpify"" on the next [`AfterBlockStarted`]
     /// terminal model event. Will only be `Some` with a [`ShellType`] we can bootstrap.
     pending_auto_bootstrap_shell_type: Option<ShellType>,
+
+    /// The next subshell bootstrap goes to a shell that may have been set up before (a remote
+    /// session attached again), so Ferry's earlier setup is cleared first.
+    reset_next_subshell_bootstrap: bool,
     env_vars: Vec<EnvVar>,
 
     show_snackbar: bool,
@@ -2614,6 +2618,7 @@ impl TerminalView {
             onboarding_prompt_block: None,
             settings_import_onboarding_block: None,
             pending_auto_bootstrap_shell_type: None,
+            reset_next_subshell_bootstrap: false,
             pending_env_var_collection: None,
             env_vars: Vec::new(),
             show_snackbar: true,
@@ -4016,6 +4021,22 @@ impl TerminalView {
         self.input.update(ctx, |input, ctx| {
             input.set_pending_command(exec, ctx);
         })
+    }
+
+    /// Like [`Self::set_pending_command`], for a command that opens a `shell_type` subshell
+    /// (such as a remote session), which is then set up for blocks without asking.
+    /// `was_set_up_before` says that the shell may already carry Ferry's setup from an earlier
+    /// attach, which is then cleared so that the setup runs again.
+    pub fn set_pending_subshell_command(
+        &mut self,
+        exec: &str,
+        shell_type: ShellType,
+        was_set_up_before: bool,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        self.pending_auto_bootstrap_shell_type = Some(shell_type);
+        self.reset_next_subshell_bootstrap = was_set_up_before;
+        self.set_pending_command(exec, ctx);
     }
 
     pub fn set_pending_command_queue(
@@ -6858,10 +6879,15 @@ impl TerminalView {
     ) {
         let session_id = crate::terminal::bootstrap::generate_session_id();
         self.model.lock().register_session_id(session_id);
-        self.clear_line_editor_and_write_to_pty(
-            init_subshell_command(shell_type, &self.env_vars, session_id, ctx).into_bytes(),
-            ctx,
-        );
+        let mut command = init_subshell_command(shell_type, &self.env_vars, session_id, ctx);
+        if std::mem::take(&mut self.reset_next_subshell_bootstrap) {
+            if let Some(reset) =
+                shell_type.and_then(crate::terminal::bootstrap::reset_subshell_setup)
+            {
+                command = format!(" {reset};{command}");
+            }
+        }
+        self.clear_line_editor_and_write_to_pty(command.into_bytes(), ctx);
         self.write_to_pty(vec![escape_sequences::C0::CR], ctx);
     }
 

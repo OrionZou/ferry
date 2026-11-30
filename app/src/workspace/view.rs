@@ -6343,8 +6343,19 @@ impl Workspace {
         }
         let panel = ctx.add_typed_action_view(RemoteHostsPanel::new);
         ctx.subscribe_to_view(&panel, |me, _, event, ctx| match event {
-            RemoteHostsPanelEvent::RunInNewTab { title, command } => {
-                me.run_in_new_terminal_tab(title.clone(), command, ctx);
+            RemoteHostsPanelEvent::RunInNewTab {
+                title,
+                command,
+                remote_shell,
+                was_set_up_before,
+            } => {
+                me.run_in_new_terminal_tab(
+                    title.clone(),
+                    command,
+                    *remote_shell,
+                    *was_set_up_before,
+                    ctx,
+                );
             }
             RemoteHostsPanelEvent::OpenFile(path) => {
                 me.add_tab_for_code_file(path.clone(), None, ctx);
@@ -6356,10 +6367,14 @@ impl Workspace {
     }
 
     /// Opens a terminal tab titled `title` and runs `command` in it once its shell is ready.
+    /// With `remote_shell`, `command` opens that shell remotely, and it is set up for Ferry's
+    /// blocks as soon as it starts.
     fn run_in_new_terminal_tab(
         &mut self,
         title: String,
         command: &str,
+        remote_shell: Option<ShellType>,
+        was_set_up_before: bool,
         ctx: &mut ViewContext<Self>,
     ) {
         let startup_directory =
@@ -6378,8 +6393,16 @@ impl Workspace {
             .active_tab_pane_group()
             .read(ctx, |pane_group, ctx| pane_group.active_session_view(ctx));
         match terminal {
-            Some(terminal) => terminal.update(ctx, |terminal, ctx| {
-                terminal.set_pending_command(command, ctx);
+            Some(terminal) => terminal.update(ctx, |terminal, ctx| match remote_shell {
+                Some(shell_type) => {
+                    terminal.set_pending_subshell_command(
+                        command,
+                        shell_type,
+                        was_set_up_before,
+                        ctx,
+                    );
+                }
+                None => terminal.set_pending_command(command, ctx),
             }),
             None => log::error!("The new tab has no terminal to run the command in"),
         }

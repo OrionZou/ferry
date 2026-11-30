@@ -609,6 +609,22 @@ EOF
   # Make the script executable
   chmod +x "$CLI_SCRIPT_PATH"
 
+  # Ferry ships ferry-ssh-worker (persistent remote shells) next to its binary, where
+  # other machines' workers look for it, with a CLI wrapper beside `ferry`.
+  if [[ $RELEASE_CHANNEL = "oss" ]]; then
+    echo "Building ferry-ssh-worker..."
+    if [[ $BUILD_BINARY == true ]]; then
+      cargo build --profile "$CARGO_PROFILE" -p ferry_ssh_worker --target "$DEFAULT_TARGET"
+    fi
+    cp "$BUNDLE_DIR/../../ferry-ssh-worker" "$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/MacOS/ferry-ssh-worker"
+    cat > "$BUNDLED_RESOURCES_DIR/bin/ferry-ssh-worker" << 'EOF'
+#!/bin/bash
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec "$script_dir/../../MacOS/ferry-ssh-worker" "$@"
+EOF
+    chmod +x "$BUNDLED_RESOURCES_DIR/bin/ferry-ssh-worker"
+  fi
+
   if [[ ",$FEATURES," =~ ",warp_control_cli," ]]; then
     # Each value must match `Channel::warpctrl_command_name` in the Rust source.
     if [[ $RELEASE_CHANNEL = "stable" ]]; then

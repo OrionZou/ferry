@@ -288,6 +288,21 @@ else
   echo 'Skipping `cargo build` step due to --skip-build argument'
 fi
 
+# Ferry ships ferry-ssh-worker (persistent remote shells) next to its binary.
+WORKER_PATH=""
+if [[ "$RELEASE_CHANNEL" == "oss" && "$ARTIFACT" == "app" ]]; then
+  WORKER_PATH="$CARGO_TARGET_OUTPUT_DIR/ferry-ssh-worker"
+  if [[ "$BUILD" == "true" ]]; then
+    cargo build -p ferry_ssh_worker --profile "$CARGO_PROFILE"
+    strip --strip-all "$WORKER_PATH"
+  fi
+  if [[ ! -f "$WORKER_PATH" ]]; then
+    echo "Missing $WORKER_PATH; build it with cargo build -p ferry_ssh_worker --profile $CARGO_PROFILE"
+    exit 1
+  fi
+fi
+export WORKER_PATH
+
 if [[ "$ARTIFACT" == "warpctrl" ]]; then
   echo "Copying control-mode binary into $OUT_DIR/$WARP_BIN"
   cp "$EXECUTABLE_PATH" "$OUT_DIR/$WARP_BIN"

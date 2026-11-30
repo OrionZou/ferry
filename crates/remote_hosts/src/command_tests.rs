@@ -3,55 +3,38 @@ use std::path::Path;
 use super::*;
 
 const CONFIG: &str = "/home/me/.ferry/ssh_config";
+const WORKER: &str = "/opt/ferry/ferry-ssh-worker";
 
-fn tools(utf8_locale: bool, os: &'static str) -> RemoteTools<'static> {
-    RemoteTools {
-        mosh_server: "/opt/homebrew/bin/mosh-server",
-        zellij: "/opt/homebrew/bin/zellij",
-        os,
-        utf8_locale,
-    }
+#[test]
+fn worker_commands_for_an_alias() {
+    let target = Target::Alias("mac".into());
+    assert_eq!(
+        worker_attach_command(Path::new(WORKER), Path::new(CONFIG), &target, "main"),
+        "/opt/ferry/ferry-ssh-worker -F /home/me/.ferry/ssh_config mac main"
+    );
+    assert_eq!(
+        worker_list_args(Path::new(CONFIG), &target),
+        ["--list", "--json", "--batch", "-F", CONFIG, "mac"]
+    );
 }
 
 #[test]
-fn mosh_command_for_an_alias() {
+fn worker_command_for_an_address_quotes_what_needs_it() {
+    let target = Target::Address {
+        host: "192.168.0.9".into(),
+        user: Some("orion".into()),
+        port: 1111,
+    };
     assert_eq!(
-        mosh_command(
+        worker_attach_command(
+            Path::new("/Applications/My Ferry.app/Contents/MacOS/ferry-ssh-worker"),
             Path::new(CONFIG),
-            &Target::Alias("mac".into()),
-            &tools(true, "Darwin"),
-            "main"
+            &target,
+            "工作"
         ),
-        "mosh '--ssh=ssh -F /home/me/.ferry/ssh_config' --server=/opt/homebrew/bin/mosh-server \
-         mac -- /opt/homebrew/bin/zellij attach --create main"
+        "'/Applications/My Ferry.app/Contents/MacOS/ferry-ssh-worker' -F /home/me/.ferry/ssh_config \
+         -p 1111 -l orion 192.168.0.9 '工作'"
     );
-}
-
-#[test]
-fn mosh_command_sets_a_locale_when_the_host_has_none() {
-    let command = mosh_command(
-        Path::new(CONFIG),
-        &Target::Address {
-            host: "192.168.0.9".into(),
-            user: Some("orion".into()),
-            port: 2222,
-        },
-        &tools(false, "Linux"),
-        "工作",
-    );
-    assert_eq!(
-        command,
-        "mosh '--ssh=ssh -F /home/me/.ferry/ssh_config -p 2222' \
-         '--server=env LC_ALL=C.UTF-8 /opt/homebrew/bin/mosh-server' orion@192.168.0.9 -- \
-         /opt/homebrew/bin/zellij attach --create '工作'"
-    );
-    let mac = mosh_command(
-        Path::new(CONFIG),
-        &Target::Alias("m".into()),
-        &tools(false, "Darwin"),
-        "s",
-    );
-    assert!(mac.contains("LC_ALL=en_US.UTF-8"), "{mac}");
 }
 
 #[test]

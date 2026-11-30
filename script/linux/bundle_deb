@@ -89,6 +89,9 @@ source "$WORKSPACE_ROOT_DIR/script/linux/bundle_install" "$PKGDIR"
 if [ "$ARTIFACT" = "app" ]; then
   mkdir -p "$PKGDIR/usr/bin"
   ln -s "$OPT_DIR/$BINARY_NAME" "$PKGDIR/usr/bin/$LAUNCHER_NAME"
+  if [ -n "$WORKER_PATH" ]; then
+    ln -s "$OPT_DIR/ferry-ssh-worker" "$PKGDIR/usr/bin/ferry-ssh-worker"
+  fi
 fi
 
 # Ship the licenses where Debian tooling expects them.
