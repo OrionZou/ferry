@@ -120,3 +120,37 @@ fn kill_args() {
         ["--kill", "work", "--batch", "-F", CONFIG, "mac"]
     );
 }
+
+#[test]
+fn powershell_commands_run_quoted_programs_with_the_call_operator() {
+    let args = |args: &[&str]| args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        join_quoted(
+            &args(&[
+                "C:/Users/me/AppData/Local/Programs/Ferry/ferry-ssh-worker.exe",
+                "-F",
+                "C:/Users/me/.ferry/ssh_config",
+                "dev",
+                "main",
+            ]),
+            Shell::PowerShell
+        ),
+        "C:/Users/me/AppData/Local/Programs/Ferry/ferry-ssh-worker.exe -F C:/Users/me/.ferry/ssh_config dev main"
+    );
+    assert_eq!(
+        join_quoted(
+            &args(&[
+                "C:/Users/Jo Lee/Ferry/ferry-ssh-worker.exe",
+                "--cwd",
+                "~/it's here",
+                "user@host",
+            ]),
+            Shell::PowerShell
+        ),
+        "& 'C:/Users/Jo Lee/Ferry/ferry-ssh-worker.exe' --cwd '~/it''s here' 'user@host'"
+    );
+    assert_eq!(
+        join_quoted(&args(&["/opt/my apps/worker", "a,b"]), Shell::Posix),
+        "'/opt/my apps/worker' a,b"
+    );
+}

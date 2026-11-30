@@ -151,6 +151,30 @@ if (-Not $SKIP_BUILD_BINARY) {
         exit 1
     }
 
+    # Ferry ships ferry-ssh-worker (persistent remote shells) next to its binary, plus the
+    # worker for other platforms in ferry-ssh-worker-binaries\, which it installs on remote
+    # hosts that have none. Those can't be built here: put them in
+    # $env:FERRY_SSH_WORKER_EXTRA_BINARIES\<platform>\ferry-ssh-worker (built with
+    # script/build_ferry_ssh_worker_binaries on Linux and macOS).
+    if ("$CHANNEL" -eq 'oss') {
+        Write-Output 'Building ferry-ssh-worker'
+        cargo build -p ferry_ssh_worker --profile "$CARGO_PROFILE" --target $PLATFORM_TARGET
+        if (-Not $?) {
+            Write-Error 'Failed to build ferry-ssh-worker'
+            exit 1
+        }
+        $WORKER_BINARIES_DIR = "$CARGO_TARGET_OUTPUT_DIR\ferry-ssh-worker-binaries"
+        if (Test-Path $WORKER_BINARIES_DIR) {
+            Remove-Item -Recurse -Force $WORKER_BINARIES_DIR
+        }
+        New-Item -ItemType Directory -Force -Path $WORKER_BINARIES_DIR | Out-Null
+        if ($env:FERRY_SSH_WORKER_EXTRA_BINARIES) {
+            Copy-Item -Recurse -Force -Path "$env:FERRY_SSH_WORKER_EXTRA_BINARIES\*" -Destination $WORKER_BINARIES_DIR
+        } else {
+            Write-Warning 'FERRY_SSH_WORKER_EXTRA_BINARIES is not set: Ferry will not be able to install ferry-ssh-worker on remote hosts'
+        }
+    }
+
     # If we desire an executable name different from the cargo bin, rename it.
     if ("$WARP_BIN.exe" -ne $BINARY_NAME) {
         $binarySource = "$CARGO_TARGET_OUTPUT_DIR\$WARP_BIN.exe"

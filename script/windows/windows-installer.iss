@@ -133,6 +133,11 @@ Source: "..\..\app\assets\bundled\bootstrap\pwsh.ps1"; DestDir: "{app}"
 Source: "{#AssetsDir}\{#Arch}\dxcompiler.dll"; DestDir: "{app}"
 Source: "{#AssetsDir}\{#Arch}\dxil.dll"; DestDir: "{app}"
 Source: "{#TargetProfileDir}\resources\*"; DestDir: "{app}\resources"; Flags: ignoreversion recursesubdirs
+#if ReleaseChannel == "oss"
+; ferry-ssh-worker, and the workers Ferry installs on remote hosts that have none.
+Source: "{#TargetProfileDir}\ferry-ssh-worker.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#TargetProfileDir}\ferry-ssh-worker-binaries\*"; DestDir: "{app}\ferry-ssh-worker-binaries"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist
+#endif
 
 [Registry]
 Root: HKCU; Subkey: "SOFTWARE\Warp.dev\{#MyAppName}"; Flags: uninsdeletekey

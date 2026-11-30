@@ -8,17 +8,21 @@
 //! the session natively. When the connection drops, the client connects again and continues
 //! from the last byte it received; input the session did not confirm is sent again.
 
-#![cfg(unix)]
-// `std::process::Command` only flashes a console window on Windows, which this crate does not
-// support.
+//! On Windows only the local side builds: attaching, listing, ending sessions and installing
+//! the worker on remote hosts. The daemon and proxy run on Unix remote hosts.
+
+// The client runs `ssh` in the user's terminal, where a console window is what it wants.
 #![allow(clippy::disallowed_types)]
 
 pub mod client;
+#[cfg(unix)]
 pub mod daemon;
 pub mod history;
 pub mod output_log;
 pub mod protocol;
+#[cfg(unix)]
 pub mod proxy;
+#[cfg(unix)]
 pub mod pty;
 pub mod remote;
 pub mod terminal;

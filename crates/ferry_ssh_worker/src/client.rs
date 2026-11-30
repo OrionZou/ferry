@@ -4,7 +4,6 @@
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::fd::AsFd as _;
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
@@ -17,7 +16,7 @@ use crate::protocol::{
 };
 use crate::remote::{self, quote, SshTarget};
 use crate::terminal::{
-    self, notice, report_link_state, text, AltScreenTracker, LinkState, RawMode,
+    self, notice, report_link_state, text, AltScreenTracker, Input, LinkState, Output, RawMode,
 };
 
 /// How often the client checks that the connection still works.
@@ -91,7 +90,7 @@ struct Client {
     /// The link state last reported to the terminal.
     reported_link: Option<LinkState>,
     alt_screen: AltScreenTracker,
-    stdout: File,
+    stdout: Output,
 }
 
 enum Outcome {
@@ -124,7 +123,7 @@ pub fn attach(options: AttachOptions) -> Result<i32> {
         notice_shown: false,
         reported_link: None,
         alt_screen: AltScreenTracker::default(),
-        stdout: File::from(io::stdout().as_fd().try_clone_to_owned()?),
+        stdout: Output::stdout()?,
     };
 
     // The first connection may ask for a password, so the terminal is still in normal mode.
@@ -172,7 +171,7 @@ fn random_id() -> String {
 
 fn spawn_stdin_reader(events: Sender<Event>) {
     thread::spawn(move || {
-        let mut stdin = io::stdin().lock();
+        let mut stdin = Input::stdin();
         let mut buffer = [0u8; 4096];
         loop {
             match stdin.read(&mut buffer) {

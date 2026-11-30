@@ -71,7 +71,7 @@ pub fn validate_session_name(name: &str) -> Result<&str, SessionNameError> {
 
 /// The `ssh` options that select `target`, for `ferry-ssh-worker` (which passes them on).
 fn worker_target_args(config_path: &Path, target: &Target) -> Vec<String> {
-    let mut args = vec!["-F".to_owned(), config_path.display().to_string()];
+    let mut args = vec!["-F".to_owned(), local_path(config_path)];
     match target {
         Target::Alias(alias) => args.push(alias.clone()),
         Target::Address { host, user, port } => {
@@ -128,7 +128,7 @@ pub fn worker_attach_command(
     history_bytes: Option<u64>,
     cwd: Option<&str>,
 ) -> String {
-    let mut args = vec![worker.display().to_string()];
+    let mut args = vec![local_path(worker)];
     if let Some(bytes) = history_bytes {
         args.push("--history".to_owned());
         args.push(bytes.to_string());
@@ -139,46 +139,93 @@ pub fn worker_attach_command(
     }
     args.extend(worker_target_args(config_path, target));
     args.push(session.to_owned());
-    join_quoted(&args)
+    join_quoted(&args, Shell::current())
 }
 
 /// The command, run in a remote session, that prints the session's earlier output with the
 /// worker at `remote_worker` (a path on the remote host). It starts with a space so that
 /// shells set to ignore such commands keep it out of their history.
 pub fn remote_history_command(remote_worker: &str) -> String {
-    format!(" {} history --before-attach", quote(remote_worker))
+    format!(
+        " {} history --before-attach",
+        quote(remote_worker, Shell::Posix)
+    )
 }
 
 /// The shell command that logs in to `target` with plain `ssh`, so that the user can confirm
 /// the host's key or type a password.
 pub fn ssh_login_command(config_path: &Path, target: &Target) -> String {
-    let mut args = vec![
-        "ssh".to_owned(),
-        "-F".to_owned(),
-        config_path.display().to_string(),
-    ];
+    let mut args = vec!["ssh".to_owned(), "-F".to_owned(), local_path(config_path)];
     args.extend(target.ssh_args());
-    join_quoted(&args)
+    join_quoted(&args, Shell::current())
 }
 
-fn join_quoted(args: &[String]) -> String {
+/// The kind of shell a command is written for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shell {
+    /// bash, zsh or fish.
+    Posix,
+    /// PowerShell, the shell Ferry opens on Windows.
+    PowerShell,
+}
+
+impl Shell {
+    /// The shell that runs the commands Ferry types into a local terminal.
+    fn current() -> Self {
+        if cfg!(windows) {
+            Self::PowerShell
+        } else {
+            Self::Posix
+        }
+    }
+}
+
+/// `path` as written in a local command. Windows paths get forward slashes, which Windows
+/// programs accept and no shell takes as an escape.
+fn local_path(path: &Path) -> String {
+    let path = path.display().to_string();
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path
+    }
+}
+
+/// `args` as a command for `shell`: the program, then its arguments, quoted as needed.
+fn join_quoted(args: &[String], shell: Shell) -> String {
     args.iter()
-        .map(|arg| quote(arg))
+        .enumerate()
+        .map(|(index, arg)| {
+            let quoted = quote(arg, shell);
+            // PowerShell takes a quoted first word as a string, not a program to run.
+            if index == 0 && shell == Shell::PowerShell && quoted != *arg {
+                format!("& {quoted}")
+            } else {
+                quoted
+            }
+        })
         .collect::<Vec<_>>()
         .join(" ")
 }
 
-/// Quotes `arg` for bash, zsh and fish alike: single quotes, with embedded single quotes
-/// written as `'\''`.
-fn quote(arg: &str) -> String {
+/// Quotes `arg` for `shell` when it needs it: single quotes, with embedded single quotes
+/// written as `'\''` for bash, zsh and fish, and as `''` for PowerShell.
+fn quote(arg: &str, shell: Shell) -> String {
+    let plain = match shell {
+        Shell::Posix => "@%+=:,./-_",
+        // PowerShell gives `@`, `%`, `+`, `=` and `,` meanings of their own in places.
+        Shell::PowerShell => ":./-_",
+    };
     let is_plain = !arg.is_empty()
         && arg
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c));
+            .all(|c| c.is_ascii_alphanumeric() || plain.contains(c));
     if is_plain {
-        arg.to_owned()
-    } else {
-        format!("'{}'", arg.replace('\'', r"'\''"))
+        return arg.to_owned();
+    }
+    match shell {
+        Shell::Posix => format!("'{}'", arg.replace('\'', r"'\''")),
+        Shell::PowerShell => format!("'{}'", arg.replace('\'', "''")),
     }
 }
 

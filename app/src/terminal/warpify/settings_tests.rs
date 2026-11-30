@@ -177,6 +177,9 @@ fn ferry_ssh_worker_attach_opens_a_subshell() {
         "ferry-ssh-worker mac work",
         "/opt/ferry/ferry-ssh-worker -F /home/me/.ferry/ssh_config -p 1111 -l me 10.0.0.2 work",
         "'/Applications/My Ferry.app/Contents/MacOS/ferry-ssh-worker' mac '工作'",
+        // As written for PowerShell on Windows.
+        "C:/Users/me/AppData/Local/Programs/Ferry/ferry-ssh-worker.exe -F C:/Users/me/.ferry/ssh_config dev work",
+        "& 'C:/Users/Jo Lee/Ferry/ferry-ssh-worker.exe' --cwd '~/it''s here' dev work",
     ] {
         assert!(super::is_ferry_ssh_worker_attach(command), "{command}");
     }

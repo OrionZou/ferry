@@ -1,79 +1,373 @@
 //! The local terminal: raw mode, its size and size changes, and messages to the user.
 
 use std::io::{self, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
 
-static WINDOW_CHANGED: AtomicBool = AtomicBool::new(false);
+pub use platform::{size, take_window_change, watch_window_changes, Input, Output, RawMode};
+#[cfg(unix)]
+use posix as platform;
+#[cfg(windows)]
+use win as platform;
 
-/// Puts stdin's terminal in raw mode until dropped. Does nothing when stdin is not a terminal.
-pub struct RawMode {
-    saved: Option<libc::termios>,
-}
+#[cfg(unix)]
+mod posix {
+    use std::fs::File;
+    use std::io::{self, Read};
+    use std::os::fd::AsFd as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
-impl RawMode {
-    pub fn enter() -> io::Result<Self> {
-        // SAFETY: isatty and tcgetattr only read; tcsetattr applies a termios we filled in.
-        unsafe {
-            if libc::isatty(0) != 1 {
-                return Ok(Self { saved: None });
-            }
-            let mut saved: libc::termios = std::mem::zeroed();
-            if libc::tcgetattr(0, &mut saved) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let mut raw = saved;
-            libc::cfmakeraw(&mut raw);
-            if libc::tcsetattr(0, libc::TCSANOW, &raw) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(Self { saved: Some(saved) })
-        }
+    static WINDOW_CHANGED: AtomicBool = AtomicBool::new(false);
+
+    /// Puts stdin's terminal in raw mode until dropped. Does nothing when stdin is not a terminal.
+    pub struct RawMode {
+        saved: Option<libc::termios>,
     }
-}
 
-impl Drop for RawMode {
-    fn drop(&mut self) {
-        if let Some(saved) = &self.saved {
-            // SAFETY: restores the attributes read in `enter`.
+    impl RawMode {
+        pub fn enter() -> io::Result<Self> {
+            // SAFETY: isatty and tcgetattr only read; tcsetattr applies a termios we filled in.
             unsafe {
-                libc::tcsetattr(0, libc::TCSANOW, saved);
+                if libc::isatty(0) != 1 {
+                    return Ok(Self { saved: None });
+                }
+                let mut saved: libc::termios = std::mem::zeroed();
+                if libc::tcgetattr(0, &mut saved) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                let mut raw = saved;
+                libc::cfmakeraw(&mut raw);
+                if libc::tcsetattr(0, libc::TCSANOW, &raw) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(Self { saved: Some(saved) })
             }
         }
     }
-}
 
-/// The terminal's size as columns and rows, or 80×24 when there is no terminal.
-pub fn size() -> (u16, u16) {
-    for fd in [1, 0, 2] {
-        // SAFETY: TIOCGWINSZ writes a winsize to the pointer.
+    impl Drop for RawMode {
+        fn drop(&mut self) {
+            if let Some(saved) = &self.saved {
+                // SAFETY: restores the attributes read in `enter`.
+                unsafe {
+                    libc::tcsetattr(0, libc::TCSANOW, saved);
+                }
+            }
+        }
+    }
+
+    /// The terminal's size as columns and rows, or 80×24 when there is no terminal.
+    pub fn size() -> (u16, u16) {
+        for fd in [1, 0, 2] {
+            // SAFETY: TIOCGWINSZ writes a winsize to the pointer.
+            unsafe {
+                let mut size: libc::winsize = std::mem::zeroed();
+                if libc::ioctl(fd, libc::TIOCGWINSZ as _, &mut size) == 0 && size.ws_col > 0 {
+                    return (size.ws_col, size.ws_row.max(1));
+                }
+            }
+        }
+        (80, 24)
+    }
+
+    extern "C" fn on_window_change(_: libc::c_int) {
+        WINDOW_CHANGED.store(true, Ordering::SeqCst);
+    }
+
+    /// Starts noticing terminal size changes.
+    pub fn watch_window_changes() {
+        // SAFETY: the handler only stores to an atomic.
         unsafe {
-            let mut size: libc::winsize = std::mem::zeroed();
-            if libc::ioctl(fd, libc::TIOCGWINSZ as _, &mut size) == 0 && size.ws_col > 0 {
-                return (size.ws_col, size.ws_row.max(1));
+            libc::signal(
+                libc::SIGWINCH,
+                on_window_change as extern "C" fn(libc::c_int) as libc::sighandler_t,
+            );
+        }
+    }
+
+    /// Whether the size changed since the last call.
+    pub fn take_window_change() -> bool {
+        WINDOW_CHANGED.swap(false, Ordering::SeqCst)
+    }
+
+    /// Where the session's output goes: stdout, unbuffered.
+    pub struct Output(File);
+
+    impl Output {
+        pub fn stdout() -> io::Result<Self> {
+            Ok(Self(File::from(io::stdout().as_fd().try_clone_to_owned()?)))
+        }
+    }
+
+    impl io::Write for Output {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.write(buf)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    /// What the user types: stdin.
+    pub struct Input(io::Stdin);
+
+    impl Input {
+        pub fn stdin() -> Self {
+            Self(io::stdin())
+        }
+    }
+
+    impl Read for Input {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use std::fs::File;
+    use std::io::{self, Read, Write};
+    use std::os::windows::io::AsHandle as _;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::Console::{
+        GetConsoleMode, GetConsoleScreenBufferInfo, GetStdHandle, ReadConsoleW, SetConsoleMode,
+        WriteConsoleW, CONSOLE_MODE, CONSOLE_SCREEN_BUFFER_INFO, DISABLE_NEWLINE_AUTO_RETURN,
+        ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT, ENABLE_PROCESSED_INPUT, ENABLE_PROCESSED_OUTPUT,
+        ENABLE_VIRTUAL_TERMINAL_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING, STD_ERROR_HANDLE,
+        STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+
+    /// The last size seen, as columns in the high half and rows in the low half.
+    static LAST_SIZE: AtomicU32 = AtomicU32::new(0);
+
+    /// A standard handle, when it is a console.
+    fn console(which: STD_HANDLE) -> Option<(HANDLE, CONSOLE_MODE)> {
+        // SAFETY: GetStdHandle and GetConsoleMode only read.
+        unsafe {
+            let handle = GetStdHandle(which)
+                .ok()
+                .filter(|handle| !handle.is_invalid())?;
+            let mut mode = CONSOLE_MODE(0);
+            GetConsoleMode(handle, &mut mode).ok()?;
+            Some((handle, mode))
+        }
+    }
+
+    /// Puts the console in raw mode with VT sequences in both directions until dropped. Does
+    /// nothing when there is no console.
+    pub struct RawMode {
+        input: Option<(HANDLE, CONSOLE_MODE)>,
+        output: Option<(HANDLE, CONSOLE_MODE)>,
+    }
+
+    impl RawMode {
+        pub fn enter() -> io::Result<Self> {
+            let mut saved = Self {
+                input: None,
+                output: None,
+            };
+            if let Some((handle, mode)) = console(STD_INPUT_HANDLE) {
+                let cooked = ENABLE_LINE_INPUT.0 | ENABLE_ECHO_INPUT.0 | ENABLE_PROCESSED_INPUT.0;
+                let raw = CONSOLE_MODE((mode.0 & !cooked) | ENABLE_VIRTUAL_TERMINAL_INPUT.0);
+                // SAFETY: sets a mode on a console handle we were given.
+                unsafe { SetConsoleMode(handle, raw) }.map_err(io::Error::from)?;
+                saved.input = Some((handle, mode));
+            }
+            if let Some((handle, mode)) = console(STD_OUTPUT_HANDLE) {
+                let vt = CONSOLE_MODE(
+                    mode.0
+                        | ENABLE_PROCESSED_OUTPUT.0
+                        | ENABLE_VIRTUAL_TERMINAL_PROCESSING.0
+                        | DISABLE_NEWLINE_AUTO_RETURN.0,
+                );
+                // SAFETY: as above.
+                if unsafe { SetConsoleMode(handle, vt) }.is_ok() {
+                    saved.output = Some((handle, mode));
+                }
+            }
+            Ok(saved)
+        }
+    }
+
+    impl Drop for RawMode {
+        fn drop(&mut self) {
+            for (handle, mode) in [self.input, self.output].into_iter().flatten() {
+                // SAFETY: restores the mode read in `enter`.
+                let _ = unsafe { SetConsoleMode(handle, mode) };
             }
         }
     }
-    (80, 24)
-}
 
-extern "C" fn on_window_change(_: libc::c_int) {
-    WINDOW_CHANGED.store(true, Ordering::SeqCst);
-}
-
-/// Starts noticing terminal size changes.
-pub fn watch_window_changes() {
-    // SAFETY: the handler only stores to an atomic.
-    unsafe {
-        libc::signal(
-            libc::SIGWINCH,
-            on_window_change as extern "C" fn(libc::c_int) as libc::sighandler_t,
-        );
+    /// The console window's size as columns and rows, or 80×24 when there is no console.
+    pub fn size() -> (u16, u16) {
+        for which in [STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            let Some((handle, _)) = console(which) else {
+                continue;
+            };
+            let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
+            // SAFETY: fills in `info`.
+            if unsafe { GetConsoleScreenBufferInfo(handle, &mut info) }.is_ok() {
+                let window = info.srWindow;
+                let cols = (window.Right - window.Left + 1).max(0) as u16;
+                let rows = (window.Bottom - window.Top + 1).max(1) as u16;
+                if cols > 0 {
+                    return (cols, rows);
+                }
+            }
+        }
+        (80, 24)
     }
-}
 
-/// Whether the size changed since the last call.
-pub fn take_window_change() -> bool {
-    WINDOW_CHANGED.swap(false, Ordering::SeqCst)
+    fn packed((cols, rows): (u16, u16)) -> u32 {
+        (u32::from(cols) << 16) | u32::from(rows)
+    }
+
+    /// Starts noticing size changes. Windows has no signal for them, so they are polled.
+    pub fn watch_window_changes() {
+        LAST_SIZE.store(packed(size()), Ordering::SeqCst);
+    }
+
+    /// Whether the size changed since the last call.
+    pub fn take_window_change() -> bool {
+        let now = packed(size());
+        LAST_SIZE.swap(now, Ordering::SeqCst) != now
+    }
+
+    /// Where the session's output goes. A console gets it as UTF-16 (so that UTF-8 split
+    /// between writes or the console's code page cannot garble it); anything else gets the
+    /// bytes unchanged.
+    pub struct Output {
+        console: Option<HANDLE>,
+        file: File,
+        /// The start of a UTF-8 sequence that the next write completes.
+        pending: Vec<u8>,
+    }
+
+    impl Output {
+        pub fn stdout() -> io::Result<Self> {
+            Ok(Self {
+                console: console(STD_OUTPUT_HANDLE).map(|(handle, _)| handle),
+                file: File::from(io::stdout().as_handle().try_clone_to_owned()?),
+                pending: Vec::new(),
+            })
+        }
+
+        fn write_console(handle: HANDLE, text: &str) -> io::Result<()> {
+            let mut units: &[u16] = &text.encode_utf16().collect::<Vec<_>>();
+            while !units.is_empty() {
+                let mut written = 0u32;
+                // SAFETY: writes from a buffer we own.
+                unsafe { WriteConsoleW(handle, units, Some(&mut written), None) }
+                    .map_err(io::Error::from)?;
+                if written == 0 {
+                    return Err(io::ErrorKind::WriteZero.into());
+                }
+                units = &units[(written as usize).min(units.len())..];
+            }
+            Ok(())
+        }
+    }
+
+    impl Write for Output {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let Some(handle) = self.console else {
+                return self.file.write(buf);
+            };
+            self.pending.extend_from_slice(buf);
+            let bytes = std::mem::take(&mut self.pending);
+            let (text, rest) = match std::str::from_utf8(&bytes) {
+                Ok(text) => (text.to_owned(), &[][..]),
+                // An incomplete sequence at the end waits for the next write.
+                Err(error) if error.error_len().is_none() => {
+                    let (valid, rest) = bytes.split_at(error.valid_up_to());
+                    (String::from_utf8_lossy(valid).into_owned(), rest)
+                }
+                Err(_) => (String::from_utf8_lossy(&bytes).into_owned(), &[][..]),
+            };
+            self.pending = rest.to_vec();
+            Self::write_console(handle, &text)?;
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            match self.console {
+                Some(_) => Ok(()),
+                None => self.file.flush(),
+            }
+        }
+    }
+
+    /// What the user types. A console is read as UTF-16 and passed on as UTF-8, with nothing
+    /// (such as Ctrl-Z) taken as the end of input; anything else is read as bytes.
+    pub struct Input {
+        console: Option<HANDLE>,
+        stdin: io::Stdin,
+        /// Decoded input not yet returned.
+        pending: Vec<u8>,
+        /// The first half of a surrogate pair that the next read completes.
+        high_surrogate: Option<u16>,
+    }
+
+    impl Input {
+        pub fn stdin() -> Self {
+            Self {
+                console: console(STD_INPUT_HANDLE).map(|(handle, _)| handle),
+                stdin: io::stdin(),
+                pending: Vec::new(),
+                high_surrogate: None,
+            }
+        }
+
+        fn fill_from_console(&mut self, handle: HANDLE) -> io::Result<()> {
+            let mut units = [0u16; 1024];
+            let mut read = 0u32;
+            // SAFETY: reads at most `units.len()` UTF-16 units into `units`.
+            unsafe {
+                ReadConsoleW(
+                    handle,
+                    units.as_mut_ptr().cast(),
+                    units.len() as u32,
+                    &mut read,
+                    None,
+                )
+            }
+            .map_err(io::Error::from)?;
+            let mut units: Vec<u16> = self
+                .high_surrogate
+                .take()
+                .into_iter()
+                .chain(units[..read as usize].iter().copied())
+                .collect();
+            if units
+                .last()
+                .is_some_and(|unit| (0xD800..0xDC00).contains(unit))
+            {
+                self.high_surrogate = units.pop();
+            }
+            let text: String = char::decode_utf16(units)
+                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+                .collect();
+            self.pending.extend_from_slice(text.as_bytes());
+            Ok(())
+        }
+    }
+
+    impl Read for Input {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let Some(handle) = self.console else {
+                return self.stdin.read(buf);
+            };
+            while self.pending.is_empty() {
+                self.fill_from_console(handle)?;
+            }
+            let n = buf.len().min(self.pending.len());
+            buf[..n].copy_from_slice(&self.pending[..n]);
+            self.pending.drain(..n);
+            Ok(n)
+        }
+    }
 }
 
 /// Whether messages should be in Chinese.

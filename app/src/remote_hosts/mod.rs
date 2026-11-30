@@ -666,14 +666,21 @@ async fn check_host(config_path: &Path, kind: EntryKind) -> HostStatus {
     }
 }
 
+/// The worker's file name: `ferry-ssh-worker`, with `.exe` on Windows.
+const WORKER_FILE_NAME: &str = if cfg!(windows) {
+    "ferry-ssh-worker.exe"
+} else {
+    "ferry-ssh-worker"
+};
+
 /// The `ferry-ssh-worker` that came with this app: next to its binary (also inside the macOS
 /// bundle), or else the one on `PATH`.
 pub fn worker_path() -> PathBuf {
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("ferry-ssh-worker")))
+        .and_then(|exe| exe.parent().map(|dir| dir.join(WORKER_FILE_NAME)))
         .filter(|path| path.is_file())
-        .unwrap_or_else(|| PathBuf::from("ferry-ssh-worker"))
+        .unwrap_or_else(|| PathBuf::from(WORKER_FILE_NAME))
 }
 
 /// The best of a device's addresses at which an SSH server answers: tried all at once,

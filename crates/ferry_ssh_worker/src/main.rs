@@ -2,7 +2,6 @@
 
 #![allow(clippy::disallowed_types)]
 
-#[cfg(unix)]
 fn main() {
     std::process::exit(match cli::run(std::env::args().skip(1).collect()) {
         Ok(code) => code,
@@ -13,23 +12,20 @@ fn main() {
     });
 }
 
-#[cfg(not(unix))]
-fn main() {
-    eprintln!("ferry-ssh-worker only runs on Unix systems");
-    std::process::exit(1);
-}
-
-#[cfg(unix)]
 mod cli {
     use std::io::Write as _;
 
     use anyhow::{bail, Context as _, Result};
     use ferry_ssh_worker::client::{self, AttachOptions};
+    use ferry_ssh_worker::protocol::PROTOCOL_VERSION;
+    #[cfg(unix)]
     use ferry_ssh_worker::protocol::{
-        write_frame, ClientMessage, Hello, Request, ServerMessage, SessionInfo, PROTOCOL_VERSION,
+        write_frame, ClientMessage, Hello, Request, ServerMessage, SessionInfo,
     };
     use ferry_ssh_worker::remote::{self, SshTarget};
+    #[cfg(unix)]
     use ferry_ssh_worker::terminal::text;
+    #[cfg(unix)]
     use ferry_ssh_worker::{daemon, history, proxy};
 
     const USAGE: &str = "\
@@ -63,13 +59,22 @@ Options:
 
     pub fn run(args: Vec<String>) -> Result<i32> {
         match args.first().map(String::as_str) {
+            #[cfg(not(unix))]
+            Some(command @ ("daemon" | "proxy" | "list" | "kill" | "history")) => {
+                bail!("`{command}` runs on the remote host, which must be Linux or macOS")
+            }
+            #[cfg(unix)]
             Some("daemon") => daemon::run().map(|_| 0),
+            #[cfg(unix)]
             Some("proxy") => proxy::run().map(|_| 0),
+            #[cfg(unix)]
             Some("list") => list_local(args.iter().any(|arg| arg == "--json")),
+            #[cfg(unix)]
             Some("kill") => {
                 let name = args.get(1).context("missing SESSION")?;
                 kill_local(name)
             }
+            #[cfg(unix)]
             Some("history") => {
                 let mut session = None;
                 let mut max_bytes = DEFAULT_HISTORY;
@@ -283,6 +288,7 @@ Options:
         Ok(())
     }
 
+    #[cfg(unix)]
     /// `ferry-ssh-worker list [--json]` on the remote host: the daemon's sessions, as a table
     /// in a terminal and as JSON otherwise (or with `--json`).
     fn list_local(json: bool) -> Result<i32> {
@@ -311,6 +317,7 @@ Options:
         Ok(0)
     }
 
+    #[cfg(unix)]
     fn now_unix() -> u64 {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -318,6 +325,7 @@ Options:
             .unwrap_or_default()
     }
 
+    #[cfg(unix)]
     /// How long ago `then` was, briefly: `5s`, `3m`, `2h`, `4d`.
     fn ago(then: u64, now: u64) -> String {
         let seconds = now.saturating_sub(then);
@@ -329,6 +337,7 @@ Options:
         }
     }
 
+    #[cfg(unix)]
     pub(crate) fn sessions_table(sessions: &[SessionInfo], now: u64) -> String {
         if sessions.is_empty() {
             return format!("{}\n", text("No sessions.", "没有会话。"));
@@ -395,6 +404,7 @@ Options:
         table
     }
 
+    #[cfg(unix)]
     /// `ferry-ssh-worker kill SESSION` on the remote host: ends the session and prints the
     /// session list as JSON.
     fn kill_local(name: &str) -> Result<i32> {
@@ -417,6 +427,7 @@ Options:
         }
     }
 
+    #[cfg(unix)]
     /// `ferry-ssh-worker history` inside a session: prints the session's earlier output,
     /// marked so that a later history leaves it out.
     fn history_local(session: Option<String>, max_bytes: u64, before_attach: bool) -> Result<i32> {
@@ -453,7 +464,7 @@ Options:
         Ok(0)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     #[path = "main_tests.rs"]
     mod tests;
 }

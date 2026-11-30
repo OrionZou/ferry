@@ -470,12 +470,22 @@ impl SingletonEntity for WarpifySettings {}
 /// Whether `command` attaches to a remote session with `ferry-ssh-worker`, which opens the
 /// remote login shell (rather than listing sessions or installing).
 pub(crate) fn is_ferry_ssh_worker_attach(command: &str) -> bool {
-    let Some(words) = shlex::split(command) else {
+    // On Windows the command is for PowerShell: maybe run with `&`, with `.exe`, and with
+    // backslashes in paths (which are not escapes there).
+    let command = command.trim_start();
+    let command = command.strip_prefix("& ").unwrap_or(command);
+    let command = if cfg!(windows) {
+        command.replace('\\', "/")
+    } else {
+        command.to_owned()
+    };
+    let Some(words) = shlex::split(&command) else {
         return false;
     };
     let Some(program) = words.first() else {
         return false;
     };
+    let program = program.strip_suffix(".exe").unwrap_or(program);
     let is_worker = program == "ferry-ssh-worker" || program.ends_with("/ferry-ssh-worker");
     is_worker
         && !words.iter().skip(1).any(|word| {
