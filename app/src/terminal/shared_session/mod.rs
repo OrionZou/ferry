@@ -278,10 +278,47 @@ pub fn join_native_intent(session_id: &SessionId) -> String {
     )
 }
 
-/// The link a sharer hands out. This build has no website that could show a session, so the
-/// link opens the app, which joins the session as the signed-in account.
+/// Where shared session links point by default: a static page (the backend repository's
+/// `share-site`) that opens the app through its URL scheme.
+const DEFAULT_SHARE_LINK_BASE: &str = "https://ferry-share.pages.dev";
+
+/// The address shared session links start with: `FERRY_SHARE_LINK_BASE` when it is set when the
+/// app runs or is built, else [`DEFAULT_SHARE_LINK_BASE`].
+pub fn share_link_base() -> String {
+    std::env::var("FERRY_SHARE_LINK_BASE")
+        .ok()
+        .or_else(|| option_env!("FERRY_SHARE_LINK_BASE").map(str::to_owned))
+        .filter(|base| !base.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_SHARE_LINK_BASE.to_owned())
+        .trim()
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+/// The link a sharer hands out: an ordinary web address, so that chat apps make it clickable.
+/// Its page opens the app with [`join_native_intent`], and the app joins the session as the
+/// signed-in account. Pasted into the app, the link is understood directly.
 pub fn join_link(session_id: &SessionId) -> String {
-    join_native_intent(session_id)
+    format!("{}/shared_session/{session_id}", share_link_base())
+}
+
+/// The in-app link for a shared session link made by [`join_link`], so that opening one in the
+/// app joins the session directly instead of going through the browser.
+pub fn native_intent_for_share_link(url: &url::Url) -> Option<url::Url> {
+    let base = url::Url::parse(&share_link_base()).ok()?;
+    if url.scheme() != base.scheme()
+        || url.host_str() != base.host_str()
+        || url.port_or_known_default() != base.port_or_known_default()
+    {
+        return None;
+    }
+    let base_path = base.path().trim_end_matches('/');
+    let rest = url.path().strip_prefix(base_path)?;
+    let id = rest.strip_prefix("/shared_session/")?.trim_end_matches('/');
+    let session_id = SessionId::from_str(id).ok()?;
+    let mut intent = url::Url::parse(&join_native_intent(&session_id)).ok()?;
+    intent.set_query(url.query());
+    Some(intent)
 }
 
 /// Finds the session a piece of text refers to, e.g. the contents of the clipboard.

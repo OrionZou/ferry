@@ -392,6 +392,25 @@ fn session_id_from_link_reads_links_messages_and_bare_ids() {
     );
     assert_eq!(session_id_from_link(id), Some(session_id));
     assert_eq!(session_id_from_link(&format!("\"{id}\"")), Some(session_id));
+    // Links from before links became web addresses still work.
+    assert_eq!(
+        session_id_from_link(&format!("ferry://shared_session/{id}")),
+        Some(session_id)
+    );
+}
+
+#[test]
+fn join_links_are_web_addresses() {
+    let session_id = "0b0e7f0c-6f0f-4f6e-9d53-0e0f1c1d2e3f"
+        .parse()
+        .expect("valid session ID");
+    let link = join_link(&session_id);
+    assert!(link.starts_with("https://"), "{link}");
+    assert!(
+        link.ends_with("/shared_session/0b0e7f0c-6f0f-4f6e-9d53-0e0f1c1d2e3f"),
+        "{link}"
+    );
+    assert!(url::Url::parse(&link).is_ok());
 }
 
 #[test]
@@ -406,4 +425,30 @@ fn session_id_from_link_rejects_other_text() {
         session_id_from_link("https://example.com/shared_session/"),
         None
     );
+}
+
+#[test]
+fn share_links_open_in_the_app() {
+    let id = "0b0e7f0c-6f0f-4f6e-9d53-0e0f1c1d2e3f";
+    let session_id = id.parse().expect("valid session ID");
+    let link = url::Url::parse(&join_link(&session_id)).unwrap();
+    let intent = super::native_intent_for_share_link(&link).expect("a share link");
+    assert_eq!(intent.as_str(), super::join_native_intent(&session_id));
+    let with_query = url::Url::parse(&format!("{link}?pwd=1")).unwrap();
+    assert_eq!(
+        super::native_intent_for_share_link(&with_query)
+            .unwrap()
+            .query(),
+        Some("pwd=1")
+    );
+    for other in [
+        "https://example.com/shared_session/0b0e7f0c-6f0f-4f6e-9d53-0e0f1c1d2e3f",
+        &format!("{}/shared_session/not-an-id", super::share_link_base()),
+        &format!("{}/other/{id}", super::share_link_base()),
+    ] {
+        assert_eq!(
+            super::native_intent_for_share_link(&url::Url::parse(other).unwrap()),
+            None
+        );
+    }
 }

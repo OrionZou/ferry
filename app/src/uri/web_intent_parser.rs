@@ -141,6 +141,9 @@ impl WebIntent {
 /// Attempts to rewrite a Warp web URL into a native desktop intent URL (warp://...).
 /// Returns `None` if the URL is not a recognized Warp web intent.
 pub fn maybe_rewrite_web_url_to_intent(url: &Url) -> Option<Url> {
+    if let Some(intent) = crate::terminal::shared_session::native_intent_for_share_link(url) {
+        return Some(intent);
+    }
     WebIntent::try_from_url(url)
         .ok()
         .map(WebIntent::into_intent_url)

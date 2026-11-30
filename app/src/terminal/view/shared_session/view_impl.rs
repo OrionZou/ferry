@@ -1108,7 +1108,9 @@ impl TerminalView {
             else {
                 return;
             };
-            if let Ok(url) = url::Url::parse(&join_link(&session_id)) {
+            if let Ok(url) = url::Url::parse(&crate::terminal::shared_session::join_native_intent(
+                &session_id,
+            )) {
                 crate::uri::web_intent_parser::open_url_on_desktop(&url);
             }
         }
