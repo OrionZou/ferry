@@ -1,7 +1,7 @@
-# Packaging the OSS build for macOS
+# Packaging Ferry for macOS
 
-This fork ships a single macOS channel, `oss`: binary `warp-oss`, app
-`WarpOss.app`, bundle id `dev.warp.WarpOss`, URL scheme `warposs://`.
+This fork ships a single macOS channel, `oss`, as Ferry: binary `ferry`, app
+`Ferry.app`, bundle id `dev.ferry.Ferry`, URL scheme `ferry://`.
 
 ## Build
 
@@ -26,21 +26,21 @@ CARGO_BUILD_JOBS=6 ./script/macos/bundle --channel oss --arch aarch64 --adhoc
 - The profile is `release-lto`. The script also builds the
   `generate_settings_schema` helper with the same profile.
 
-Output, under `target/release-lto/bundle/osx/`: `WarpOss.app`,
-`WarpOss.dmg` (or `WarpOss-<suffix>.dmg` with `--dmg-name-suffix <suffix>`)
-and the `warp-oss.dSYM` debug symbols. The DMG has a plain layout (app plus
+Output, under `target/release-lto/bundle/osx/`: `Ferry.app`,
+`Ferry.dmg` (or `Ferry-<suffix>.dmg` with `--dmg-name-suffix <suffix>`)
+and the `ferry.dSYM` debug symbols. The DMG has a plain layout (app plus
 an Applications link) because ad-hoc builds skip the Finder styling step.
 
 To rebuild only the bundle from an existing binary, add `--skip-build`.
 
 ## What the app contains
 
-- `Contents/MacOS/warp-oss`: the terminal (features
+- `Contents/MacOS/ferry`: the terminal (features
   `release_bundle,extern_plist,gui`).
 - `Contents/PlugIns/WarpDockTilePlugin.docktileplugin`: the Dock icon plugin.
-- `Contents/Resources`: `WarpOss.icns`, `bin/warp-oss` CLI wrapper,
+- `Contents/Resources`: `Ferry.icns`, `bin/ferry` CLI wrapper,
   `THIRD_PARTY_LICENSES.txt`, `settings_schema.json`.
-- `Contents/Info.plist`: bundle id, `warposs` URL scheme, document types,
+- `Contents/Info.plist`: bundle id, `ferry` URL scheme, document types,
   Services menu entries, and the `NS*UsageDescription` strings that macOS
   shows when a program running in the terminal asks for Apple Events,
   camera, microphone, contacts, calendars, location, photos, the Desktop,
@@ -72,7 +72,7 @@ The first time, macOS says the app is from an unidentified developer (or
 Privacy & Security and click **Open Anyway**), or remove the quarantine flag:
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/WarpOss.app
+xattr -dr com.apple.quarantine /Applications/Ferry.app
 ```
 
 Copies built and run on the same Mac are not quarantined. A copy downloaded

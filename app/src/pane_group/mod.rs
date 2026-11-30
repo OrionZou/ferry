@@ -2178,7 +2178,7 @@ impl PaneGroup {
             Banner::<PaneGroupAction>::new_permanently_dismissible(
                 BannerTextContent::formatted_text(vec![
                     FormattedTextFragment::plain_text(i18n::tr(
-                        "Warp doesn't currently support your default shell, falling back to zsh.  ",
+                        "Ferry doesn't currently support your default shell, falling back to zsh.  ",
                     )),
                     FormattedTextFragment::hyperlink(
                         i18n::tr("Learn more"),

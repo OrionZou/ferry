@@ -927,88 +927,91 @@ impl VersionInfoWidget {
             action: MainPageAction,
         }
 
-        let (status_content, call_to_action_content) = if ContextFlag::PromptForVersionUpdates
-            .is_enabled()
-        {
-            let ansi_red: ColorU = appearance.theme().terminal_colors().bright.red.into();
-            match autoupdate::get_update_state(app) {
-                AutoupdateStage::NoUpdateAvailable => (
-                    Some(StatusContent {
-                        text: i18n::tr("Up to date"),
-                        color: faded_text_color,
-                    }),
-                    Some(CallToActionContent {
-                        text: i18n::tr("Check for updates"),
-                        action: MainPageAction::CheckForUpdate,
-                    }),
-                ),
-                AutoupdateStage::CheckingForUpdate => (
-                    Some(StatusContent {
-                        text: i18n::tr("checking for update..."),
-                        color: faded_text_color,
-                    }),
-                    None,
-                ),
-                AutoupdateStage::DownloadingUpdate => (
-                    Some(StatusContent {
-                        text: i18n::tr("downloading update..."),
-                        color: faded_text_color,
-                    }),
-                    None,
-                ),
-                AutoupdateStage::UpdateReady { .. } => (
-                    Some(StatusContent {
-                        text: i18n::tr("Update available"),
-                        color: ansi_red,
-                    }),
-                    Some(CallToActionContent {
-                        text: i18n::tr("Relaunch Warp"),
-                        action: MainPageAction::Relaunch,
-                    }),
-                ),
-                AutoupdateStage::Updating { .. } => (
-                    Some(StatusContent {
-                        text: i18n::tr("Updating..."),
-                        color: faded_text_color,
-                    }),
-                    None,
-                ),
-                AutoupdateStage::UpdatedPendingRestart { .. } => (
-                    Some(StatusContent {
-                        text: i18n::tr("Installed update"),
-                        color: faded_text_color,
-                    }),
-                    Some(CallToActionContent {
-                        text: i18n::tr("Relaunch Warp"),
-                        action: MainPageAction::Relaunch,
-                    }),
-                ),
-                AutoupdateStage::UnableToUpdateToNewVersion { .. } => (
-                    Some(StatusContent {
-                        text: i18n::tr("A new version of Warp is available but can't be installed"),
-                        color: ansi_red,
-                    }),
-                    Some(CallToActionContent {
-                        text: i18n::tr("Update Warp manually"),
-                        // note: the handler for this action is a no-op
-                        action: MainPageAction::DownloadUpdate,
-                    }),
-                ),
-                AutoupdateStage::UnableToLaunchNewVersion { .. } => (
-                    Some(StatusContent {
-                        text: i18n::tr("A new version of Warp is installed but can't be launched."),
-                        color: ansi_red,
-                    }),
-                    Some(CallToActionContent {
-                        text: i18n::tr("Update Warp manually"),
-                        // note: the handler for this action is a no-op
-                        action: MainPageAction::DownloadUpdate,
-                    }),
-                ),
-            }
-        } else {
-            (None, None)
-        };
+        let (status_content, call_to_action_content) =
+            if ContextFlag::PromptForVersionUpdates.is_enabled() {
+                let ansi_red: ColorU = appearance.theme().terminal_colors().bright.red.into();
+                match autoupdate::get_update_state(app) {
+                    AutoupdateStage::NoUpdateAvailable => (
+                        Some(StatusContent {
+                            text: i18n::tr("Up to date"),
+                            color: faded_text_color,
+                        }),
+                        Some(CallToActionContent {
+                            text: i18n::tr("Check for updates"),
+                            action: MainPageAction::CheckForUpdate,
+                        }),
+                    ),
+                    AutoupdateStage::CheckingForUpdate => (
+                        Some(StatusContent {
+                            text: i18n::tr("checking for update..."),
+                            color: faded_text_color,
+                        }),
+                        None,
+                    ),
+                    AutoupdateStage::DownloadingUpdate => (
+                        Some(StatusContent {
+                            text: i18n::tr("downloading update..."),
+                            color: faded_text_color,
+                        }),
+                        None,
+                    ),
+                    AutoupdateStage::UpdateReady { .. } => (
+                        Some(StatusContent {
+                            text: i18n::tr("Update available"),
+                            color: ansi_red,
+                        }),
+                        Some(CallToActionContent {
+                            text: i18n::tr("Relaunch Ferry"),
+                            action: MainPageAction::Relaunch,
+                        }),
+                    ),
+                    AutoupdateStage::Updating { .. } => (
+                        Some(StatusContent {
+                            text: i18n::tr("Updating..."),
+                            color: faded_text_color,
+                        }),
+                        None,
+                    ),
+                    AutoupdateStage::UpdatedPendingRestart { .. } => (
+                        Some(StatusContent {
+                            text: i18n::tr("Installed update"),
+                            color: faded_text_color,
+                        }),
+                        Some(CallToActionContent {
+                            text: i18n::tr("Relaunch Ferry"),
+                            action: MainPageAction::Relaunch,
+                        }),
+                    ),
+                    AutoupdateStage::UnableToUpdateToNewVersion { .. } => (
+                        Some(StatusContent {
+                            text: i18n::tr(
+                                "A new version of Ferry is available but can't be installed",
+                            ),
+                            color: ansi_red,
+                        }),
+                        Some(CallToActionContent {
+                            text: i18n::tr("Update Ferry manually"),
+                            // note: the handler for this action is a no-op
+                            action: MainPageAction::DownloadUpdate,
+                        }),
+                    ),
+                    AutoupdateStage::UnableToLaunchNewVersion { .. } => (
+                        Some(StatusContent {
+                            text: i18n::tr(
+                                "A new version of Ferry is installed but can't be launched.",
+                            ),
+                            color: ansi_red,
+                        }),
+                        Some(CallToActionContent {
+                            text: i18n::tr("Update Ferry manually"),
+                            // note: the handler for this action is a no-op
+                            action: MainPageAction::DownloadUpdate,
+                        }),
+                    ),
+                }
+            } else {
+                (None, None)
+            };
 
         let mut first_row = Flex::row()
             .with_cross_axis_alignment(CrossAxisAlignment::Start)

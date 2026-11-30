@@ -37,13 +37,13 @@ pub fn sections(ctx: &mut ViewContext<ResourceCenterMainView>) -> Vec<Section> {
             ),
             FeatureItem::new(
                 i18n::tr("Open command palette"),
-                i18n::tr("Access all of Warp via the keyboard."),
+                i18n::tr("Access all of Ferry via the keyboard."),
                 Tip::Action(TipAction::CommandPalette),
                 ctx,
             ),
             FeatureItem::new(
                 i18n::tr("Set your theme"),
-                i18n::tr("Make Warp your own by choosing a theme."),
+                i18n::tr("Make Ferry your own by choosing a theme."),
                 Tip::Action(TipAction::ThemePicker),
                 ctx,
             ),
@@ -62,14 +62,14 @@ pub fn sections(ctx: &mut ViewContext<ResourceCenterMainView>) -> Vec<Section> {
         items: vec![
             ContentItem {
                 title: i18n::tr("Use your custom prompt"),
-                description: i18n::tr("Set up Warp to honor your PS1 setting"),
+                description: i18n::tr("Set up Ferry to honor your PS1 setting"),
                 url: "https://docs.warp.dev/terminal/appearance/prompt",
                 button_label: i18n::tr("View documentation"),
             },
             ContentItem {
-                title: i18n::tr("Integrate Warp with your IDE"),
+                title: i18n::tr("Integrate Ferry with your IDE"),
                 description: i18n::tr(
-                    "Configure Warp to launch from your most used development tools",
+                    "Configure Ferry to launch from your most used development tools",
                 ),
                 url: "https://docs.warp.dev/terminal/integrations-and-plugins",
                 button_label: i18n::tr("View documentation"),

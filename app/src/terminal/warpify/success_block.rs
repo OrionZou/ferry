@@ -114,7 +114,7 @@ impl WarpifySuccessBlock {
                 description: (if !output_grid.is_empty() {
                     i18n::tr("Run the following to automatically Warpify in the future:")
                 } else {
-                    i18n::tr("In remote subshells, Warp runs commands in the background to power completions, syntax highlighting, and other features.")
+                    i18n::tr("In remote subshells, Ferry runs commands in the background to power completions, syntax highlighting, and other features.")
                 }).into(),
                 output_grid: output_grid.into(),
                 selection_handle: Default::default(),

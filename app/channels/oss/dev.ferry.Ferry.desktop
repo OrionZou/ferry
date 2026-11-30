@@ -4,23 +4,27 @@ Version=1.0
 
 Type=Application
 
-Name=Warp Slim
+Name=Ferry
+Name[zh_CN]=Ferry 渡
 GenericName=Terminal Emulator
-Comment=Slimmed community build of the Warp terminal
+GenericName[zh_CN]=终端
+Comment=A terminal for sharing live sessions
+Comment[zh_CN]=可以实时共享会话的终端
 
 # The launcher installed by the Linux packages (see script/linux/bundle); the
 # AppImage build rewrites this line to point at its bundled binary.
-Exec=warp-oss %U
-StartupWMClass=dev.warp.WarpOss
+Exec=ferry %U
+StartupWMClass=dev.ferry.Ferry
 
 Keywords=shell;prompt;command;commandline;cmd;terminal;
+Keywords[zh_CN]=shell;命令行;终端;
 
-Icon=dev.warp.WarpOss
+Icon=dev.ferry.Ferry
 
 Categories=System;TerminalEmulator;
 
 # Don't run this application within a terminal.
 Terminal=false
 
-# Register ourselves as the handler for warposs:// URLs.
-MimeType=x-scheme-handler/warposs;
+# Register ourselves as the handler for ferry:// URLs.
+MimeType=x-scheme-handler/ferry;

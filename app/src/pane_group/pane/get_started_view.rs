@@ -114,7 +114,7 @@ impl GetStartedView {
                 .finish(),
                 appearance
                     .ui_builder()
-                    .paragraph(i18n::tr("Welcome to Warp"))
+                    .paragraph(i18n::tr("Welcome to Ferry"))
                     .with_style(UiComponentStyles {
                         font_size: Some(20.),
                         ..Default::default()

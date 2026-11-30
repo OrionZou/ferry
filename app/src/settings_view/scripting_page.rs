@@ -121,7 +121,7 @@ impl ScriptingSettingsPageView {
                     Ok(()) => {
                         let command_name = ChannelState::channel().warpctrl_command_name();
                         let message = i18n::tr!(
-                            "Successfully installed the Warp Control CLI! You can now run '{command_name}' from the command line.",
+                            "Successfully installed the Ferry Control CLI! You can now run '{command_name}' from the command line.",
                             command_name = command_name
                         );
                         ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
@@ -133,9 +133,9 @@ impl ScriptingSettingsPageView {
                         });
                     }
                     Err(error) => {
-                        log::warn!("Failed to install Warp Control command: {error}");
+                        log::warn!("Failed to install Ferry Control command: {error}");
                         let message =
-                            i18n::tr!("Failed to install Warp Control command: {error}", error = error);
+                            i18n::tr!("Failed to install Ferry Control command: {error}", error = error);
                         ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
                             toast_stack.add_persistent_toast(
                                 DismissibleToast::error(message),
@@ -261,13 +261,15 @@ impl SettingsWidget for WarpControlCliInstallWidget {
         };
 
         render_body_item::<ScriptingSettingsPageAction>(
-            "Warp Control CLI command".into(),
+            "Ferry Control CLI command".into(),
             None,
             LocalOnlyIconState::Hidden,
             ToggleState::Enabled,
             appearance,
             button,
-            Some("Install the warpctrl command for scripting Warp from your terminal.".to_owned()),
+            Some(
+                "Install the ferryctrl command for scripting Ferry from your terminal.".to_owned(),
+            ),
         )
     }
 }
@@ -287,7 +289,7 @@ impl SettingsWidget for LocalControlModeWidget {
         app: &AppContext,
     ) -> Box<dyn Element> {
         render_body_item::<ScriptingSettingsPageAction>(
-            "warpctrl CLI".into(),
+            "ferryctrl CLI".into(),
             None,
             LocalOnlyIconState::for_setting(
                 LocalControlModeSetting::storage_key(),
@@ -298,7 +300,7 @@ impl SettingsWidget for LocalControlModeWidget {
             ToggleState::Enabled,
             appearance,
             ChildView::new(&view.local_control_mode_dropdown).finish(),
-            Some("warpctrl allows for scripting Warp's UI. Use with care.".to_owned()),
+            Some("ferryctrl allows for scripting Ferry's UI. Use with care.".to_owned()),
         )
     }
 }

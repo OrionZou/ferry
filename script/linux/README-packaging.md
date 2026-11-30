@@ -1,8 +1,8 @@
-# Linux packages for the warp-slim fork
+# Linux packages for Ferry
 
-This fork ships the OSS channel of Warp (`warp-oss`, app id `dev.warp.WarpOss`,
-URL scheme `warposs://`) as a `.deb` and an AppImage for x86_64. The packages
-are called `warp-slim` so they can't be mistaken for, or collide with, Warp's
+Ferry is this fork's build of Warp's OSS channel (binary and command `ferry`,
+app id `dev.ferry.Ferry`, URL scheme `ferry://`), shipped as a `.deb` and an
+AppImage for x86_64. The packages are called `ferry` so they can't be mistaken for, or collide with, Warp's
 official `warp-terminal*` packages.
 
 ## Building
@@ -17,11 +17,11 @@ It builds the release binary (`release-lto` profile, ThinLTO, features
 `release_bundle,gui`), runs `script/linux/bundle --channel oss --packages
 deb,appimage`, and copies the results to `target/packages/`:
 
-- `warp-slim_<version>_amd64.deb`
-- `warp-slim-<version>-x86_64.AppImage`
+- `ferry_<version>_amd64.deb`
+- `ferry-<version>-x86_64.AppImage`
 - `SHA256SUMS-<version>`
 
-`--skip-build` repackages an existing `target/release-lto/warp-oss`.
+`--skip-build` repackages an existing `target/release-lto/ferry`.
 
 Useful environment variables:
 
@@ -55,16 +55,16 @@ No root access is needed. The tool AppImages are run with
 
 ## What the packages contain
 
-`.deb` (`warp-slim`):
+`.deb` (`ferry`):
 
-- `/opt/warp-slim/warp-oss` – the stripped release binary
-- `/opt/warp-slim/resources/` – `THIRD_PARTY_LICENSES.txt`, `settings_schema.json`
-- `/usr/bin/warp-oss` – symlink to the binary (shipped as package content, so
+- `/opt/ferry/ferry` – the stripped release binary
+- `/opt/ferry/resources/` – `THIRD_PARTY_LICENSES.txt`, `settings_schema.json`
+- `/usr/bin/ferry` – symlink to the binary (shipped as package content, so
   dpkg removes it with the package)
-- `/usr/share/applications/dev.warp.WarpOss.desktop` – `Exec=warp-oss %U`,
-  `MimeType=x-scheme-handler/warposs;`
-- `/usr/share/icons/hicolor/{16,32,48,64,128,256,512}x…/apps/dev.warp.WarpOss.png`
-- `/usr/share/doc/warp-slim/copyright` – AGPL-3.0 and MIT license texts
+- `/usr/share/applications/dev.ferry.Ferry.desktop` – `Exec=ferry %U`,
+  `MimeType=x-scheme-handler/ferry;`
+- `/usr/share/icons/hicolor/{16,32,48,64,128,256,512}x…/apps/dev.ferry.Ferry.png`
+- `/usr/share/doc/ferry/copyright` – AGPL-3.0 and MIT license texts
 
 `postinst`/`postrm` only refresh the desktop database and the hicolor icon cache.
 
@@ -75,13 +75,13 @@ Mesa drivers are recommended: wgpu uses Vulkan when available and falls back
 to GL/EGL. `gnome-keyring` or KWallet is suggested for storing credentials in
 the Secret Service. Without one (or if it doesn't answer within 5 seconds at
 startup), credentials go to a fallback file in the app's state directory
-(`~/.local/state/warp-oss/`), which is only obfuscated with a key built into
+(`~/.local/state/ferry/`), which is only obfuscated with a key built into
 the binary, not securely encrypted.
 
-The AppImage contains the same `/opt/warp-slim` tree, the desktop file and
+The AppImage contains the same `/opt/ferry` tree, the desktop file and
 icons, plus `liblzma.so.5`. It uses the static type2 runtime, so it runs on
 Ubuntu 24.04 without `libfuse2`; where FUSE isn't usable at all, run it with
-`--appimage-extract-and-run`. Desktop integration (menu entry, `warposs://`
+`--appimage-extract-and-run`. Desktop integration (menu entry, `ferry://`
 handler) is left to tools such as AppImageLauncher or Gear Lever.
 
 ## What was removed compared to Warp's official packages
@@ -89,7 +89,7 @@ handler) is left to tools such as AppImageLauncher or Gear Lever.
 - **No apt/yum/zypper repository and no signing key.** Warp's `postinst` added
   `releases.warp.dev` as an apt source and installed Warp's package-signing key;
   `postrm --purge` removed them. Both are gone: installing or removing
-  `warp-slim` never touches `/etc/apt`. The RPM spec no longer installs a repo
+  `ferry` never touches `/etc/apt`. The RPM spec no longer installs a repo
   or key either, and `bundle_rpm` no longer imports or signs with Warp's key.
 - **No crash reporting:** the OSS channel is built without the
   `crash_reporting` feature (no Sentry SDK, no DSN).
@@ -104,7 +104,7 @@ handler) is left to tools such as AppImageLauncher or Gear Lever.
 ## RPM and Arch packages
 
 `script/linux/bundle --packages rpm` / `arch` still exist but are untested in
-this fork. They keep the historical `warp-terminal-oss` package name and
-`/opt/warpdotdev/` layout, have no repository/key setup, and install the
-launcher under the name used by the desktop file (`warp-oss`). The Arch
+this fork. They have not been updated for the Ferry name: they would produce
+`warp-terminalferry` packages under `/opt/warpdotdev/`, with no
+repository/key setup. The Arch
 package still takes its version only from `--release-tag`.

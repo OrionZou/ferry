@@ -371,7 +371,7 @@ const TAB_BAR_PILL_WIDTH: f32 = 100.;
 const PILL_FONT_SIZE: f32 = 12.;
 // We use the word "Warp" in the Update Ready button to make it obvious that the terminal is Warp.
 // This can lead to free advertising when users screen-share Warp when an update is available.
-const UPDATE_READY_TEXT: &str = "Update Warp";
+const UPDATE_READY_TEXT: &str = "Update Ferry";
 
 const TAB_BAR_OVERFLOW_MENU_WIDTH: f32 = 300.;
 
@@ -398,7 +398,7 @@ const ELLIPSE_SVG_PATH: &str = "bundled/svg/ellipse.svg";
 
 const VERSION_DEPRECATION_BANNER_TEXT: &str = "Your app is out of date and some features may not work as expected. Please update immediately.";
 
-const VERSION_DEPRECATION_WITHOUT_PERMISSIONS_BANNER_TEXT: &str = "Some Warp features may not work as expected without updating immediately, but Warp is unable to perform the update.";
+const VERSION_DEPRECATION_WITHOUT_PERMISSIONS_BANNER_TEXT: &str = "Some Ferry features may not work as expected without updating immediately, but Ferry is unable to perform the update.";
 
 const TOGGLE_RESOURCE_CENTER_KEYBINDING_NAME: &str = "workspace:toggle_resource_center";
 
@@ -5457,7 +5457,7 @@ impl Workspace {
     }
 
     /// The tab bar overflow menu is the context menu that appears when
-    /// a user clicks "Update Warp" in the top right of the tab bar.
+    /// a user clicks "Update Ferry" in the top right of the tab bar.
     pub fn toggle_tab_bar_overflow_menu(&mut self, ctx: &mut ViewContext<Self>) {
         if self.show_tab_bar_overflow_menu {
             self.close_tab_bar_overflow_menu(ctx);
@@ -5494,7 +5494,7 @@ impl Workspace {
                         .into_item(),
                     ),
                     AutoupdateStage::UnableToUpdateToNewVersion { .. } => menu_items.push(
-                        MenuItemFields::new("Update Warp manually")
+                        MenuItemFields::new("Update Ferry manually")
                             .with_on_select_action(WorkspaceAction::DownloadNewVersion)
                             .into_item(),
                     ),
@@ -6186,14 +6186,14 @@ impl Workspace {
             |view, result, ctx| {
                 let command_name = ChannelState::channel().warpctrl_command_name();
                 let message = i18n::tr!(
-                    "Successfully installed the Warp Control CLI! You can now run '{command_name}' from the command line.",
+                    "Successfully installed the Ferry Control CLI! You can now run '{command_name}' from the command line.",
                     command_name = command_name
                 );
                 let toast = DismissibleToast::success(message);
                 view.handle_cli_command_result(
                     result,
                     toast,
-                    i18n::tr("Failed to install Warp Control command"),
+                    i18n::tr("Failed to install Ferry Control command"),
                     ctx,
                 );
             },
@@ -6207,12 +6207,12 @@ impl Workspace {
             async { cli_install::uninstall_warpctrl() },
             |view, result, ctx| {
                 let toast = DismissibleToast::success(
-                    i18n::tr("Successfully uninstalled the Warp Control command.").to_string(),
+                    i18n::tr("Successfully uninstalled the Ferry Control command.").to_string(),
                 );
                 view.handle_cli_command_result(
                     result,
                     toast,
-                    i18n::tr("Failed to uninstall Warp Control command"),
+                    i18n::tr("Failed to uninstall Ferry Control command"),
                     ctx,
                 );
             },
@@ -6616,7 +6616,7 @@ impl Workspace {
                     ) =>
                 {
                     items.push(
-                        MenuItemFields::new("Update and relaunch Warp")
+                        MenuItemFields::new("Update and relaunch Ferry")
                             .with_on_select_action(WorkspaceAction::ApplyUpdate)
                             .with_override_text_color(appearance.theme().ansi_fg_red())
                             .into_item(),
@@ -6642,7 +6642,7 @@ impl Workspace {
                     ) =>
                 {
                     items.push(
-                        MenuItemFields::new("Update Warp manually")
+                        MenuItemFields::new("Update Ferry manually")
                             .with_on_select_action(WorkspaceAction::DownloadNewVersion)
                             .with_override_text_color(appearance.theme().ansi_fg_red())
                             .into_item(),
@@ -6673,7 +6673,7 @@ impl Workspace {
 
         #[cfg(not(target_family = "wasm"))]
         items.push(
-            MenuItemFields::new("View Warp logs")
+            MenuItemFields::new("View Ferry logs")
                 .with_on_select_action(WorkspaceAction::ViewLogs)
                 .into_item(),
         );
@@ -9734,7 +9734,7 @@ impl Workspace {
                         let url = NOTIFICATIONS_TROUBLESHOOT_URL.to_string();
                         view.toast_stack.update(ctx, |toast_stack, ctx| {
                             let toast = DismissibleToast::error(
-                                i18n::tr("Warp doesn't have permission to send desktop notifications.").to_string(),
+                                i18n::tr("Ferry doesn't have permission to send desktop notifications.").to_string(),
                             )
                             .with_link(ToastLink::new(i18n::tr("Troubleshoot notifications").to_string()).with_href(url));
                             toast_stack.add_persistent_toast(toast, ctx);
@@ -10301,7 +10301,7 @@ impl Workspace {
                             }
 
                             let toast =
-                                DismissibleToast::default(String::from(i18n::tr("Warp updated!")))
+                                DismissibleToast::default(String::from(i18n::tr("Ferry updated!")))
                                     .with_link(link);
 
                             stack.add_ephemeral_toast(toast, ctx);
@@ -13174,12 +13174,12 @@ impl Workspace {
             .finish();
             tab_bar.add_child(warp_logo);
 
-            // Right: "Open in Warp" button
+            // Right: "Open in Ferry" button
             let mut right_row = Flex::row()
                 .with_cross_axis_alignment(CrossAxisAlignment::Center)
                 .with_main_axis_size(MainAxisSize::Min);
 
-            // Hide "Open in Warp" button on mobile devices
+            // Hide "Open in Ferry" button on mobile devices
             if !warpui::platform::wasm::is_mobile_device() {
                 right_row.add_child(ChildView::new(&self.open_in_warp_button).finish());
             }
@@ -13917,7 +13917,7 @@ impl Workspace {
                 icons::Icon::Lightbulb,
                 &self.mouse_states.resource_center_icon,
                 WorkspaceAction::ToggleResourceCenter,
-                i18n::tr("Warp Essentials").to_string(),
+                i18n::tr("Ferry Essentials").to_string(),
                 self.cached_keybindings[TOGGLE_RESOURCE_CENTER_KEYBINDING_NAME].clone(),
                 false,
                 false,
@@ -14440,7 +14440,7 @@ impl Workspace {
                             i18n::tr(VERSION_DEPRECATION_WITHOUT_PERMISSIONS_BANNER_TEXT).to_owned()
                         } else {
                             i18n::tr(
-                            "A new version is available but Warp is unable to perform the update.",
+                            "A new version is available but Ferry is unable to perform the update.",
                         )
                         .to_owned()
                         };
@@ -14452,7 +14452,7 @@ impl Workspace {
                         description,
                         secondary_button: None,
                         button: Some(WorkspaceBannerButtonDetails {
-                            text: i18n::tr("Update Warp manually").to_string(),
+                            text: i18n::tr("Update Ferry manually").to_string(),
                             action: WorkspaceAction::DownloadNewVersion,
                             icon: None,
                             more_info_button_action: Some(WorkspaceAction::AutoupdateFailureLink),
@@ -14466,7 +14466,7 @@ impl Workspace {
                         if is_incoming_version_past_current(new_version.soft_cutoff.as_deref()) {
                             i18n::tr(VERSION_DEPRECATION_WITHOUT_PERMISSIONS_BANNER_TEXT).to_owned()
                         } else {
-                            i18n::tr("Warp was unable to launch the new installed version.")
+                            i18n::tr("Ferry was unable to launch the new installed version.")
                                 .to_owned()
                         };
 
@@ -14477,7 +14477,7 @@ impl Workspace {
                         description,
                         secondary_button: None,
                         button: Some(WorkspaceBannerButtonDetails {
-                            text: i18n::tr("Update Warp manually").to_string(),
+                            text: i18n::tr("Update Ferry manually").to_string(),
                             action: WorkspaceAction::DownloadNewVersion,
                             icon: None,
                             more_info_button_action: Some(WorkspaceAction::AutoupdateFailureLink),

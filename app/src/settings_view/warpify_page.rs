@@ -481,7 +481,7 @@ impl TitleWidget {
     fn render_top_of_page(&self, appearance: &Appearance, _app: &AppContext) -> Box<dyn Element> {
         let warpify_description = vec![
             FormattedTextFragment::plain_text(i18n::tr(
-                "Configure whether Warp attempts to “Warpify” (add support for blocks, \
+                "Configure whether Ferry attempts to “Warpify” (add support for blocks, \
                     input modes, etc) certain shells. ",
             )),
             FormattedTextFragment::hyperlink(

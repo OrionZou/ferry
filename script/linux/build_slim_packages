@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Builds the warp-slim Linux packages (.deb and AppImage, x86_64) from a
+# Builds the Ferry Linux packages (.deb and AppImage, x86_64) from a
 # release build of the OSS channel and copies them to target/packages/.
 #
 # Usage:
@@ -64,7 +64,7 @@ OUT_DIR="$WORKSPACE_ROOT_DIR/target/$CARGO_PROFILE/bundle/linux"
 PACKAGES_DIR="$WORKSPACE_ROOT_DIR/target/packages"
 # Read at compile time; keep identical to what script/linux/bundle exports so
 # cargo doesn't rebuild the app between steps.
-export APPIMAGE_NAME="WarpOss-$(uname -m).AppImage"
+export APPIMAGE_NAME="Ferry-$(uname -m).AppImage"
 
 if [[ "$SKIP_BUILD" == false ]]; then
   # Generate the settings schema once, with the same features as the app, and

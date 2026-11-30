@@ -38,7 +38,7 @@ impl FeatureSection {
         match self {
             FeatureSection::WhatsNew => i18n::tr("What's New?"),
             FeatureSection::GettingStarted => i18n::tr("Getting Started"),
-            FeatureSection::MaximizeWarp => i18n::tr("Maximize Warp"),
+            FeatureSection::MaximizeWarp => i18n::tr("Maximize Ferry"),
             FeatureSection::AdvancedSetup => i18n::tr("Advanced Setup"),
         }
     }

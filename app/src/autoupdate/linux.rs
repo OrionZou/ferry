@@ -206,10 +206,10 @@ mod package_manager {
                     ))],
                 }),
                 FormattedTextLine::Line(vec![
-                    FormattedTextFragment::plain_text(i18n::tr("If you installed Warp using ")),
+                    FormattedTextFragment::plain_text(i18n::tr("If you installed Ferry using ")),
                     FormattedTextFragment::bold(package_manager_name),
                     FormattedTextFragment::plain_text(i18n::tr(
-                        " or a compatible tool, the pre-filled command will update Warp for you.",
+                        " or a compatible tool, the pre-filled command will update Ferry for you.",
                     )),
                 ]),
             ];
@@ -241,7 +241,7 @@ mod package_manager {
                 FormattedTextFragment::plain_text(i18n::tr("\nReview the command below, then ")),
                 FormattedTextFragment::bold(i18n::tr("press enter")),
                 FormattedTextFragment::plain_text(i18n::tr(
-                    " to install the update and re-launch Warp.  ",
+                    " to install the update and re-launch Ferry.  ",
                 )),
                 FormattedTextFragment::hyperlink(
                     i18n::tr("Please report any issues"),
@@ -673,7 +673,7 @@ fn package_name(channel: Channel) -> &'static str {
         Channel::Dev => "warp-terminal-dev",
         Channel::Integration => "warp-terminal-integration",
         Channel::Local => "warp-terminal-local",
-        Channel::Oss => "warp-oss",
+        Channel::Oss => "ferry",
     }
 }
 

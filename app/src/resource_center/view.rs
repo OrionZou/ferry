@@ -332,7 +332,7 @@ impl ResourceCenterView {
                 if FeatureFlag::AvatarInTabBar.is_enabled() {
                     String::new()
                 } else {
-                    i18n::tr("Warp Essentials").to_string()
+                    i18n::tr("Ferry Essentials").to_string()
                 }
             }
         };

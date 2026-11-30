@@ -126,7 +126,7 @@ impl TipsView {
         let tip_items = vec![
             TipItem::new(
                 i18n::tr("Command Palette").to_string(),
-                i18n::tr("Easily discover everything you can do in Warp without your hands leaving the keyboard.").to_string(),
+                i18n::tr("Easily discover everything you can do in Ferry without your hands leaving the keyboard.").to_string(),
                 TipAction::CommandPalette,
                 ctx,
             ),
@@ -145,7 +145,7 @@ impl TipsView {
             ),
             TipItem::new(
                 i18n::tr("Theme Picker").to_string(),
-                i18n::tr("Make Warp your own by choosing a built-in theme. Or create your own.").to_string(),
+                i18n::tr("Make Ferry your own by choosing a built-in theme. Or create your own.").to_string(),
                 TipAction::ThemePicker,
                 ctx,
             ),

@@ -61,7 +61,7 @@ if [ ! -f "$SRC_BIN" ]; then
 fi
 
 # Create the /opt install directory inside the AppDir. WARP_INSTALL_DIR (an
-# absolute path such as /opt/warp-slim) overrides the default layout.
+# absolute path such as /opt/ferry) overrides the default layout.
 INSTALL_DIR="${WARP_INSTALL_DIR:-/opt/warpdotdev/$WARP_PACKAGE_NAME}"
 OPT_DIR="$APPDIR$INSTALL_DIR"
 mkdir -p "$OPT_DIR"

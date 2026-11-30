@@ -69,7 +69,9 @@ impl SettingsWidget for AboutPageWidget {
             "bundled/svg/warp-logo-with-dark-title.svg"
         };
 
-        let version = ChannelState::app_version().unwrap_or("v#.##.###");
+        // Builds without a release tag (such as Ferry's) show the crate version instead.
+        let version =
+            ChannelState::app_version().unwrap_or(concat!("v", env!("CARGO_PKG_VERSION")));
 
         let version_text = ui_builder
             .span(version.to_string())
@@ -115,7 +117,7 @@ impl SettingsWidget for AboutPageWidget {
                 .with_child(version_row.finish())
                 .with_child(
                     ui_builder
-                        .span(i18n::tr("Copyright 2026 Warp"))
+                        .span(i18n::tr("Based on the open-source Warp terminal"))
                         .build()
                         .with_margin_top(16.)
                         .finish(),

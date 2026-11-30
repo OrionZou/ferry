@@ -25,7 +25,7 @@ else
   CHANNEL_SUFFIX="${BINARY_NAME#warp}"
 fi
 # PACKAGE_NAME and INSTALL_DIR may be provided by the bundle script (the oss
-# channel ships as `warp-slim` under /opt/warp-slim).
+# channel ships as `ferry` under /opt/ferry).
 PACKAGE_NAME="${PACKAGE_NAME:-warp-terminal$CHANNEL_SUFFIX}"
 
 

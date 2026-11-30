@@ -566,13 +566,13 @@ impl NotificationsTrigger {
     pub fn discovery_banner_copy(&self) -> &'static str {
         match self {
             NotificationsTrigger::LongRunningCommand(..) => {
-                i18n::tr("Warp can notify you when long-running commands finish.")
+                i18n::tr("Ferry can notify you when long-running commands finish.")
             }
             NotificationsTrigger::NeedsAttention => {
-                i18n::tr("Warp can notify you when a command needs your attention.")
+                i18n::tr("Ferry can notify you when a command needs your attention.")
             }
             NotificationsTrigger::PasswordPrompt => {
-                i18n::tr("Warp can notify you when you're prompted to enter a password.")
+                i18n::tr("Ferry can notify you when you're prompted to enter a password.")
             }
         }
     }
@@ -2293,7 +2293,7 @@ impl TerminalView {
         let incompatible_configuration_banner = ctx.add_typed_action_view(|_| {
             Banner::new(BannerTextContent::formatted_text(vec![
                 FormattedTextFragment::plain_text(i18n::tr(
-                    "Your shell configuration is incompatible with Warp...  ",
+                    "Your shell configuration is incompatible with Ferry...  ",
                 )),
                 FormattedTextFragment::hyperlink(i18n::tr("More info"), KNOWN_ISSUES_URL),
             ]))
@@ -7629,7 +7629,7 @@ impl TerminalView {
 
                             if is_markdown_file(&path) {
                                 items.push(
-                                    MenuItemFields::new("Open in Warp")
+                                    MenuItemFields::new("Open in Ferry")
                                         .with_on_select_action(TerminalAction::OpenFileInWarp(path))
                                         .into_item(),
                                 );

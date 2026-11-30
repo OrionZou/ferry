@@ -357,9 +357,10 @@ pub fn open_file_path_with_line_and_col(
     ctx.open_file_path(full_path);
 }
 
+/// Whether `bundle_id` is Warp or Ferry, the slim build of Warp.
 fn is_warp_bundle(bundle_id: &str) -> bool {
     AppId::parse(bundle_id)
-        .map(|id| id.qualifier() == "dev" && id.organization() == "warp")
+        .map(|id| id.qualifier() == "dev" && matches!(id.organization(), "warp" | "ferry"))
         .unwrap_or(false)
 }
 

@@ -39,8 +39,6 @@ use crate::themes::theme::Fill as ThemeFill;
 use crate::util::color::{darken, lighten};
 use crate::{send_telemetry_from_ctx, send_telemetry_sync_from_ctx};
 
-const TOS_URL: &str = "https://www.warp.dev/terms-of-service";
-
 const COMMON_BODY_UI_FONT_SIZE: f32 = 12.;
 const AUTH_MODAL_GAP: f32 = 16.;
 
@@ -76,7 +74,6 @@ struct MouseStateHandles {
     login_link_mouse_state_handle: MouseStateHandle,
     enter_login_later_mouse_state_handle: MouseStateHandle,
     confirm_login_later_mouse_state_handle: MouseStateHandle,
-    tos_mouse_state_handle: MouseStateHandle,
     sign_up_mouse_state_handle: MouseStateHandle,
     submit_password_form_mouse_state_handle: MouseStateHandle,
     switch_password_form_mode_mouse_state_handle: MouseStateHandle,
@@ -589,35 +586,8 @@ impl AuthViewBody {
             ..Default::default()
         };
 
-        let disclaimer_line_1 = Container::new(
-            Flex::row()
-                .with_child(
-                    ui_builder
-                        .span(i18n::tr("By continuing, you agree to Warp's "))
-                        .with_style(disclaimer_styles)
-                        .build()
-                        .finish(),
-                )
-                .with_child(
-                    ui_builder
-                        .link(
-                            i18n::tr("Terms of Service").into(),
-                            Some(TOS_URL.into()),
-                            None,
-                            self.mouse_state_handles.tos_mouse_state_handle.clone(),
-                        )
-                        .soft_wrap(false)
-                        .with_style(link_styles)
-                        .build()
-                        .finish(),
-                )
-                .finish(),
-        )
-        .with_margin_top(AUTH_MODAL_GAP)
-        .with_margin_bottom(8.)
-        .finish();
-
-        let disclaimer_line_2 = Flex::column()
+        // Ferry has its own accounts, so it doesn't point people at Warp's Terms of Service.
+        let disclaimer = Flex::column()
             .with_child(
                 ui_builder
                     .paragraph(i18n::tr("If you'd like to opt out of analytics,"))
@@ -657,7 +627,9 @@ impl AuthViewBody {
             )
             .finish();
 
-        vec![disclaimer_line_1, disclaimer_line_2]
+        vec![Container::new(disclaimer)
+            .with_margin_top(AUTH_MODAL_GAP)
+            .finish()]
     }
 
     fn render_sign_up_button(
@@ -880,10 +852,10 @@ impl AuthViewBody {
         };
 
         let text = match self.variant {
-            AuthViewVariant::Initial => "Welcome to Warp!",
+            AuthViewVariant::Initial => "Welcome to Ferry!",
             AuthViewVariant::RequireLoginCloseable
             | AuthViewVariant::HitDriveObjectLimitCloseable
-            | AuthViewVariant::ShareRequirementCloseable => "Sign up for Warp",
+            | AuthViewVariant::ShareRequirementCloseable => "Sign up for Ferry",
         };
 
         ui_builder
@@ -1377,7 +1349,7 @@ impl View for AuthViewBody {
 
     fn accessibility_contents(&self, _: &AppContext) -> Option<AccessibilityContent> {
         Some(AccessibilityContent::new(
-            "Welcome to Warp!",
+            "Welcome to Ferry!",
             "Press enter to sign up or sign in with your email address and password.",
             WarpA11yRole::HelpRole,
         ))

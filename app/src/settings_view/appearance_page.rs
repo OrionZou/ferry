@@ -254,7 +254,7 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
 
     // Add command palette entry for toggling between Warp and Classic input modes
     app.register_fixed_bindings(vec![FixedBinding::empty(
-        "Toggle Input Mode (Warp/Classic)".to_string(),
+        "Toggle Input Mode (Ferry/Classic)".to_string(),
         builder(SettingsAction::AppearancePageToggle(
             AppearancePageAction::ToggleInputMode,
         )),
@@ -1562,7 +1562,7 @@ impl AppearanceSettingsPageView {
 
     fn input_mode_dropdown_item_label(val: InputMode) -> &'static str {
         match val {
-            InputMode::PinnedToBottom => "Pin to the bottom (Warp mode)",
+            InputMode::PinnedToBottom => "Pin to the bottom (Ferry mode)",
             InputMode::PinnedToTop => "Pin to the top (Reverse mode)",
             InputMode::Waterfall => "Start at the top (Classic mode)",
         }
@@ -2789,7 +2789,7 @@ impl SettingsWidget for LanguageWidget {
         render_dropdown_item(
             appearance,
             "Display language",
-            Some("Some text may only update after restarting Warp."),
+            Some("Some text may only update after restarting Ferry."),
             None,
             LocalOnlyIconState::for_setting(
                 LanguageState::storage_key(),
@@ -2847,7 +2847,7 @@ impl SettingsWidget for CustomAppIconWidget {
         );
 
         let show_dock_icon_toggle = render_body_item::<AppearancePageAction>(
-            "Show Warp in Dock".into(),
+            "Show Ferry in Dock".into(),
             None,
             LocalOnlyIconState::for_setting(
                 ShowDockIconState::storage_key(),
@@ -2872,6 +2872,18 @@ impl SettingsWidget for CustomAppIconWidget {
             .show_dock_icon
             .is_supported_on_current_platform();
 
+        // Ferry (the OSS channel) ships only its own icon; the alternate icons are Warp's
+        // artwork, so it doesn't offer them.
+        if ChannelState::channel() == Channel::Oss {
+            let column = Flex::column();
+            let column = if show_dock_icon_is_supported {
+                column.with_child(show_dock_icon_toggle)
+            } else {
+                column
+            };
+            return column.finish();
+        }
+
         #[cfg(target_os = "macos")]
         {
             use crate::appearance::AppearanceManager;
@@ -2887,7 +2899,7 @@ impl SettingsWidget for CustomAppIconWidget {
                     appearance
                         .ui_builder()
                         .wrappable_text(
-                            i18n::tr("You may need to restart Warp for MacOS to apply the preferred icon style."),
+                            i18n::tr("You may need to restart Ferry for MacOS to apply the preferred icon style."),
                             true,
                         )
                         .with_style(UiComponentStyles {
@@ -3330,7 +3342,7 @@ impl SettingsWidget for InputTypeWidget {
             .radio_buttons(
                 self.radio_buttons_states.clone(),
                 vec![
-                    RadioButtonItem::text("Warp"),
+                    RadioButtonItem::text("Ferry"),
                     RadioButtonItem::text(i18n::tr("Shell (PS1)")),
                 ],
                 view.input_type_radio_state.clone(),

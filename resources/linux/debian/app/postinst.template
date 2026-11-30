@@ -9,7 +9,7 @@ set -e
 
 case "$1" in
 	configure)
-		# Make the system pick up the desktop entry (and its warposs://
+		# Make the system pick up the desktop entry (and its ferry://
 		# URL handler) and the newly-installed icons. dpkg triggers usually
 		# do this too; running them here keeps minimal systems consistent.
 		if command -v update-desktop-database >/dev/null 2>&1; then

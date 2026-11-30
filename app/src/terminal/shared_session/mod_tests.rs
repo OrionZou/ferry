@@ -399,7 +399,7 @@ fn session_id_from_link_rejects_other_text() {
     assert_eq!(session_id_from_link(""), None);
     assert_eq!(session_id_from_link("cargo build --release"), None);
     assert_eq!(
-        session_id_from_link("warposs://shared_session/not-an-id"),
+        session_id_from_link("ferry://shared_session/not-an-id"),
         None
     );
     assert_eq!(

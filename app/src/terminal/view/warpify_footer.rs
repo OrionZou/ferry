@@ -35,7 +35,7 @@ impl WarpifyFooterView {
             ActionButton::new(i18n::tr("Warpify subshell"), WarpifyFooterButtonTheme)
                 .with_icon(Icon::Warp)
                 .with_size(button_size)
-                .with_tooltip(i18n::tr("Enable Warp shell integration in this session"))
+                .with_tooltip(i18n::tr("Enable Ferry shell integration in this session"))
                 .with_tooltip_alignment(TooltipAlignment::Left)
                 .on_click(|ctx| {
                     ctx.dispatch_typed_action(WarpifyFooterViewAction::Warpify);

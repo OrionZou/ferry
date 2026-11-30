@@ -827,7 +827,7 @@ impl Action {
             Self::Docker | Self::OpenFileEditor { .. } | Self::OpenRepo => W::default(),
             Self::NewTab => W::ShowPrimaryWindow(WindowActivationFallbackBehavior::Notify {
                 title: i18n::tr("New tab created").to_owned(),
-                description: i18n::tr("Go to Warp to see your new tab.").to_owned(),
+                description: i18n::tr("Go to Ferry to see your new tab.").to_owned(),
             }),
             Self::NewWindow => W::Nothing,
         }

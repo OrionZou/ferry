@@ -1,6 +1,6 @@
 [package]
 authors = ["Warp Team <dev@warp.dev>"]
-default-run = "warp-oss"
+default-run = "ferry"
 description = "The cloud-backed terminal for individuals and teams"
 edition = "2021"
 autobins = false
@@ -18,7 +18,7 @@ path = "src/lib.rs"
 # flag overrides). Otherwise these binaries are exactly identical to our main binary.
 
 [[bin]]
-name = "warp-oss"
+name = "ferry"
 path = "src/bin/oss.rs"
 test = false
 
@@ -660,14 +660,14 @@ configurable_toolbar = []
 warpify_footer = []
 git_operations_in_code_review = []
 
-[package.metadata.bundle.bin.warp-oss]
+[package.metadata.bundle.bin.ferry]
 category = "public.app-category.developer-tools"
-copyright = "© 2025, Denver Technologies, Inc"
-identifier = "dev.warp.WarpOss"
-name = "WarpOss"
+copyright = "Ferry is a community build of the open-source Warp terminal."
+identifier = "dev.ferry.Ferry"
+name = "Ferry"
 resources = ["assets/onboarding"]
 icon = ["channels/oss/icon/no-padding/512x512.png", "channels/oss/icon/no-padding/icon.ico"]
-short_description = "The open-source, cloud-backed terminal for individuals and teams."
+short_description = "A terminal for sharing live sessions."
 
 [package.metadata.bundle.bin.stable]
 category = "public.app-category.developer-tools"

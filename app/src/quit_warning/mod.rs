@@ -468,7 +468,7 @@ impl<'a> QuitWarningDialog<'a> {
             QuitScope::Tabs(tabs) if tabs.len() == 1 => i18n::tr("Close tab?"),
             QuitScope::Tabs(_) => i18n::tr("Close tabs?"),
             QuitScope::Window(_) => i18n::tr("Close window?"),
-            QuitScope::App => i18n::tr("Quit Warp?"),
+            QuitScope::App => i18n::tr("Quit Ferry?"),
             QuitScope::EditorTab { .. } => i18n::tr("Save changes?"),
         };
 

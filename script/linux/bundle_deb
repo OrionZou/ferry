@@ -96,7 +96,7 @@ if [ "$ARTIFACT" = "app" ]; then
   DOC_DIR="$PKGDIR/usr/share/doc/$PACKAGE_NAME"
   mkdir -p "$DOC_DIR"
   {
-    echo "$PACKAGE_NAME is an unofficial build of the Warp terminal source code."
+    echo "$PACKAGE_NAME is an unofficial build of the open-source Warp terminal."
     echo "Third-party license notices are installed in $OPT_DIR/resources/THIRD_PARTY_LICENSES.txt."
     for license in LICENSE-AGPL LICENSE-MIT; do
       printf '\n==> %s <==\n\n' "$license"
@@ -148,7 +148,7 @@ if [[ "$DEPENDS" == *@@SHLIBDEPS@@* ]]; then
 fi
 MAINTAINER="${PACKAGE_MAINTAINER:-$(git -C "$WORKSPACE_ROOT_DIR" config user.name) <$(git -C "$WORKSPACE_ROOT_DIR" config user.email)>}"
 if [ "$MAINTAINER" = " <>" ]; then
-  MAINTAINER="warp-slim maintainers <warp-slim@localhost>"
+  MAINTAINER="Ferry maintainers <ferry@localhost>"
 fi
 HOMEPAGE="${PACKAGE_HOMEPAGE:-}"
 

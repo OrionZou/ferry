@@ -159,6 +159,8 @@ mkdir -p "$OUT_DIR"
 #
 # WARP_BIN is the name of the binary produced by cargo;
 # BINARY_NAME is the desired name of the binary in the final package.
+# Channels may override the bundle id; the rest derive it from APP_NAME below.
+BUNDLE_ID=""
 if [[ $RELEASE_CHANNEL = "local" ]]; then
   WARP_BIN="warp"
   BINARY_NAME="warp-local"
@@ -183,22 +185,24 @@ elif [[ $RELEASE_CHANNEL = "stable" ]]; then
   BINARY_NAME="warp"
   APP_NAME="Warp"
 elif [[ $RELEASE_CHANNEL = "oss" ]]; then
-  WARP_BIN="warp-oss"
-  BINARY_NAME="warp-oss"
-  APP_NAME="WarpOss"
+  # This channel ships as Ferry, the slim community build.
+  WARP_BIN="ferry"
+  BINARY_NAME="ferry"
+  APP_NAME="Ferry"
+  BUNDLE_ID="dev.ferry.Ferry"
   # The OSS channel does not ship Sentry, so drop the crash_reporting feature
   # (which would otherwise pull in the Sentry SDK as a dependency). The
   # `autoupdate` feature is never enabled for Linux bundles.
   FEATURES="release_bundle"
-  # The slim fork ships the OSS channel under its own package name and install
-  # location so that it can't be mistaken for (or collide with) Warp's
-  # official `warp-terminal*` packages. See script/linux/README-packaging.md.
+  # Ferry ships under its own package name and install location so that it
+  # can't be mistaken for (or collide with) Warp's official `warp-terminal*`
+  # packages. See script/linux/README-packaging.md.
   if [[ "$ARTIFACT" == "app" ]]; then
-    PACKAGE_NAME="warp-slim"
-    INSTALL_DIR="/opt/warp-slim"
+    PACKAGE_NAME="ferry"
+    INSTALL_DIR="/opt/ferry"
     # Name of the launcher placed in /usr/bin; must match `Exec=` in
-    # app/channels/oss/dev.warp.WarpOss.desktop.
-    LAUNCHER_NAME="warp-oss"
+    # app/channels/oss/dev.ferry.Ferry.desktop.
+    LAUNCHER_NAME="ferry"
   fi
 fi
 
@@ -220,7 +224,7 @@ fi
 # Artifact-specific binary naming
 if [[ "$ARTIFACT" == "cli" ]]; then
   # For CLI artifacts, use oz instead of warp as the binary name.  The OSS
-  # channel is an exception: its CLI command name is `warp-oss`, matching
+  # channel is an exception: its CLI command name is `ferry`, matching
   # `Channel::cli_command_name` in the Rust source.
   if [[ $RELEASE_CHANNEL != "oss" ]]; then
     BINARY_NAME="${BINARY_NAME/warp/oz}"
@@ -243,7 +247,7 @@ if [[ -n "$EXTRA_FEATURES" ]]; then
   FEATURES="$FEATURES,$EXTRA_FEATURES"
 fi
 
-BUNDLE_ID="dev.warp.$APP_NAME"
+BUNDLE_ID="${BUNDLE_ID:-dev.warp.$APP_NAME}"
 EXECUTABLE_PATH="$CARGO_TARGET_OUTPUT_DIR/$WARP_BIN"
 DEBUG_EXECUTABLE_PATH="$EXECUTABLE_PATH.debug"
 
