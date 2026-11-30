@@ -179,7 +179,11 @@ fn serve_connection(daemon: &Arc<Daemon>, stream: UnixStream) -> Result<()> {
             Ok(())
         }
         Request::Attach(request) => serve_attach(daemon, request, reader, writer),
-        Request::History { session, max_bytes } => {
+        Request::History {
+            session,
+            max_bytes,
+            before_attach,
+        } => {
             let found = daemon
                 .sessions
                 .lock()
@@ -190,7 +194,11 @@ fn serve_connection(daemon: &Arc<Daemon>, stream: UnixStream) -> Result<()> {
                 Some(session) => {
                     let state = session.state.lock().expect("session lock");
                     let (from, data) = state.log.read_from(0);
-                    let earlier = state.fresh_attach_offset.saturating_sub(from) as usize;
+                    let earlier = if before_attach {
+                        state.fresh_attach_offset.saturating_sub(from) as usize
+                    } else {
+                        data.len()
+                    };
                     let max_bytes = usize::try_from(max_bytes).unwrap_or(usize::MAX);
                     ServerMessage::History(history::clean(
                         &data[..earlier.min(data.len())],

@@ -40,8 +40,9 @@ Usage:
 
 On the remote host:
   ferry-ssh-worker list [--json]                   sessions on this host
-  ferry-ssh-worker history [--session NAME] [--max-bytes N]
-                                                   earlier output of a session
+  ferry-ssh-worker history [--session NAME] [--max-bytes N] [--before-attach]
+                                                   a session's output so far (or only from
+                                                   before it was last attached)
 
 DESTINATION is anything ssh accepts, such as a host alias or user@host.
 While attached, press Ctrl-^ then . to detach; the session keeps running.
@@ -64,10 +65,12 @@ Options:
             Some("history") => {
                 let mut session = None;
                 let mut max_bytes = DEFAULT_HISTORY;
+                let mut before_attach = false;
                 let mut rest = args[1..].iter();
                 while let Some(arg) = rest.next() {
                     match arg.as_str() {
                         "--session" => session = rest.next().cloned(),
+                        "--before-attach" => before_attach = true,
                         "--max-bytes" => {
                             max_bytes = rest
                                 .next()
@@ -78,7 +81,7 @@ Options:
                         other => bail!("unknown argument {other}"),
                     }
                 }
-                history_local(session, max_bytes)
+                history_local(session, max_bytes, before_attach)
             }
             Some("protocol-version") => {
                 println!("{PROTOCOL_VERSION} {}", env!("CARGO_PKG_VERSION"));
@@ -337,7 +340,7 @@ Options:
 
     /// `ferry-ssh-worker history` inside a session: prints the session's earlier output,
     /// marked so that a later history leaves it out.
-    fn history_local(session: Option<String>, max_bytes: u64) -> Result<i32> {
+    fn history_local(session: Option<String>, max_bytes: u64, before_attach: bool) -> Result<i32> {
         let session = session
             .or_else(|| std::env::var("FERRY_SSH_WORKER_SESSION").ok())
             .context(text(
@@ -348,7 +351,11 @@ Options:
             proxy::connect_existing()?.context("no ferry-ssh-worker daemon is running here")?;
         let hello = ClientMessage::Hello(Hello {
             version: PROTOCOL_VERSION,
-            request: Request::History { session, max_bytes },
+            request: Request::History {
+                session,
+                max_bytes,
+                before_attach,
+            },
         });
         write_frame(&mut stream, &hello.encode())?;
         let data = match ServerMessage::read_from(&mut stream)? {

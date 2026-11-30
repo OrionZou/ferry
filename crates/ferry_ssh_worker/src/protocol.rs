@@ -24,11 +24,14 @@ pub struct Hello {
 pub enum Request {
     Attach(AttachRequest),
     List,
-    /// The session's output from before it was last attached afresh, cleaned up for showing
-    /// it again (see [`crate::history`]).
+    /// The session's output, cleaned up for showing it again (see [`crate::history`]). With
+    /// `before_attach`, only what came before the session was last attached afresh, which
+    /// leaves out the setup of the terminal that attached.
     History {
         session: String,
         max_bytes: u64,
+        #[serde(default)]
+        before_attach: bool,
     },
 }
 

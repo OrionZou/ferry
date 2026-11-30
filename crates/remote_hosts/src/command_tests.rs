@@ -89,10 +89,10 @@ fn ssh_args_for_targets() {
 fn history_command() {
     assert_eq!(
         remote_history_command("/opt/ferry/ferry-ssh-worker"),
-        " /opt/ferry/ferry-ssh-worker history"
+        " /opt/ferry/ferry-ssh-worker history --before-attach"
     );
     assert_eq!(
         remote_history_command("/Users/me/My Apps/ferry-ssh-worker"),
-        " '/Users/me/My Apps/ferry-ssh-worker' history"
+        " '/Users/me/My Apps/ferry-ssh-worker' history --before-attach"
     );
 }

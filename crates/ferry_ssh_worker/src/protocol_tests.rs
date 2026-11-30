@@ -26,6 +26,7 @@ fn messages_round_trip() {
             request: Request::History {
                 session: "work".into(),
                 max_bytes: 1024,
+                before_attach: true,
             },
         }),
         ClientMessage::Input {

@@ -126,7 +126,7 @@ pub fn worker_attach_command(
 /// worker at `remote_worker` (a path on the remote host). It starts with a space so that
 /// shells set to ignore such commands keep it out of their history.
 pub fn remote_history_command(remote_worker: &str) -> String {
-    format!(" {} history", quote(remote_worker))
+    format!(" {} history --before-attach", quote(remote_worker))
 }
 
 /// The shell command that logs in to `target` with plain `ssh`, so that the user can confirm
