@@ -214,7 +214,10 @@ if [[ -z "$PACKAGE_VERSION" ]]; then
   if [[ -n "$GIT_RELEASE_TAG" ]]; then
     PACKAGE_VERSION="$(echo "$GIT_RELEASE_TAG" | sed -E "s/^v//; s/([a-z]+)_/\1./")"
   else
-    PACKAGE_VERSION="0.1.0+$(git -C "$WORKSPACE_ROOT_DIR" rev-parse --short=8 HEAD)"
+    # <commit count>.g<sha>: the commit count makes each newer build sort higher
+    # (apt and dpkg would treat a bare sha as a random, often older, version);
+    # the sha says exactly what was built.
+    PACKAGE_VERSION="0.1.0+$(git -C "$WORKSPACE_ROOT_DIR" rev-list --count HEAD).g$(git -C "$WORKSPACE_ROOT_DIR" rev-parse --short=8 HEAD)"
     if [[ -n "$(git -C "$WORKSPACE_ROOT_DIR" status --porcelain 2>/dev/null)" ]]; then
       PACKAGE_VERSION="$PACKAGE_VERSION.dirty"
     fi

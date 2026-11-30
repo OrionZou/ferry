@@ -29,7 +29,7 @@ Useful environment variables:
 | --- | --- | --- |
 | `CARGO_BUILD_JOBS` | `3` | rustc parallelism; lower it if rustc is OOM-killed |
 | `PROTOC` | `~/.local/protoc/bin/protoc` if present | protobuf compiler |
-| `PACKAGE_VERSION` | `0.1.0+<git sha>` (`.dirty` if the tree has changes) | package version |
+| `PACKAGE_VERSION` | `0.1.0+<commit count>.g<git sha>` (`.dirty` if the tree has changes) | package version; the commit count makes newer builds sort higher, so `apt` upgrades instead of refusing a "downgrade" |
 | `PACKAGE_MAINTAINER` | git `user.name <user.email>` | Debian `Maintainer:` |
 | `PACKAGE_HOMEPAGE` | unset (field omitted) | Debian `Homepage:` |
 
