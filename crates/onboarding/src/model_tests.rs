@@ -41,15 +41,15 @@ fn settings_reflect_ui_customization_choices() {
     App::test((), |mut app| async move {
         let model = add_test_model(&mut app);
         let defaults = model.read(&app, |model, _| model.settings());
-        assert!(!defaults.ui_customization.use_vertical_tabs);
+        assert!(defaults.ui_customization.use_vertical_tabs);
         assert!(!defaults.ui_customization.show_code_review_button);
 
         model.update(&mut app, |model, ctx| {
-            model.set_use_vertical_tabs(true, ctx);
+            model.set_use_vertical_tabs(false, ctx);
             model.set_show_code_review_button(true, ctx);
         });
         let settings = model.read(&app, |model, _| model.settings());
-        assert!(settings.ui_customization.use_vertical_tabs);
+        assert!(!settings.ui_customization.use_vertical_tabs);
         assert!(settings.ui_customization.show_code_review_button);
     });
 }

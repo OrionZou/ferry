@@ -7,12 +7,13 @@ use crate::test_util::settings::initialize_settings_for_tests;
 use crate::workspace::header_toolbar_item::HeaderToolbarItemKind;
 
 #[test]
-fn show_vertical_tab_panel_in_restored_windows_defaults_to_false() {
+fn vertical_tabs_and_their_panel_are_on_by_default() {
     App::test((), |mut app| async move {
         initialize_settings_for_tests(&mut app);
 
         TabSettings::handle(&app).read(&app, |settings, _ctx| {
-            assert!(!*settings.show_vertical_tab_panel_in_restored_windows);
+            assert!(*settings.use_vertical_tabs);
+            assert!(*settings.show_vertical_tab_panel_in_restored_windows);
         });
     });
 }

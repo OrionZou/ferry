@@ -4,10 +4,20 @@ use warpui_core::{Entity, ModelContext};
 use crate::telemetry::OnboardingEvent;
 
 /// UI customization settings chosen during the "Customize your UI" onboarding slide.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct UICustomizationSettings {
     pub use_vertical_tabs: bool,
     pub show_code_review_button: bool,
+}
+
+impl Default for UICustomizationSettings {
+    fn default() -> Self {
+        Self {
+            // Ferry shows tabs as a column on the left by default.
+            use_vertical_tabs: true,
+            show_code_review_button: false,
+        }
+    }
 }
 
 /// The settings the user picked while going through the onboarding slides.

@@ -2202,6 +2202,10 @@ fn test_vertical_tabs_panel_visibility_restores_from_window_snapshot() {
         app.update(|ctx| {
             TabSettings::handle(ctx).update(ctx, |settings, ctx| {
                 report_if_error!(settings.use_vertical_tabs.set_value(true, ctx));
+                // Restore the panel as saved instead of always opening it.
+                report_if_error!(settings
+                    .show_vertical_tab_panel_in_restored_windows
+                    .set_value(false, ctx));
             });
         });
 
@@ -2362,6 +2366,12 @@ fn test_vertical_tabs_panel_auto_shows_when_setting_enabled() {
 
         let workspace = mock_workspace(&mut app);
 
+        // Vertical tabs are on by default; start from horizontal tabs.
+        workspace.update(&mut app, |_, ctx| {
+            TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+                report_if_error!(settings.use_vertical_tabs.set_value(false, ctx));
+            });
+        });
         workspace.read(&app, |workspace, _| {
             assert!(!workspace.vertical_tabs_panel_open);
         });
@@ -2399,6 +2409,11 @@ fn test_active_tab_bar_position_id_tracks_layout() {
         initialize_app(&mut app);
 
         // Horizontal tabs (setting off): the horizontal bar is the drop zone.
+        app.update(|ctx| {
+            TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+                report_if_error!(settings.use_vertical_tabs.set_value(false, ctx));
+            });
+        });
         app.read(|ctx| {
             assert_eq!(active_tab_bar_position_id(ctx), TAB_BAR_POSITION_ID);
         });
