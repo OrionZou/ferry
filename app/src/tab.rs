@@ -744,6 +744,29 @@ pub struct TabBarState {
     pub hover_fixed_width: Option<f32>,
 }
 
+const REMOTE_LINK_DOT_SIZE: f32 = 7.;
+
+/// A green dot while the remote host is reachable, a gray one while the link is lost.
+pub(crate) fn render_remote_link_dot(is_up: bool, appearance: &Appearance) -> Box<dyn Element> {
+    let theme = appearance.theme();
+    let color = if is_up {
+        theme.ui_green_color()
+    } else {
+        internal_colors::neutral_5(theme)
+    };
+    ConstrainedBox::new(
+        Container::new(Empty::new().finish())
+            .with_background_color(color)
+            .with_corner_radius(CornerRadius::with_all(Radius::Pixels(
+                REMOTE_LINK_DOT_SIZE / 2.,
+            )))
+            .finish(),
+    )
+    .with_width(REMOTE_LINK_DOT_SIZE)
+    .with_height(REMOTE_LINK_DOT_SIZE)
+    .finish()
+}
+
 /// Possible states of the tab indicator.
 #[derive(Clone)]
 enum Indicator {
@@ -758,6 +781,9 @@ enum Indicator {
     Maximized,
     /// We should show a shell indicator for the tab.
     Shell(ShellIndicatorType),
+    /// The focused terminal runs a ferry-ssh-worker session; whether its remote host is
+    /// reachable.
+    RemoteLink(bool),
 }
 
 impl From<TerminalViewState> for Indicator {
@@ -896,6 +922,7 @@ impl<'a> TabComponent<'a> {
         let has_active_pane_state_indicator = !(matches!(pane_state_indicator, Indicator::None));
         let is_maximized = tab.pane_group.as_ref(ctx).is_focused_pane_maximized(ctx);
         let shell_indicator_type = tab.pane_group.as_ref(ctx).focused_shell_indicator_type(ctx);
+        let remote_link_state = tab.pane_group.as_ref(ctx).focused_remote_link_state(ctx);
 
         // If a session is being shared, we want to show that indicator in the tab bar above all else.
         // Otherwise, if the tab indicator setting is explicitly turned off, we don't want to show any indicator.
@@ -904,6 +931,8 @@ impl<'a> TabComponent<'a> {
         // we will show long-running, error indicators, etc. as applicable.
         let indicator = if active_pane_has_unsaved_code_changes {
             Indicator::UnsavedChanges
+        } else if let Some(is_up) = remote_link_state {
+            Indicator::RemoteLink(is_up)
         } else if FeatureFlag::CreatingSharedSessions.is_enabled() && is_being_shared {
             Indicator::Shared
         } else if !should_show_indicators {
@@ -1239,6 +1268,7 @@ impl<'a> TabComponent<'a> {
                     .to_warpui_icon(internal_colors::neutral_5(self.appearance.theme()).into())
                     .finish(),
             ),
+            Indicator::RemoteLink(is_up) => Some(render_remote_link_dot(*is_up, self.appearance)),
         };
 
         icon.map(|icon| {

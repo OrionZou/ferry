@@ -46,7 +46,7 @@ use crate::editor::EditorView;
 use crate::pane_group::pane::IPaneType;
 use crate::pane_group::{CodePane, PaneGroup, PaneId, TabBarHoverIndex, TerminalPane};
 use crate::safe_triangle::SafeTriangle;
-use crate::tab::{tab_position_id, SelectedTabColor, TabData};
+use crate::tab::{render_remote_link_dot, tab_position_id, SelectedTabColor, TabData};
 use crate::terminal::session_settings::SessionSettings;
 use crate::terminal::view::TerminalViewState;
 use crate::terminal::TerminalView;
@@ -3983,6 +3983,23 @@ fn render_title_override(
         })
 }
 
+/// Whether a terminal pane's ferry-ssh-worker session reaches its remote host.
+fn remote_link_state(pane: &TypedPane<'_>, app: &AppContext) -> Option<bool> {
+    match pane {
+        TypedPane::Terminal(terminal_pane) => terminal_pane
+            .terminal_view(app)
+            .as_ref(app)
+            .remote_link_state(),
+        TypedPane::Code(_)
+        | TypedPane::File
+        | TypedPane::Notebook
+        | TypedPane::Workflow
+        | TypedPane::Settings
+        | TypedPane::EnvVarCollection
+        | TypedPane::Other => None,
+    }
+}
+
 fn render_pane_title_slot(
     props: &PaneProps<'_>,
     generated_title: impl FnOnce() -> Box<dyn Element>,
@@ -3994,6 +4011,16 @@ fn render_pane_title_slot(
 ) -> Box<dyn Element> {
     let title = render_title_override(props, font_size, text_color, clip, appearance, app)
         .unwrap_or_else(generated_title);
+    let title = match remote_link_state(&props.typed, app) {
+        Some(is_up) => Flex::row()
+            .with_main_axis_size(MainAxisSize::Min)
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_spacing(6.)
+            .with_child(render_remote_link_dot(is_up, appearance))
+            .with_child(Shrinkable::new(1., title).finish())
+            .finish(),
+        None => title,
+    };
 
     if !matches!(
         props.display_granularity,

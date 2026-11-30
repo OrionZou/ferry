@@ -93,6 +93,32 @@ pub fn text<'a>(english: &'a str, chinese: &'a str) -> &'a str {
     }
 }
 
+/// The state of the link to the remote host, as reported to the terminal.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LinkState {
+    Up,
+    Down,
+    /// The client is done; the terminal should stop showing a link state.
+    Off,
+}
+
+/// The private OSC sequence that tells Ferry the link state, so its tab can show it. Other
+/// terminals ignore it.
+pub fn link_state_sequence(state: LinkState) -> &'static str {
+    match state {
+        LinkState::Up => "\x1b]6973;link=up\x07",
+        LinkState::Down => "\x1b]6973;link=down\x07",
+        LinkState::Off => "\x1b]6973;link=off\x07",
+    }
+}
+
+/// Tells the terminal the state of the link to the remote host.
+pub fn report_link_state(state: LinkState) {
+    let mut stderr = io::stderr().lock();
+    let _ = stderr.write_all(link_state_sequence(state).as_bytes());
+    let _ = stderr.flush();
+}
+
 /// Shows a status line in the terminal, dimmed, on a line of its own.
 pub fn notice(message: &str) {
     let mut stderr = io::stderr().lock();

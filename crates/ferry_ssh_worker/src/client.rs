@@ -16,7 +16,9 @@ use crate::protocol::{
     write_frame, AttachRequest, ClientMessage, Hello, Request, ServerMessage, PROTOCOL_VERSION,
 };
 use crate::remote::{self, quote, SshTarget};
-use crate::terminal::{self, notice, text, AltScreenTracker, RawMode};
+use crate::terminal::{
+    self, notice, report_link_state, text, AltScreenTracker, LinkState, RawMode,
+};
 
 /// How often the client checks that the connection still works.
 const PING_INTERVAL: Duration = Duration::from_secs(3);
@@ -86,6 +88,8 @@ struct Client {
     reconnect_at: Instant,
     reconnect_delay: Duration,
     notice_shown: bool,
+    /// The link state last reported to the terminal.
+    reported_link: Option<LinkState>,
     alt_screen: AltScreenTracker,
     stdout: File,
 }
@@ -118,6 +122,7 @@ pub fn attach(options: AttachOptions) -> Result<i32> {
         reconnect_at: Instant::now(),
         reconnect_delay: Duration::from_millis(500),
         notice_shown: false,
+        reported_link: None,
         alt_screen: AltScreenTracker::default(),
         stdout: File::from(io::stdout().as_fd().try_clone_to_owned()?),
     };
@@ -130,6 +135,7 @@ pub fn attach(options: AttachOptions) -> Result<i32> {
     terminal::watch_window_changes();
     spawn_stdin_reader(client.events.clone());
     let outcome = client.run(&receiver);
+    report_link_state(LinkState::Off);
     drop(raw_mode);
     match outcome? {
         Outcome::Exited(code) => Ok(code),
@@ -526,6 +532,17 @@ impl Client {
                 ));
                 self.notice_shown = true;
             }
+            self.report_link(LinkState::Down);
+        } else if self.disconnected_since.is_none() && self.is_attached() {
+            self.report_link(LinkState::Up);
+        }
+    }
+
+    /// Tells the terminal the link state when it changed.
+    fn report_link(&mut self, state: LinkState) {
+        if self.reported_link != Some(state) {
+            self.reported_link = Some(state);
+            report_link_state(state);
         }
     }
 }

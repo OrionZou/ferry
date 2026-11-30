@@ -1916,6 +1916,10 @@ pub struct TerminalView {
     /// The title of the terminal view.
     terminal_title: String,
 
+    /// Whether the remote host of a ferry-ssh-worker session running here is reachable;
+    /// `None` when no such session reports its state.
+    remote_link_state: Option<bool>,
+
     /// Footer shown at the bottom of the active long running block when a subshell command
     /// that can be warpified is detected.
     warpify_footer: ViewHandle<WarpifyFooterView>,
@@ -2654,6 +2658,7 @@ impl TerminalView {
             deferred_code_review_open: None,
             current_repo_path: None,
             terminal_title: Default::default(),
+            remote_link_state: None,
             warpify_footer,
             pty_recorder: ctx
                 .add_model(|ctx| PtyRecorder::new(inactive_pty_reads_rx, window_id, ctx)),
@@ -5241,6 +5246,13 @@ impl TerminalView {
             ModelEvent::Title(title) => {
                 self.terminal_title = title.to_owned();
                 self.update_pane_configuration(ctx);
+            }
+            ModelEvent::RemoteLinkState(is_up) => {
+                if self.remote_link_state != *is_up {
+                    self.remote_link_state = *is_up;
+                    self.update_pane_configuration(ctx);
+                    ctx.notify();
+                }
             }
             ModelEvent::ClipboardStore(_, contents) => {
                 let access = *TerminalSettings::as_ref(ctx).osc52_clipboard_access;
@@ -13457,6 +13469,12 @@ impl TerminalView {
 
     pub fn shell_indicator_type(&self) -> Option<ShellIndicatorType> {
         self.shell_indicator_type
+    }
+
+    /// Whether the remote host of a ferry-ssh-worker session running here is reachable;
+    /// `None` when no such session reports its state.
+    pub fn remote_link_state(&self) -> Option<bool> {
+        self.remote_link_state
     }
 
     fn register_subscriptions_for_warpify_footer(&mut self, ctx: &mut ViewContext<Self>) {

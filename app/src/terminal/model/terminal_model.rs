@@ -3062,6 +3062,11 @@ impl ansi::Handler for TerminalModel {
         }
     }
 
+    fn set_remote_link_state(&mut self, is_up: Option<bool>) {
+        self.event_proxy
+            .send_terminal_event(Event::RemoteLinkState(is_up));
+    }
+
     fn set_keyboard_enhancement_flags(
         &mut self,
         mode: KeyboardModes,

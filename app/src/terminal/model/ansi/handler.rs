@@ -403,4 +403,9 @@ pub trait Handler {
     /// - OSC 9: Simple notification with just a body (iTerm2/Windows Terminal style)
     /// - OSC 777: Notification with title and body (urxvt style)
     fn pluggable_notification(&mut self, _title: Option<String>, _body: String) {}
+
+    /// Callback for the state of a ferry-ssh-worker client's link to its remote host, sent
+    /// with the private `OSC 6973 ; link=up|down|off` sequence. `None` means the client is
+    /// done and no state should be shown.
+    fn set_remote_link_state(&mut self, _is_up: Option<bool>) {}
 }

@@ -3594,6 +3594,19 @@ impl PaneGroup {
             })
     }
 
+    /// Whether the focused terminal's ferry-ssh-worker session reaches its remote host.
+    pub fn focused_remote_link_state(&self, ctx: &AppContext) -> Option<bool> {
+        self.pane_contents
+            .get(&self.focused_pane_id(ctx))
+            .and_then(|pane| pane.as_any().downcast_ref::<TerminalPane>())
+            .and_then(|terminal_pane| {
+                terminal_pane
+                    .terminal_view(ctx)
+                    .as_ref(ctx)
+                    .remote_link_state()
+            })
+    }
+
     /// Toggles whether or not the focused pane is maximized.
     fn toggle_maximize_pane(&mut self, ctx: &mut ViewContext<Self>) {
         if self.pane_count() > 1 {
