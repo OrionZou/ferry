@@ -140,14 +140,11 @@ Options:
                     if parsed.batch {
                         options.extend(["-o", "BatchMode=yes"]);
                     }
-                    let output = target
-                        .command(
-                            &options,
-                            &format!("{} kill {}", remote::quote(&worker), remote::quote(name)),
-                        )
-                        .stdin(std::process::Stdio::null())
-                        .output()
-                        .context("could not run ssh")?;
+                    let output = remote::run_to_completion(&mut target.command(
+                        &options,
+                        &format!("{} kill {}", remote::quote(&worker), remote::quote(name)),
+                    ))
+                    .context("could not run ssh")?;
                     std::io::stdout().write_all(&output.stdout)?;
                     std::io::stderr().write_all(&output.stderr)?;
                     return Ok(output.status.code().unwrap_or(255));

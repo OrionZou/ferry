@@ -3,7 +3,7 @@
 
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use anyhow::{bail, Context as _, Result};
 use serde::Serialize;
@@ -94,6 +94,32 @@ echo {END}"#
     )
 }
 
+/// Runs `command` (an `ssh`) with no input and returns what it printed.
+///
+/// On Windows, `ssh.exe` without a console of its own (as when Ferry checks a host in the
+/// background) does not exit while its stdout is a pipe, so stdout goes to a file there.
+pub fn run_to_completion(command: &mut Command) -> std::io::Result<Output> {
+    command.stdin(Stdio::null()).stderr(Stdio::piped());
+    if !cfg!(windows) {
+        return command.output();
+    }
+    let path = std::env::temp_dir().join(format!(
+        "ferry-ssh-worker-{}-{}.out",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|time| time.as_nanos())
+            .unwrap_or_default()
+    ));
+    let file = std::fs::File::create(&path)?;
+    let result = command.stdout(file).output().and_then(|mut output| {
+        output.stdout = std::fs::read(&path)?;
+        Ok(output)
+    });
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
 fn single_quoted(script: &str) -> String {
     debug_assert!(!script.contains('\''));
     format!("sh -c '{script}'")
@@ -105,11 +131,7 @@ pub fn probe(target: &SshTarget, batch: bool) -> Result<RemoteInfo> {
     if batch {
         options.extend(["-o", "BatchMode=yes"]);
     }
-    let output = target
-        .command(&options, &single_quoted(&probe_script()))
-        .stdin(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
+    let output = run_to_completion(&mut target.command(&options, &single_quoted(&probe_script())))
         .with_context(|| format!("could not run {}", target.program))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     match parse_probe(&stdout) {
