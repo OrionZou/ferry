@@ -48,6 +48,9 @@ for entry in "${TARGETS[@]}"; do
   platform="${entry##*:}"
   echo "Building ferry-ssh-worker for $platform ($target)"
   cargo build -p ferry_ssh_worker --release --target "$target" --config 'profile.release.strip="symbols"'
-  install -D -m 755 "$TARGET_DIR/$target/release/ferry-ssh-worker" "$OUT_DIR/$platform/ferry-ssh-worker"
+  # `install -D` means something else on macOS, so the directory is made separately.
+  mkdir -p "$OUT_DIR/$platform"
+  cp "$TARGET_DIR/$target/release/ferry-ssh-worker" "$OUT_DIR/$platform/ferry-ssh-worker"
+  chmod 755 "$OUT_DIR/$platform/ferry-ssh-worker"
 done
 echo "ferry-ssh-worker binaries are in $OUT_DIR"
