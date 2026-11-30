@@ -118,18 +118,24 @@ pub fn worker_kill_args(config_path: &Path, target: &Target, session: &str) -> V
 /// `ferry-ssh-worker`, creating it if it does not exist. `session` must have passed
 /// [`validate_session_name`].
 /// With `history_bytes`, that much earlier output is replayed when attaching (the worker's
-/// default otherwise).
+/// default otherwise). A session that is started gets `cwd` (on the remote host, where `~`
+/// is expanded) as its directory.
 pub fn worker_attach_command(
     worker: &Path,
     config_path: &Path,
     target: &Target,
     session: &str,
     history_bytes: Option<u64>,
+    cwd: Option<&str>,
 ) -> String {
     let mut args = vec![worker.display().to_string()];
     if let Some(bytes) = history_bytes {
         args.push("--history".to_owned());
         args.push(bytes.to_string());
+    }
+    if let Some(cwd) = cwd.map(str::trim).filter(|cwd| !cwd.is_empty()) {
+        args.push("--cwd".to_owned());
+        args.push(cwd.to_owned());
     }
     args.extend(worker_target_args(config_path, target));
     args.push(session.to_owned());

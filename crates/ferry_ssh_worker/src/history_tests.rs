@@ -128,3 +128,9 @@ fn a_lone_setup_hook_leaves_no_trace() {
     output.extend_from_slice(b"b\r\n");
     assert_eq!(clean_text(&output), "a\r\nb\r\n");
 }
+
+#[test]
+fn drops_background_generator_commands() {
+    let output = b"a\r\nwarp_run_generator_command 1796033695439503 'git --no-optional-locks branch --no-color'\r\n\x1b[?2004lwarp_run_generator_command 17 ' cd /Users/me && find . -maxdepth 1 -type d -print0'\r\nb\r\n";
+    assert_eq!(clean_text(output), "a\r\nb\r\n");
+}

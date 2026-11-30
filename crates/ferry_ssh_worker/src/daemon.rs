@@ -21,8 +21,8 @@ use anyhow::{Context as _, Result};
 
 use crate::output_log::OutputLog;
 use crate::protocol::{
-    write_frame, AttachRequest, Attached, ClientMessage, Request, ServerMessage, SessionInfo,
-    MAX_DATA_CHUNK, PROTOCOL_VERSION,
+    write_frame, AttachRequest, Attached, ClientMessage, DaemonInfo, Request, ServerMessage,
+    SessionInfo, MAX_DATA_CHUNK, PROTOCOL_VERSION,
 };
 use crate::{history, pty};
 
@@ -201,6 +201,15 @@ fn serve_connection(daemon: &Arc<Daemon>, stream: UnixStream) -> Result<()> {
             write_frame(&mut writer, &ServerMessage::Sessions(sessions).encode())?;
             Ok(())
         }
+        Request::Info => {
+            let info = DaemonInfo {
+                version: env!("CARGO_PKG_VERSION").to_owned(),
+                running_sessions: daemon.sessions.lock().expect("sessions lock").len(),
+                pid: std::process::id(),
+            };
+            write_frame(&mut writer, &ServerMessage::Info(info).encode())?;
+            Ok(())
+        }
         Request::Kill { session } => {
             let message = match kill_session(daemon, &session) {
                 Ok(()) => ServerMessage::Sessions(list_sessions(daemon)),
@@ -356,8 +365,14 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
         sessions.len() < MAX_SESSIONS,
         "too many sessions ({MAX_SESSIONS})"
     );
-    let pty = pty::spawn_login_shell(request.cols, request.rows, &request.env, &request.session)
-        .context("could not start the shell")?;
+    let pty = pty::spawn_login_shell(
+        request.cols,
+        request.rows,
+        &request.env,
+        &request.session,
+        request.cwd.as_deref(),
+    )
+    .context("could not start the shell")?;
     let reader = pty.master.try_clone()?;
     // A session started again under the name of an ended one carries on from its output.
     let mut log_start = OutputLog::new(OUTPUT_LOG_CAPACITY);
@@ -369,6 +384,18 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
             log_start.push(&output);
             log_start.push(b"\r\n[ferry-ssh-worker] session started again\r\n");
         }
+    }
+    if pty.missing_cwd {
+        let is_chinese = request.env.iter().any(|(key, value)| {
+            matches!(key.as_str(), "LANG" | "LC_ALL") && value.starts_with("zh")
+        });
+        let cwd = request.cwd.as_deref().unwrap_or_default();
+        let notice = if is_chinese {
+            format!("[ferry-ssh-worker] 目录 {cwd} 不存在，已从主目录开始。\r\n")
+        } else {
+            format!("[ferry-ssh-worker] {cwd} does not exist; starting in the home directory.\r\n")
+        };
+        log_start.push(notice.as_bytes());
     }
     let session = Arc::new(Session {
         name: request.session.clone(),

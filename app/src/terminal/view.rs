@@ -4404,6 +4404,17 @@ impl TerminalView {
             });
         }
 
+        // A remote session opened with ferry-ssh-worker is set up for blocks on its own: the
+        // success block and its advice to set that up in the rc file do not apply.
+        if crate::terminal::warpify::settings::is_ferry_ssh_worker_attach(&spawning_command) {
+            self.clear_ssh_blocks(ctx);
+            let active_session_id = self.active_block_session_id();
+            self.warpify_state.on_warpify_start(active_session_id);
+            self.refresh_warp_prompt(ctx);
+            self.run_command_after_subshell_setup(ctx);
+            return;
+        }
+
         let warpification_source = match session_type {
             BootstrapSessionType::WarpifiedRemote => WarpificationSource::Ssh,
             BootstrapSessionType::Local => WarpificationSource::Subshell,
@@ -4441,8 +4452,12 @@ impl TerminalView {
         self.warpify_state.on_warpify_start(active_session_id);
         self.refresh_warp_prompt(ctx);
 
-        // Runs once the subshell's first prompt is ready: on its next completed block, or
-        // after a short wait if that already happened.
+        self.run_command_after_subshell_setup(ctx);
+    }
+
+    /// Runs the command set to follow a subshell's setup, once the subshell's first prompt is
+    /// ready: on its next completed block, or after a short wait if that already happened.
+    fn run_command_after_subshell_setup(&mut self, ctx: &mut ViewContext<Self>) {
         if let Some(command) = self.command_after_subshell_setup.take() {
             self.set_pending_command(&command, ctx);
             let _ = ctx.spawn(

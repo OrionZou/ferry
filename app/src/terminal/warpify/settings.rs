@@ -469,7 +469,7 @@ impl SingletonEntity for WarpifySettings {}
 
 /// Whether `command` attaches to a remote session with `ferry-ssh-worker`, which opens the
 /// remote login shell (rather than listing sessions or installing).
-fn is_ferry_ssh_worker_attach(command: &str) -> bool {
+pub(crate) fn is_ferry_ssh_worker_attach(command: &str) -> bool {
     let Some(words) = shlex::split(command) else {
         return false;
     };

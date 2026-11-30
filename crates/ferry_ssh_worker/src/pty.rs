@@ -12,6 +12,8 @@ pub struct Pty {
     pub master: File,
     pub child: Child,
     pub shell: String,
+    /// The directory asked for did not exist, so the shell started in the home directory.
+    pub missing_cwd: bool,
 }
 
 /// The user's login shell: `$SHELL`, else the password database, else `/bin/sh`.
@@ -43,11 +45,25 @@ fn winsize(cols: u16, rows: u16) -> libc::winsize {
 }
 
 /// Starts the login shell on a new pseudo-terminal of the given size.
+/// The directory `cwd` names, with a leading `~` meaning `home`.
+pub fn expand_home(cwd: &str, home: &Path) -> std::path::PathBuf {
+    if cwd == "~" {
+        home.to_owned()
+    } else if let Some(rest) = cwd.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        std::path::PathBuf::from(cwd)
+    }
+}
+
+/// Starts the login shell. It starts in `cwd` when given and that directory exists, else
+/// in the home directory; the returned [`Pty::missing_cwd`] says when `cwd` did not exist.
 pub fn spawn_login_shell(
     cols: u16,
     rows: u16,
     env: &[(String, String)],
     session: &str,
+    cwd: Option<&str>,
 ) -> io::Result<Pty> {
     let shell = login_shell();
     let mut master: libc::c_int = 0;
@@ -78,8 +94,13 @@ pub fn spawn_login_shell(
     let mut command = Command::new(&shell);
     // A leading dash makes it a login shell, as when logging in over SSH.
     command.arg0(OsString::from(format!("-{program_name}")));
-    if let Some(home) = std::env::var_os("HOME") {
-        command.current_dir(home);
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let wanted = cwd
+        .filter(|cwd| !cwd.trim().is_empty())
+        .map(|cwd| expand_home(cwd.trim(), home.as_deref().unwrap_or(Path::new("/"))));
+    let missing_cwd = wanted.as_ref().is_some_and(|dir| !dir.is_dir());
+    if let Some(dir) = wanted.filter(|dir| dir.is_dir()).or(home) {
+        command.current_dir(dir);
     }
     for (key, value) in env {
         command.env(key, value);
@@ -106,6 +127,7 @@ pub fn spawn_login_shell(
         master: File::from(master),
         child,
         shell,
+        missing_cwd,
     })
 }
 
@@ -141,4 +163,23 @@ pub fn is_busy(master: &File, shell_pid: u32) -> bool {
     // SAFETY: tcgetpgrp on a descriptor we own.
     let foreground = unsafe { libc::tcgetpgrp(master.as_raw_fd()) };
     foreground > 0 && foreground as u32 != shell_pid
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::expand_home;
+
+    #[test]
+    fn expands_the_home_directory() {
+        let home = Path::new("/home/me");
+        assert_eq!(expand_home("~", home), Path::new("/home/me"));
+        assert_eq!(
+            expand_home("~/repos/demo", home),
+            Path::new("/home/me/repos/demo")
+        );
+        assert_eq!(expand_home("/srv/x", home), Path::new("/srv/x"));
+        assert_eq!(expand_home("~other/x", home), Path::new("~other/x"));
+    }
 }

@@ -34,6 +34,8 @@ pub struct AttachOptions {
     pub session: String,
     /// How many bytes of earlier output to show when attaching to an existing session.
     pub history_bytes: u64,
+    /// Where a newly started session's shell starts.
+    pub cwd: Option<String>,
 }
 
 enum Event {
@@ -273,6 +275,7 @@ impl Client {
                 rows,
                 resume_output_offset: self.next_output,
                 history_bytes: self.options.history_bytes,
+                cwd: self.options.cwd.clone(),
                 env: locale_env(),
             }),
         });
@@ -431,7 +434,10 @@ impl Client {
                 }
             }
             ServerMessage::InputAck { received } => self.trim_unacked(received),
-            ServerMessage::Pong | ServerMessage::Sessions(_) | ServerMessage::History(_) => {}
+            ServerMessage::Pong
+            | ServerMessage::Sessions(_)
+            | ServerMessage::History(_)
+            | ServerMessage::Info(_) => {}
             ServerMessage::Exited { .. } => {}
             ServerMessage::Error(message) => {
                 notice(&message);

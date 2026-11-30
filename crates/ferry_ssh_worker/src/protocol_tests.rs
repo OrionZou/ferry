@@ -15,6 +15,7 @@ fn messages_round_trip() {
                 resume_output_offset: Some(42),
                 history_bytes: 0,
                 env: vec![("TERM".into(), "xterm-256color".into())],
+                cwd: Some("~/repos".into()),
             }),
         }),
         ClientMessage::Hello(Hello {
@@ -34,6 +35,10 @@ fn messages_round_trip() {
             request: Request::Kill {
                 session: "work".into(),
             },
+        }),
+        ClientMessage::Hello(Hello {
+            version: PROTOCOL_VERSION,
+            request: Request::Info,
         }),
         ClientMessage::Input {
             offset: 7,
@@ -82,6 +87,11 @@ fn messages_round_trip() {
             ended_unix: None,
         }]),
         ServerMessage::History(b"earlier\r\n".to_vec()),
+        ServerMessage::Info(DaemonInfo {
+            version: "0.3.0".into(),
+            running_sessions: 2,
+            pid: 42,
+        }),
         ServerMessage::Error("nope".into()),
     ];
     let mut stream = Vec::new();
@@ -92,6 +102,14 @@ fn messages_round_trip() {
     for message in &server {
         assert_eq!(&ServerMessage::read_from(&mut reader).unwrap(), message);
     }
+}
+
+#[test]
+fn versions() {
+    assert!(is_older_version("0.2.0", "0.3.0"));
+    assert!(is_older_version("0.9.9", "0.10.0"));
+    assert!(!is_older_version("0.3.0", "0.3.0"));
+    assert!(!is_older_version("1.0.0", "0.9.0"));
 }
 
 #[test]

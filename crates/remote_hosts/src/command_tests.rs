@@ -9,7 +9,14 @@ const WORKER: &str = "/opt/ferry/ferry-ssh-worker";
 fn worker_commands_for_an_alias() {
     let target = Target::Alias("mac".into());
     assert_eq!(
-        worker_attach_command(Path::new(WORKER), Path::new(CONFIG), &target, "main", None),
+        worker_attach_command(
+            Path::new(WORKER),
+            Path::new(CONFIG),
+            &target,
+            "main",
+            None,
+            None
+        ),
         "/opt/ferry/ferry-ssh-worker -F /home/me/.ferry/ssh_config mac main"
     );
     assert_eq!(
@@ -39,10 +46,11 @@ fn worker_command_for_an_address_quotes_what_needs_it() {
             Path::new(CONFIG),
             &target,
             "工作",
-            Some(0)
+            Some(0),
+            Some(" ~/repos/my demo ")
         ),
         "'/Applications/My Ferry.app/Contents/MacOS/ferry-ssh-worker' --history 0 \
-         -F /home/me/.ferry/ssh_config -p 1111 -l orion 192.168.0.9 '工作'"
+         --cwd '~/repos/my demo' -F /home/me/.ferry/ssh_config -p 1111 -l orion 192.168.0.9 '工作'"
     );
 }
 

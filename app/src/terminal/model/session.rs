@@ -40,6 +40,7 @@ use crate::remote_server::manager::{RemoteServerManager, RemoteServerManagerEven
 use crate::server::telemetry::{BootstrappingInfo, TelemetryEvent};
 use crate::terminal::event::{ExecutedExecutorCommandEvent, RemoteServerSetupState};
 use crate::terminal::shell::{Shell, ShellType};
+use crate::terminal::warpify::settings::is_ferry_ssh_worker_attach;
 use crate::terminal::warpify::SubshellSource;
 use crate::terminal::{History, ShellHost, ShellLaunchData};
 
@@ -466,16 +467,22 @@ impl Sessions {
         self.sessions
             .iter()
             .filter_map(|(id, session)| {
-                session.subshell_info().as_ref().map(|info| {
-                    (
-                        *id,
-                        if let Some(env_var_collection_name) = &info.env_var_collection_name {
-                            SubshellSource::EnvVarCollection(env_var_collection_name.clone())
-                        } else {
-                            SubshellSource::Command(info.spawning_command.clone())
-                        },
-                    )
-                })
+                // A remote session opened with ferry-ssh-worker looks like an ordinary one: its
+                // long worker command says nothing useful.
+                session
+                    .subshell_info()
+                    .as_ref()
+                    .filter(|info| !is_ferry_ssh_worker_attach(&info.spawning_command))
+                    .map(|info| {
+                        (
+                            *id,
+                            if let Some(env_var_collection_name) = &info.env_var_collection_name {
+                                SubshellSource::EnvVarCollection(env_var_collection_name.clone())
+                            } else {
+                                SubshellSource::Command(info.spawning_command.clone())
+                            },
+                        )
+                    })
             })
             .collect()
     }

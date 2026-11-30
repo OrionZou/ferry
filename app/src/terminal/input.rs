@@ -165,6 +165,7 @@ use crate::terminal::input::suggestions_mode_model::{
 use crate::terminal::model::session::active_session::ActiveSession;
 use crate::terminal::model::session::shell_quote_arg;
 use crate::terminal::prompt_render_helper::should_render_ps1_prompt;
+use crate::terminal::warpify::settings::is_ferry_ssh_worker_attach;
 use crate::user_config::WarpConfig;
 use crate::util::bindings::{self, keybinding_name_to_normalized_string, CustomAction};
 #[cfg(feature = "local_fs")]
@@ -6554,17 +6555,23 @@ impl Input {
             .as_ref(app)
             .get(session_id)
             .and_then(|session| {
-                session.subshell_info().as_ref().map(|info| {
-                    if let Some(env_var_collection_name) = &info.env_var_collection_name {
-                        Some(SubshellRenderState::Flag(SubshellSource::EnvVarCollection(
-                            env_var_collection_name.to_owned(),
-                        )))
-                    } else {
-                        info.spawning_command.split_whitespace().next().map(|exec| {
-                            SubshellRenderState::Flag(SubshellSource::Command(exec.to_owned()))
-                        })
-                    }
-                })
+                // Remote sessions opened with ferry-ssh-worker get no flag (see
+                // `Sessions::spawning_command_for_subshell_sessions`).
+                session
+                    .subshell_info()
+                    .as_ref()
+                    .filter(|info| !is_ferry_ssh_worker_attach(&info.spawning_command))
+                    .map(|info| {
+                        if let Some(env_var_collection_name) = &info.env_var_collection_name {
+                            Some(SubshellRenderState::Flag(SubshellSource::EnvVarCollection(
+                                env_var_collection_name.to_owned(),
+                            )))
+                        } else {
+                            info.spawning_command.split_whitespace().next().map(|exec| {
+                                SubshellRenderState::Flag(SubshellSource::Command(exec.to_owned()))
+                            })
+                        }
+                    })
             })?;
 
         let block_list = model.block_list();

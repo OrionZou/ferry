@@ -6,6 +6,7 @@ use warp_util::path::user_friendly_path;
 use super::context_chip::{GeneratorContext, ShellCommand, ShellCommandGenerator};
 use super::ChipValue;
 use crate::terminal::shell::ShellType;
+use crate::terminal::warpify::settings::is_ferry_ssh_worker_attach;
 
 #[cfg(test)]
 #[path = "builtins_tests.rs"]
@@ -105,6 +106,11 @@ pub fn ssh_session(ctx: &GeneratorContext) -> Option<ChipValue> {
 pub fn subshell(ctx: &GeneratorContext) -> Option<ChipValue> {
     let session = ctx.active_session?;
     let subshell_info = session.subshell_info().as_ref()?;
+    // A remote session opened with ferry-ssh-worker gets no chip: its worker command says
+    // nothing useful, and the host already shows in the user@host chip.
+    if is_ferry_ssh_worker_attach(&subshell_info.spawning_command) {
+        return None;
+    }
 
     let session_type = if let Some(env_var_collection_name) = &subshell_info.env_var_collection_name
     {

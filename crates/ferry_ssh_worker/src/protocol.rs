@@ -11,6 +11,17 @@ use serde::{Deserialize, Serialize};
 /// Changes whenever the messages change incompatibly. Client and daemon must agree on it.
 pub const PROTOCOL_VERSION: u32 = 3;
 
+/// Whether version `a` (`major.minor.patch`) is older than `b`. Unreadable parts count as 0.
+pub fn is_older_version(a: &str, b: &str) -> bool {
+    let parse = |version: &str| -> Vec<u64> {
+        version
+            .split('.')
+            .map(|part| part.trim().parse().unwrap_or(0))
+            .collect()
+    };
+    parse(a) < parse(b)
+}
+
 /// The largest frame either side accepts.
 pub const MAX_FRAME_LEN: usize = 4 << 20;
 
@@ -37,6 +48,17 @@ pub enum Request {
     Kill {
         session: String,
     },
+    /// Asks which version the daemon runs and how many sessions are running. Daemons from
+    /// before this request close the connection instead of answering.
+    Info,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DaemonInfo {
+    /// The daemon's `ferry-ssh-worker` version.
+    pub version: String,
+    pub running_sessions: usize,
+    pub pid: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +74,10 @@ pub struct AttachRequest {
     pub history_bytes: u64,
     /// Environment for a newly created session's shell, such as `TERM` and `LANG`.
     pub env: Vec<(String, String)>,
+    /// Where a newly started shell starts (`~` is the home directory). Unused when attaching to
+    /// a running session.
+    #[serde(default)]
+    pub cwd: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +128,7 @@ pub enum ServerMessage {
     Pong,
     Sessions(Vec<SessionInfo>),
     History(Vec<u8>),
+    Info(DaemonInfo),
     Error(String),
 }
 
@@ -118,6 +145,7 @@ mod kind {
     pub const SESSIONS: u8 = 106;
     pub const ERROR: u8 = 107;
     pub const HISTORY: u8 = 108;
+    pub const INFO: u8 = 109;
 }
 
 #[derive(Serialize, Deserialize)]
@@ -223,6 +251,7 @@ impl ServerMessage {
             ServerMessage::Pong => (kind::PONG, Vec::new()),
             ServerMessage::Sessions(sessions) => (kind::SESSIONS, json(sessions)),
             ServerMessage::History(data) => (kind::HISTORY, data.clone()),
+            ServerMessage::Info(info) => (kind::INFO, json(info)),
             ServerMessage::Error(message) => (kind::ERROR, json(message)),
         };
         frame(kind, &payload)
@@ -244,6 +273,7 @@ impl ServerMessage {
             kind::PONG => ServerMessage::Pong,
             kind::SESSIONS => ServerMessage::Sessions(from_json(payload)?),
             kind::HISTORY => ServerMessage::History(payload.to_vec()),
+            kind::INFO => ServerMessage::Info(from_json(payload)?),
             kind::ERROR => ServerMessage::Error(from_json(payload)?),
             _ => return Err(invalid("unknown server message")),
         })

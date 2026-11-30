@@ -38,6 +38,12 @@ pub struct RemoteInfo {
     pub login_shell: String,
     /// A compatible `ferry-ssh-worker` on the host.
     pub worker: Option<String>,
+    /// The version of that worker.
+    #[serde(default)]
+    pub worker_version: Option<String>,
+    /// That worker is older than this program, which can replace it.
+    #[serde(default)]
+    pub worker_outdated: bool,
     /// Whether a worker for the host's platform is at hand here to copy there.
     pub can_install: bool,
     /// Whether this check installed the worker there.
@@ -136,9 +142,11 @@ pub(crate) fn parse_probe(stdout: &str) -> Option<RemoteInfo> {
                 let Some((version, path)) = value.split_once('|') else {
                     continue;
                 };
-                let protocol = version.split_whitespace().next();
+                let mut words = version.split_whitespace();
+                let protocol = words.next();
                 if info.worker.is_none() && protocol == Some(&PROTOCOL_VERSION.to_string()) {
                     info.worker = Some(path.to_owned());
+                    info.worker_version = words.next().map(str::to_owned);
                 }
             }
             _ => {}
@@ -160,6 +168,9 @@ pub(crate) fn parse_probe(stdout: &str) -> Option<RemoteInfo> {
         info.sessions = serde_json::from_str(sessions_json.trim()).unwrap_or_default();
     }
     info.can_install = local_binary_for(&info.os, &info.arch).is_some();
+    info.worker_outdated = info.worker_version.as_deref().is_some_and(|version| {
+        crate::protocol::is_older_version(version, env!("CARGO_PKG_VERSION"))
+    });
     Some(info)
 }
 
@@ -229,7 +240,10 @@ pub fn platform_matches(os: &str, arch: &str) -> bool {
 /// needed. `batch` makes `ssh` fail instead of asking for anything.
 pub fn ensure_worker(target: &SshTarget, info: &RemoteInfo, batch: bool) -> Result<String> {
     if let Some(worker) = &info.worker {
-        return Ok(worker.clone());
+        // An older worker is replaced when a current one for the platform is at hand.
+        if !(info.worker_outdated && info.can_install) {
+            return Ok(worker.clone());
+        }
     }
     if !info.can_install {
         bail!(

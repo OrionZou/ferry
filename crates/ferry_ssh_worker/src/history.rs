@@ -9,10 +9,15 @@
 pub const BEGIN_MARKER: &[u8] = b"\x1b]7790;ferry-history-begin\x07";
 pub const END_MARKER: &[u8] = b"\x1b]7790;ferry-history-end\x07";
 
-/// Lines containing these are the setup that Ferry and Warp type into a shell; they are not
-/// the user's work.
-const SETUP_LINE_MARKERS: [&str; 3] =
-    ["WARP_BOOTSTRAPPED", "WARP_SESSION_ID", "WARP_BOOTSTRAP_VAR"];
+/// Lines containing these are the setup and the background commands that Ferry and Warp type
+/// into a shell; they are not the user's work.
+const SETUP_LINE_MARKERS: [&str; 4] = [
+    "WARP_BOOTSTRAPPED",
+    "WARP_SESSION_ID",
+    "WARP_BOOTSTRAP_VAR",
+    // Commands run in the shell behind the scenes, for completions and the like.
+    "warp_run_generator_command",
+];
 
 /// Whether a line is the echo of a history command (`ferry-ssh-worker history`, perhaps with
 /// a quoted path), which is not the user's work either.

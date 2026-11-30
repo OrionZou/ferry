@@ -53,6 +53,7 @@ Options:
   -F FILE, -p PORT, -l USER, -i FILE, -J JUMP, -o OPTION   passed to ssh
   --ssh PROGRAM      ssh program to run (default: ssh)
   --history BYTES    earlier output to show when attaching (default: 262144)
+  --cwd DIRECTORY    where a new session's shell starts (default: the home directory)
   --batch            never ask for passwords or host keys
   --json             print --list results as JSON
   --install          with --list, install the worker on the host if it has none
@@ -115,7 +116,8 @@ Options:
                 if parsed.list {
                     let target = parsed.target()?;
                     let mut info = remote::probe(&target, parsed.batch)?;
-                    if parsed.install && info.worker.is_none() && info.can_install {
+                    let needs_install = info.worker.is_none() || info.worker_outdated;
+                    if parsed.install && needs_install && info.can_install {
                         let worker = remote::ensure_worker(&target, &info, parsed.batch)?;
                         info.worker = Some(worker);
                         info.installed_now = true;
@@ -155,6 +157,7 @@ Options:
                     target: parsed.target()?,
                     session,
                     history_bytes: parsed.history.unwrap_or(DEFAULT_HISTORY),
+                    cwd: parsed.cwd.clone(),
                 })
             }
         }
@@ -171,6 +174,7 @@ Options:
         batch: bool,
         install: bool,
         kill: Option<String>,
+        cwd: Option<String>,
     }
 
     impl Parsed {
@@ -212,6 +216,9 @@ Options:
                 "--json" => parsed.json = true,
                 "--batch" => parsed.batch = true,
                 "--install" => parsed.install = true,
+                "--cwd" => {
+                    parsed.cwd = Some(args.next().context("--cwd needs a DIRECTORY")?.clone())
+                }
                 "--kill" => {
                     parsed.kill = Some(args.next().context("--kill needs a SESSION")?.clone())
                 }

@@ -34,6 +34,9 @@ use crate::editor::{EditorView, Event as EditorEvent, SingleLineEditorOptions, T
 use crate::terminal::shell::ShellType;
 
 const HORIZONTAL_PADDING: f32 = 8.;
+
+/// Where a new session's shell starts unless another directory is typed.
+const DEFAULT_CWD: &str = "~/repos";
 const STATUS_DOT_SIZE: f32 = 8.;
 const ICON_BUTTON_SIZE: f32 = 14.;
 
@@ -64,6 +67,8 @@ pub struct RemoteHostsPanel {
     model: ModelHandle<RemoteHosts>,
     expanded: Option<HostKey>,
     session_editor: ViewHandle<EditorView>,
+    /// Where a new session's shell starts on the remote host.
+    cwd_editor: ViewHandle<EditorView>,
     /// Why the typed session name cannot be used.
     session_error: Option<String>,
     scroll_state: ClippedScrollStateHandle,
@@ -135,10 +140,29 @@ impl RemoteHostsPanel {
             _ => {}
         });
 
+        let cwd_editor = ctx.add_typed_action_view(|ctx| {
+            let appearance = Appearance::as_ref(ctx);
+            let options = SingleLineEditorOptions {
+                text: TextOptions::ui_text(Some(12.), appearance),
+                ..Default::default()
+            };
+            EditorView::single_line(options, ctx)
+        });
+        cwd_editor.update(ctx, |editor, ctx| {
+            editor.set_placeholder_text(i18n::tr("Starting directory, e.g. ~/repos/demo"), ctx);
+            editor.set_buffer_text(DEFAULT_CWD, ctx);
+        });
+        ctx.subscribe_to_view(&cwd_editor, |me, _, event, ctx| {
+            if let EditorEvent::Enter = event {
+                me.connect_with_typed_name(ctx);
+            }
+        });
+
         let mut panel = Self {
             model,
             expanded: None,
             session_editor,
+            cwd_editor,
             session_error: None,
             scroll_state: Default::default(),
             refresh_button: Default::default(),
@@ -197,6 +221,7 @@ impl RemoteHostsPanel {
     }
 
     fn connect(&mut self, key: &HostKey, session: &str, ctx: &mut ViewContext<Self>) {
+        let cwd = self.cwd_editor.as_ref(ctx).buffer_text(ctx);
         let model = self.model.as_ref(ctx);
         let Some(entry) = model.entries().iter().find(|entry| entry.key == *key) else {
             return;
@@ -225,6 +250,7 @@ impl RemoteHostsPanel {
             target,
             session,
             after_setup.as_ref().map(|_| 0),
+            Some(cwd.as_str()),
         );
         let title = format!("{}: {session}", entry.name);
         let was_set_up_before = existing.is_some();
@@ -583,12 +609,49 @@ impl RemoteHostsPanel {
             .with_cursor(Cursor::PointingHand)
             .on_click(|ctx, _, _| ctx.dispatch_typed_action(RemoteHostsPanelAction::Connect))
             .finish();
-        Flex::row()
+        let name_row = Flex::row()
             .with_main_axis_size(MainAxisSize::Max)
             .with_cross_axis_alignment(CrossAxisAlignment::Center)
             .with_spacing(6.)
             .with_child(Shrinkable::new(1., input).finish())
             .with_child(connect)
+            .finish();
+
+        let sub_text = sub_text_color(appearance);
+        let cwd_input = Container::new(
+            TextInput::new(
+                self.cwd_editor.clone(),
+                UiComponentStyles::default()
+                    .set_background(ElementFill::None)
+                    .set_border_radius(CornerRadius::with_all(Radius::Pixels(0.)))
+                    .set_border_width(0.),
+            )
+            .build()
+            .finish(),
+        )
+        .with_padding(Padding::uniform(3.).with_left(6.).with_right(6.))
+        .with_background(internal_colors::fg_overlay_1(theme))
+        .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)))
+        .finish();
+        let cwd_row = Flex::row()
+            .with_main_axis_size(MainAxisSize::Max)
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_spacing(6.)
+            .with_child(
+                Text::new_inline(
+                    i18n::tr("Start in").to_owned(),
+                    appearance.ui_font_family(),
+                    11.,
+                )
+                .with_color(sub_text)
+                .finish(),
+            )
+            .with_child(Shrinkable::new(1., cwd_input).finish())
+            .finish();
+        Flex::column()
+            .with_spacing(4.)
+            .with_child(name_row)
+            .with_child(cwd_row)
             .finish()
     }
 }
