@@ -280,7 +280,7 @@ pub fn join_native_intent(session_id: &SessionId) -> String {
 
 /// Where shared session links point by default: a static page (the backend repository's
 /// `share-site`) that opens the app through its URL scheme.
-const DEFAULT_SHARE_LINK_BASE: &str = "https://ferry-share.pages.dev";
+const DEFAULT_SHARE_LINK_BASE: &str = "https://ferry-share-hhr.pages.dev";
 
 /// The address shared session links start with: `FERRY_SHARE_LINK_BASE` when it is set when the
 /// app runs or is built, else [`DEFAULT_SHARE_LINK_BASE`].
