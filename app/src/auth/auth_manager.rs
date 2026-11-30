@@ -1374,7 +1374,9 @@ fn password_auth_error_message(error: &AccountAuthError) -> String {
         "email_not_confirmed" => {
             "This email address has not been confirmed yet. Enter the code that was emailed to you."
         }
-        "user_already_exists" | "email_exists" => "An account with this email already exists.",
+        "user_already_exists" | "email_exists" => {
+            "An account with this email already exists. Sign in, or use \"Forgot password?\" if you don't remember the password."
+        }
         "weak_password" => WEAK_PASSWORD_MESSAGE,
         "same_password" => SAME_PASSWORD_MESSAGE,
         "email_address_invalid" | "validation_failed" => "Please enter a valid email address.",

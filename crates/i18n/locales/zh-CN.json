@@ -124,7 +124,7 @@
   "Always ask": "始终询问",
   "Always install": "始终安装",
   "Always show secrets": "始终显示密文",
-  "An account with this email already exists.": "该邮箱已注册。",
+  "An account with this email already exists. Sign in, or use \"Forgot password?\" if you don't remember the password.": "该邮箱已注册。请直接登录；如果忘记了密码，请使用“忘记密码？”。",
   "An error occurred while trying to invoke the env var": "调用该环境变量时出错",
   "An internal error occurred. Please try sharing again.": "发生内部错误，请重新共享。",
   "An issue was encountered while saving.": "保存时遇到问题。",

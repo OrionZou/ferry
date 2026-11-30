@@ -89,8 +89,8 @@ pub enum SignUpOutcome {
     /// The account was created and the user is signed in.
     SignedIn(Box<AccountLogin>),
     /// The account was created, but the user has to prove that the email address is theirs
-    /// with the code that was sent to it before they can sign in. This is also the answer
-    /// when the address already belongs to an account: the project does not reveal that.
+    /// with the code that was sent to it before they can sign in. An address whose account
+    /// was never confirmed gets this answer too, along with a new code.
     ConfirmationRequired,
 }
 
@@ -470,8 +470,22 @@ impl UserBody {
 
 /// When the project requires email confirmation, or the address is already taken, the answer
 /// to a sign-up is the bare user without a session.
+///
+/// If the address already belongs to a confirmed account, the project sends no email and
+/// answers with a made-up user whose `identities` list is empty. That is reported as
+/// `user_already_exists`, because otherwise the user waits for a code that never comes.
 fn parse_sign_up(response: &serde_json::Value) -> Result<SignUpOutcome, AccountAuthError> {
     if response.get("access_token").is_none() {
+        let has_no_identities = response
+            .get("identities")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(Vec::is_empty);
+        if has_no_identities {
+            return Err(AccountAuthError::Rejected {
+                code: "user_already_exists".to_owned(),
+                message: "User already registered".to_owned(),
+            });
+        }
         return Ok(SignUpOutcome::ConfirmationRequired);
     }
     Ok(SignUpOutcome::SignedIn(Box::new(parse_session(response)?)))

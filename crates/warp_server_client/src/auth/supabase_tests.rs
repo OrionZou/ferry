@@ -112,6 +112,34 @@ fn a_sign_up_without_a_session_needs_confirmation() {
 }
 
 #[test]
+fn a_sign_up_for_a_confirmed_account_is_already_registered() {
+    // The project sends no email here and answers with a user that has no identities.
+    let response = serde_json::json!({
+        "id": "0b0e7f0c-6f0f-4f6e-9d53-0e0f1c1d2e3f",
+        "email": "someone@example.com",
+        "identities": [],
+        "user_metadata": {}
+    });
+    let Err(error) = parse_sign_up(&response) else {
+        panic!("expected the address to be taken");
+    };
+    assert_eq!(error.code(), Some("user_already_exists"));
+}
+
+#[test]
+fn a_sign_up_with_identities_needs_confirmation() {
+    let response = serde_json::json!({
+        "id": "0b0e7f0c-6f0f-4f6e-9d53-0e0f1c1d2e3f",
+        "email": "someone@example.com",
+        "identities": [{ "provider": "email" }]
+    });
+    assert!(matches!(
+        parse_sign_up(&response),
+        Ok(SignUpOutcome::ConfirmationRequired)
+    ));
+}
+
+#[test]
 fn a_sign_up_with_a_session_is_signed_in() {
     let response = serde_json::json!({
         "access_token": "access",
