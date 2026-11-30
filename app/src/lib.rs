@@ -61,6 +61,8 @@ mod projects;
 mod prompt;
 mod quit_warning;
 mod referral_theme_status;
+#[cfg(not(target_family = "wasm"))]
+mod remote_hosts;
 #[allow(dead_code)]
 mod remote_server;
 mod resource_limits;
@@ -1242,6 +1244,8 @@ pub(crate) fn initialize_app(
     ctx.add_singleton_model(|_ctx| SyncedInputState::new());
 
     ctx.add_singleton_model(remote_server::manager::RemoteServerManager::new);
+    #[cfg(not(target_family = "wasm"))]
+    ctx.add_singleton_model(remote_hosts::RemoteHosts::new);
     #[cfg(not(target_family = "wasm"))]
     remote_server::wire_auth_token_rotation(ctx);
 

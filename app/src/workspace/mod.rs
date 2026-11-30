@@ -545,6 +545,15 @@ pub fn init(app: &mut AppContext) {
         .with_enabled(|| FeatureFlag::VerticalTabs.is_enabled())
         .with_key_binding(cmd_or_ctrl_shift("b")),
         EditableBinding::new(
+            "workspace:show_remote_hosts",
+            BindingDescription::new("Show remote hosts")
+                .with_custom_description(bindings::MAC_MENUS_CONTEXT, "Show Remote Hosts"),
+            WorkspaceAction::ShowRemoteHosts,
+        )
+        .with_context_predicate(id!("Workspace") & id!(flags::USE_VERTICAL_TABS_FLAG))
+        .with_group(bindings::BindingGroup::Navigation.as_str())
+        .with_enabled(|| FeatureFlag::VerticalTabs.is_enabled()),
+        EditableBinding::new(
             "workspace:close_panel",
             BindingDescription::new("Close focused panel")
                 .with_custom_description(bindings::MAC_MENUS_CONTEXT, "Close focused panel"),

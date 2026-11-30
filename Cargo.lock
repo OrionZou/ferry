@@ -9647,6 +9647,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b15c43186be67a4fd63bee50d0303afffcef381492ebe2c5d87f324e1b8815c"
 
 [[package]]
+name = "remote_hosts"
+version = "0.0.0"
+dependencies = [
+ "dirs 6.0.0",
+ "gethostname",
+ "log",
+ "nix 0.26.4",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "remote_server"
 version = "0.1.0"
 dependencies = [
@@ -13234,6 +13246,7 @@ dependencies = [
  "rayon",
  "regex",
  "regex-automata",
+ "remote_hosts",
  "remote_server",
  "repo_metadata",
  "reqwest",

@@ -96,7 +96,7 @@ use self::vertical_tabs::{
 };
 use super::action::{
     InitContent, NewSessionMenuAnchor, TabContextMenuAnchor, VerticalTabsPaneContextMenuTarget,
-    WorkspaceAction,
+    VerticalTabsPanelMode, WorkspaceAction,
 };
 pub(crate) use super::close_session_confirmation_dialog::OpenDialogSource;
 use super::close_session_confirmation_dialog::{
@@ -187,6 +187,7 @@ use crate::prompt::editor_modal::{
 };
 use crate::quit_warning::UnsavedStateSummary;
 use crate::referral_theme_status::ReferralThemeEvent;
+use crate::remote_hosts::view::{RemoteHostsPanel, RemoteHostsPanelEvent};
 use crate::resource_center::{
     mark_feature_used_and_write_to_user_defaults, skip_tips_and_write_to_user_defaults,
     ResourceCenterEvent, ResourceCenterPage, ResourceCenterView, Tip, TipAction, TipsCompleted,
@@ -688,6 +689,8 @@ pub struct Workspace {
     pane_rename_editor: ViewHandle<EditorView>,
     tab_group_rename_editor: ViewHandle<EditorView>,
     vertical_tabs_search_input: ViewHandle<EditorView>,
+    /// The remote hosts list of the vertical tabs panel, created when first shown.
+    pub(crate) remote_hosts_panel: Option<ViewHandle<RemoteHostsPanel>>,
     tips_completed: ModelHandle<TipsCompleted>,
     user_default_shell_unsupported_banner_model_handle: ModelHandle<BannerState>,
     server_api: Arc<ServerApi>,
@@ -2230,6 +2233,7 @@ impl Workspace {
             pane_rename_editor: Self::pane_rename_editor(ctx),
             tab_group_rename_editor: Self::tab_group_rename_editor(ctx),
             vertical_tabs_search_input: Self::vertical_tabs_search_input(ctx),
+            remote_hosts_panel: None,
             tips_completed,
             user_default_shell_unsupported_banner_model_handle,
             server_api,
@@ -6314,6 +6318,71 @@ impl Workspace {
             self.vertical_tabs_panel.clear_detail_sidecar();
         }
         self.sync_window_button_visibility(ctx);
+        ctx.notify();
+    }
+
+    /// Switches the vertical tabs panel between the tab list and the remote hosts list.
+    fn set_vertical_tabs_panel_mode(
+        &mut self,
+        mode: VerticalTabsPanelMode,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        self.vertical_tabs_panel.mode = mode;
+        if mode == VerticalTabsPanelMode::RemoteHosts {
+            self.close_vertical_tabs_settings_popup();
+            self.vertical_tabs_panel.clear_detail_sidecar();
+            let panel = self.remote_hosts_panel(ctx);
+            panel.update(ctx, |panel, ctx| panel.on_shown(ctx));
+        }
+        ctx.notify();
+    }
+
+    fn remote_hosts_panel(&mut self, ctx: &mut ViewContext<Self>) -> ViewHandle<RemoteHostsPanel> {
+        if let Some(panel) = &self.remote_hosts_panel {
+            return panel.clone();
+        }
+        let panel = ctx.add_typed_action_view(RemoteHostsPanel::new);
+        ctx.subscribe_to_view(&panel, |me, _, event, ctx| match event {
+            RemoteHostsPanelEvent::RunInNewTab { title, command } => {
+                me.run_in_new_terminal_tab(title.clone(), command, ctx);
+            }
+            RemoteHostsPanelEvent::OpenFile(path) => {
+                me.add_tab_for_code_file(path.clone(), None, ctx);
+                ctx.notify();
+            }
+        });
+        self.remote_hosts_panel = Some(panel.clone());
+        panel
+    }
+
+    /// Opens a terminal tab titled `title` and runs `command` in it once its shell is ready.
+    fn run_in_new_terminal_tab(
+        &mut self,
+        title: String,
+        command: &str,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let startup_directory =
+            self.get_new_tab_startup_directory(NewSessionSource::Tab, None, None, ctx);
+        self.add_tab_with_pane_layout(
+            PanesLayout::SingleTerminal(Box::new(NewTerminalOptions {
+                initial_directory: startup_directory,
+                hide_homepage: true,
+                ..Default::default()
+            })),
+            Arc::new(HashMap::new()),
+            Some(title),
+            ctx,
+        );
+        let terminal = self
+            .active_tab_pane_group()
+            .read(ctx, |pane_group, ctx| pane_group.active_session_view(ctx));
+        match terminal {
+            Some(terminal) => terminal.update(ctx, |terminal, ctx| {
+                terminal.set_pending_command(command, ctx);
+            }),
+            None => log::error!("The new tab has no terminal to run the command in"),
+        }
         ctx.notify();
     }
 
@@ -16151,6 +16220,13 @@ impl TypedActionView for Workspace {
                 if !self.vertical_tabs_panel_open {
                     self.toggle_vertical_tabs_panel(ctx);
                 }
+            }
+            SetVerticalTabsPanelMode(mode) => {
+                self.set_vertical_tabs_panel_mode(*mode, ctx);
+            }
+            ShowRemoteHosts => {
+                self.open_vertical_tabs_panel_if_enabled(ctx);
+                self.set_vertical_tabs_panel_mode(VerticalTabsPanelMode::RemoteHosts, ctx);
             }
             ToggleVerticalTabsSettingsPopup => {
                 if FeatureFlag::VerticalTabs.is_enabled()

@@ -17,7 +17,7 @@ use warp_core::ui::theme::color::internal_colors;
 use warp_core::ui::theme::{AnsiColorIdentifier, Fill as WarpThemeFill, WarpTheme};
 use warp_core::ui::Icon as WarpIcon;
 use warpui::elements::{
-    resizable_state_handle, Border, ChildAnchor, Clipped, ClippedScrollStateHandle,
+    resizable_state_handle, Border, ChildAnchor, ChildView, Clipped, ClippedScrollStateHandle,
     ClippedScrollable, ConstrainedBox, Container, CornerRadius, CrossAxisAlignment,
     DispatchEventResult, DragAxis, DragBarSide, Draggable, DropShadow, DropTarget, Element, Empty,
     EventHandler, Expanded, Fill as ElementFill, Flex, Hoverable, MainAxisAlignment, MainAxisSize,
@@ -55,7 +55,7 @@ use crate::ui_components::buttons::combo_inner_button;
 use crate::ui_components::icons::Icon as UiIcon;
 use crate::util::bindings::keybinding_name_to_display_string;
 use crate::util::color::Opacity;
-use crate::workspace::action::{NewSessionMenuAnchor, WorkspaceAction};
+use crate::workspace::action::{NewSessionMenuAnchor, VerticalTabsPanelMode, WorkspaceAction};
 use crate::workspace::cross_window_tab_drag::CrossWindowTabDrag;
 use crate::workspace::tab_group::{TabGroup, TabGroupId};
 use crate::workspace::tab_settings::{
@@ -675,6 +675,10 @@ pub(super) struct VerticalTabsPanelState {
     show_details_on_hover_mouse_state: MouseStateHandle,
     panel_right_click_mouse_state: MouseStateHandle,
     pub(super) show_settings_popup: bool,
+    /// Whether the panel lists tabs or remote hosts.
+    pub(super) mode: VerticalTabsPanelMode,
+    tabs_mode_mouse_state: MouseStateHandle,
+    remote_hosts_mode_mouse_state: MouseStateHandle,
 }
 
 impl Default for VerticalTabsPanelState {
@@ -713,6 +717,9 @@ impl Default for VerticalTabsPanelState {
             show_details_on_hover_mouse_state: Default::default(),
             panel_right_click_mouse_state: Default::default(),
             show_settings_popup: false,
+            mode: VerticalTabsPanelMode::Tabs,
+            tabs_mode_mouse_state: Default::default(),
+            remote_hosts_mode_mouse_state: Default::default(),
         }
     }
 }
@@ -1473,6 +1480,76 @@ fn render_new_tab_button(
     .finish()
 }
 
+/// The "Tabs | Remote hosts" switch at the top of the panel.
+fn render_mode_switcher(
+    state: &VerticalTabsPanelState,
+    appearance: &Appearance,
+) -> Box<dyn Element> {
+    let segment = |label: &'static str,
+                   mode: VerticalTabsPanelMode,
+                   mouse_state: MouseStateHandle|
+     -> Box<dyn Element> {
+        let theme = appearance.theme();
+        let is_selected = state.mode == mode;
+        let font = appearance.ui_font_family();
+        let text_color = if is_selected {
+            theme.main_text_color(theme.background())
+        } else {
+            theme.sub_text_color(theme.background())
+        };
+        Shrinkable::new(
+            1.,
+            Hoverable::new(mouse_state, move |hover| {
+                let text = Text::new_inline(i18n::tr(label).to_owned(), font, 12.)
+                    .with_style(if is_selected {
+                        Properties::default().weight(Weight::Semibold)
+                    } else {
+                        Properties::default()
+                    })
+                    .with_color(text_color.into())
+                    .finish();
+                let mut container = Container::new(Align::new(text).finish())
+                    .with_padding(Padding::uniform(4.))
+                    .with_corner_radius(CornerRadius::with_all(CONTROL_BAR_BUTTON_RADIUS));
+                if is_selected {
+                    container = container.with_background(internal_colors::fg_overlay_3(theme));
+                } else if hover.is_hovered() {
+                    container = container.with_background(internal_colors::fg_overlay_2(theme));
+                }
+                container.finish()
+            })
+            .on_click(move |ctx, _, _| {
+                ctx.dispatch_typed_action(WorkspaceAction::SetVerticalTabsPanelMode(mode));
+            })
+            .with_cursor(Cursor::PointingHand)
+            .finish(),
+        )
+        .finish()
+    };
+    Container::new(
+        Flex::row()
+            .with_main_axis_size(MainAxisSize::Max)
+            .with_spacing(4.)
+            .with_child(segment(
+                "Tabs",
+                VerticalTabsPanelMode::Tabs,
+                state.tabs_mode_mouse_state.clone(),
+            ))
+            .with_child(segment(
+                "Remote hosts",
+                VerticalTabsPanelMode::RemoteHosts,
+                state.remote_hosts_mode_mouse_state.clone(),
+            ))
+            .finish(),
+    )
+    .with_padding(
+        Padding::uniform(CONTROL_BAR_VERTICAL_PADDING)
+            .with_left(GROUP_HORIZONTAL_PADDING)
+            .with_right(GROUP_HORIZONTAL_PADDING),
+    )
+    .finish()
+}
+
 fn render_vertical_tabs_panel(
     state: &VerticalTabsPanelState,
     workspace: &Workspace,
@@ -1493,17 +1570,27 @@ fn render_vertical_tabs_panel(
     .with_overlayed_scrollbar()
     .finish();
 
-    let panel_content = Flex::column()
+    let mut panel_content = Flex::column()
         .with_main_axis_size(MainAxisSize::Max)
         .with_cross_axis_alignment(CrossAxisAlignment::Stretch)
-        .with_child(render_control_bar(
-            state,
-            workspace,
-            &workspace.vertical_tabs_search_input,
-            app,
-        ))
-        .with_child(Shrinkable::new(1., scrollable_groups).finish())
-        .finish();
+        .with_child(render_mode_switcher(state, appearance));
+    match (state.mode, workspace.remote_hosts_panel.as_ref()) {
+        (VerticalTabsPanelMode::RemoteHosts, Some(remote_hosts_panel)) => {
+            panel_content.add_child(
+                Shrinkable::new(1., ChildView::new(remote_hosts_panel).finish()).finish(),
+            );
+        }
+        (VerticalTabsPanelMode::Tabs, _) | (VerticalTabsPanelMode::RemoteHosts, None) => {
+            panel_content.add_child(render_control_bar(
+                state,
+                workspace,
+                &workspace.vertical_tabs_search_input,
+                app,
+            ));
+            panel_content.add_child(Shrinkable::new(1., scrollable_groups).finish());
+        }
+    }
+    let panel_content = panel_content.finish();
 
     // The settings popup is rendered at the workspace level (with Dismiss for click-outside-
     // to-close). Rendering it here again shares MouseStateHandle instances across two Hoverable

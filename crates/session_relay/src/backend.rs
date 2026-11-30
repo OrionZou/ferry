@@ -271,6 +271,33 @@ impl Backend {
         .map(|_| ())
     }
 
+    /// Writes the signed-in account's record of this device (a row of the `devices` table),
+    /// creating it the first time. `record` must carry the device's `id`.
+    pub async fn report_device(&self, record: Value) -> anyhow::Result<()> {
+        self.request(
+            Method::Upsert,
+            "/rest/v1/devices?on_conflict=id",
+            Some(record),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// The signed-in account's devices, most recently seen first.
+    pub async fn devices(&self) -> anyhow::Result<Vec<Value>> {
+        let rows = self
+            .request(
+                Method::Get,
+                "/rest/v1/devices?select=*&order=last_seen.desc&limit=100",
+                None,
+            )
+            .await?;
+        match rows {
+            Value::Array(rows) => Ok(rows),
+            other => bail!("the device list came back as {other}"),
+        }
+    }
+
     /// Makes a request, repeating it a few times when it did not get through: proxies and
     /// flaky networks fail requests now and then before they reach the service.
     async fn request(

@@ -92,6 +92,14 @@ impl VerticalTabsPaneContextMenuTarget {
     }
 }
 
+/// What the vertical tabs panel lists.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum VerticalTabsPanelMode {
+    #[default]
+    Tabs,
+    RemoteHosts,
+}
+
 #[derive(Debug, Clone)]
 pub enum WorkspaceAction {
     ActivateTab(usize),
@@ -323,6 +331,10 @@ pub enum WorkspaceAction {
     ToggleVerticalTabsPanel,
     OpenVerticalTabsPanel,
     ToggleVerticalTabsSettingsPopup,
+    /// Switches the vertical tabs panel between the tab list and the remote hosts list.
+    SetVerticalTabsPanelMode(VerticalTabsPanelMode),
+    /// Opens the vertical tabs panel on the remote hosts list.
+    ShowRemoteHosts,
     SetVerticalTabsDisplayGranularity(VerticalTabsDisplayGranularity),
     SetVerticalTabsTabItemMode(VerticalTabsTabItemMode),
     SetVerticalTabsViewMode(VerticalTabsViewMode),
@@ -708,6 +720,8 @@ impl WorkspaceAction {
             | ToggleRightPanel
             | OpenCodeReviewPanel(..)
             | ToggleVerticalTabsSettingsPopup
+            | SetVerticalTabsPanelMode(_)
+            | ShowRemoteHosts
             | SetVerticalTabsDisplayGranularity(_)
             | SetVerticalTabsTabItemMode(_)
             | SetVerticalTabsViewMode(_)

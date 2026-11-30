@@ -75,6 +75,7 @@ warp_core = { path = "crates/warp_core" }
 warp_editor = { path = "crates/editor" }
 i18n = { path = "crates/i18n" }
 session_relay = { path = "crates/session_relay" }
+remote_hosts = { path = "crates/remote_hosts" }
 warp_features = { path = "crates/warp_features" }
 warp_files = { path = "crates/warp_files" }
 warp_graphql = { path = "crates/graphql" }

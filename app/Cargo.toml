@@ -173,6 +173,7 @@ serde_urlencoded.workspace = true
 serde_with.workspace = true
 serde_yaml.workspace = true
 session-sharing-protocol.workspace = true
+remote_hosts.workspace = true
 session_relay.workspace = true
 settings.workspace = true
 settings_value = { workspace = true, features = ["derive"] }

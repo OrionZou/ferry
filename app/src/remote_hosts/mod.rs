@@ -1,0 +1,604 @@
+//! The remote hosts panel: hosts named in `~/.ferry/ssh_config` (which includes
+//! `~/.ssh/config`) and the account's other Ferry installations, each checked over SSH and
+//! reachable with mosh + zellij.
+//!
+//! [`RemoteHosts`] is the app-wide model that knows the hosts and their state and reports this
+//! installation to the account's device list. [`view::RemoteHostsPanel`] shows it in the left
+//! panel.
+
+pub mod view;
+
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use async_io::{Async, Timer};
+use futures::future::{join_all, select, Either};
+use futures::FutureExt as _;
+use instant::Instant;
+use remote_hosts::command::Target;
+use remote_hosts::device::{self, DeviceRecord};
+use remote_hosts::probe::{self, ProbeFailure, ProbeReport};
+use remote_hosts::ssh_config::{self, SshConfig};
+use warp_core::channel::ChannelState;
+use warpui::{Entity, ModelContext, SingletonEntity};
+
+use crate::auth::auth_manager::{AuthManager, AuthManagerEvent};
+use crate::terminal::shared_session::relay::relay_access;
+
+/// How often this installation tells the account's device list that it is still here.
+const REPORT_INTERVAL: Duration = Duration::from_secs(5 * 60);
+
+/// The longest a check of one host may take, connection included.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long to wait for an SSH server to answer at each address of a discovered device.
+const ADDRESS_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// A refresh asked for within this long of the last one is skipped unless forced.
+const MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(20);
+
+/// Identifies a host in the list across refreshes.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum HostKey {
+    Alias(String),
+    Device(String),
+}
+
+/// Where a host in the list comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostSource {
+    /// `~/.ferry/ssh_config`.
+    Ferry,
+    /// The user's own SSH configuration, included by Ferry's.
+    SshConfig,
+    /// Another Ferry installation of the signed-in account.
+    Discovered {
+        /// When it last reported, as an RFC 3339 timestamp.
+        last_seen: Option<String>,
+        ssh_listening: bool,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct HostEntry {
+    pub key: HostKey,
+    pub name: String,
+    /// Where `ssh` goes, for example `me@192.168.0.5:2222`.
+    pub address: String,
+    pub source: HostSource,
+    kind: EntryKind,
+}
+
+#[derive(Clone, Debug)]
+enum EntryKind {
+    Alias(String),
+    Device(DeviceRecord),
+}
+
+#[derive(Clone, Debug)]
+pub enum HostStatus {
+    Checking,
+    /// Logging in over SSH works and mosh and zellij are installed.
+    Online {
+        target: Target,
+        report: ProbeReport,
+    },
+    Offline(OfflineReason),
+}
+
+#[derive(Clone, Debug)]
+pub enum OfflineReason {
+    /// The check failed. `target` is where a manual `ssh` login would go, when known.
+    Probe {
+        failure: ProbeFailure,
+        target: Option<Target>,
+    },
+    /// Logged in, but `mosh-server` or `zellij` is missing on the host.
+    MissingTools {
+        target: Target,
+        mosh_server: bool,
+        zellij: bool,
+    },
+    /// The device reported that no SSH server runs on it.
+    NoSshServer,
+    /// None of the device's addresses answered.
+    NoReachableAddress,
+    /// `ssh` could not be started on this machine.
+    NoSshClient,
+}
+
+impl HostStatus {
+    pub fn is_online(&self) -> bool {
+        matches!(self, HostStatus::Online { .. })
+    }
+}
+
+pub enum RemoteHostsEvent {
+    Changed,
+}
+
+pub struct RemoteHosts {
+    config_path: PathBuf,
+    home: PathBuf,
+    device_id: String,
+    entries: Vec<HostEntry>,
+    statuses: HashMap<HostKey, HostStatus>,
+    /// Why the account's devices could not be listed, if they could not.
+    devices_error: Option<String>,
+    signed_in: bool,
+    /// Counts refreshes, so that results of an older one are dropped.
+    generation: u64,
+    last_refresh: Option<Instant>,
+}
+
+impl Entity for RemoteHosts {
+    type Event = RemoteHostsEvent;
+}
+
+impl SingletonEntity for RemoteHosts {}
+
+impl RemoteHosts {
+    pub fn new(ctx: &mut ModelContext<Self>) -> Self {
+        let home = dirs::home_dir().unwrap_or_default();
+        let config_path = warp_core::paths::warp_home_config_dir()
+            .unwrap_or_else(|| home.join(".ferry"))
+            .join("ssh_config");
+        let model = Self {
+            config_path,
+            home,
+            device_id: load_or_create_device_id(&warp_core::paths::data_dir()),
+            entries: Vec::new(),
+            statuses: HashMap::new(),
+            devices_error: None,
+            signed_in: false,
+            generation: 0,
+            last_refresh: None,
+        };
+        ctx.subscribe_to_model(&AuthManager::handle(ctx), |me, _, event, ctx| {
+            if let AuthManagerEvent::AuthComplete = event {
+                me.report_device(ctx);
+            }
+        });
+        model.schedule_report(ctx);
+        model
+    }
+
+    pub fn config_path(&self) -> &Path {
+        &self.config_path
+    }
+
+    pub fn entries(&self) -> &[HostEntry] {
+        &self.entries
+    }
+
+    pub fn status(&self, key: &HostKey) -> Option<&HostStatus> {
+        self.statuses.get(key)
+    }
+
+    pub fn devices_error(&self) -> Option<&str> {
+        self.devices_error.as_deref()
+    }
+
+    pub fn is_signed_in(&self) -> bool {
+        self.signed_in
+    }
+
+    pub fn is_checking(&self) -> bool {
+        self.statuses
+            .values()
+            .any(|status| matches!(status, HostStatus::Checking))
+    }
+
+    /// Creates `~/.ferry/ssh_config` if needed and returns its path.
+    pub fn ensure_config_file(&self) -> std::io::Result<&Path> {
+        ssh_config::ensure_file(&self.config_path)?;
+        Ok(&self.config_path)
+    }
+
+    /// Refreshes unless that happened moments ago.
+    pub fn refresh_if_stale(&mut self, ctx: &mut ModelContext<Self>) {
+        let is_stale = self
+            .last_refresh
+            .is_none_or(|last| last.elapsed() >= MIN_REFRESH_INTERVAL);
+        if is_stale {
+            self.refresh(ctx);
+        }
+    }
+
+    /// Reads the configuration again, lists the account's devices and checks every host.
+    pub fn refresh(&mut self, ctx: &mut ModelContext<Self>) {
+        self.generation += 1;
+        self.last_refresh = Some(Instant::now());
+        if let Err(error) = ssh_config::ensure_file(&self.config_path) {
+            log::warn!("Could not create {}: {error}", self.config_path.display());
+        }
+
+        let config = SshConfig::load(&self.config_path, &self.home);
+        let mut entries: Vec<HostEntry> = config
+            .hosts()
+            .iter()
+            .map(|host| {
+                let resolved = config.resolve(&host.alias);
+                let mut address = resolved.hostname.clone();
+                if let Some(user) = &resolved.user {
+                    address = format!("{user}@{address}");
+                }
+                if resolved.port != 22 {
+                    address = format!("{address}:{}", resolved.port);
+                }
+                HostEntry {
+                    key: HostKey::Alias(host.alias.clone()),
+                    name: host.alias.clone(),
+                    address,
+                    source: if host.source == self.config_path {
+                        HostSource::Ferry
+                    } else {
+                        HostSource::SshConfig
+                    },
+                    kind: EntryKind::Alias(host.alias.clone()),
+                }
+            })
+            .collect();
+
+        // Keep devices found last time until the list comes back, so they do not flicker.
+        entries.extend(
+            self.entries
+                .iter()
+                .filter(|entry| matches!(entry.kind, EntryKind::Device(_)))
+                .cloned(),
+        );
+        self.set_entries(entries, ctx);
+
+        let generation = self.generation;
+        let alias_entries: Vec<HostEntry> = self
+            .entries
+            .iter()
+            .filter(|entry| matches!(entry.kind, EntryKind::Alias(_)))
+            .cloned()
+            .collect();
+        for entry in alias_entries {
+            self.probe(entry, generation, ctx);
+        }
+
+        match relay_access(ctx) {
+            Some(access) => {
+                self.signed_in = true;
+                ctx.spawn(
+                    async move { access.backend.devices().await },
+                    move |me, result, ctx| me.on_devices(result, generation, ctx),
+                );
+                self.report_device(ctx);
+            }
+            None => {
+                self.signed_in = false;
+                self.devices_error = None;
+                let entries = self
+                    .entries
+                    .iter()
+                    .filter(|entry| matches!(entry.kind, EntryKind::Alias(_)))
+                    .cloned()
+                    .collect();
+                self.set_entries(entries, ctx);
+            }
+        }
+        ctx.emit(RemoteHostsEvent::Changed);
+        ctx.notify();
+    }
+
+    fn set_entries(&mut self, entries: Vec<HostEntry>, ctx: &mut ModelContext<Self>) {
+        self.statuses
+            .retain(|key, _| entries.iter().any(|entry| entry.key == *key));
+        self.entries = entries;
+        ctx.emit(RemoteHostsEvent::Changed);
+    }
+
+    fn on_devices(
+        &mut self,
+        result: anyhow::Result<Vec<serde_json::Value>>,
+        generation: u64,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        if generation != self.generation {
+            return;
+        }
+        let rows = match result {
+            Ok(rows) => rows,
+            Err(error) => {
+                log::warn!("Could not list the account's devices: {error:#}");
+                self.devices_error = Some(format!("{error:#}"));
+                ctx.emit(RemoteHostsEvent::Changed);
+                ctx.notify();
+                return;
+            }
+        };
+        self.devices_error = None;
+        let devices: Vec<DeviceRecord> = rows
+            .into_iter()
+            .filter_map(|row| match serde_json::from_value(row) {
+                Ok(device) => Some(device),
+                Err(error) => {
+                    log::warn!("Skipping a device record that could not be read: {error}");
+                    None
+                }
+            })
+            .filter(|device: &DeviceRecord| device.id != self.device_id)
+            .collect();
+
+        let mut entries: Vec<HostEntry> = self
+            .entries
+            .iter()
+            .filter(|entry| matches!(entry.kind, EntryKind::Alias(_)))
+            .cloned()
+            .collect();
+        let config = SshConfig::load(&self.config_path, &self.home);
+        for device in devices {
+            // A device already named in the configuration is listed only once, under its alias.
+            let is_configured = config.hosts().iter().any(|host| {
+                let hostname = config.resolve(&host.alias).hostname.to_lowercase();
+                hostname == device.name.to_lowercase()
+                    || hostname == format!("{}.local", device.name.to_lowercase())
+                    || device.addresses.contains(&hostname)
+            });
+            if is_configured {
+                continue;
+            }
+            entries.push(HostEntry {
+                key: HostKey::Device(device.id.clone()),
+                name: device.name.clone(),
+                address: device_address_text(&device),
+                source: HostSource::Discovered {
+                    last_seen: device.last_seen.clone(),
+                    ssh_listening: device.ssh_listening,
+                },
+                kind: EntryKind::Device(device),
+            });
+        }
+        self.set_entries(entries, ctx);
+
+        let device_entries: Vec<HostEntry> = self
+            .entries
+            .iter()
+            .filter(|entry| matches!(entry.kind, EntryKind::Device(_)))
+            .cloned()
+            .collect();
+        for entry in device_entries {
+            self.probe(entry, generation, ctx);
+        }
+        ctx.notify();
+    }
+
+    fn probe(&mut self, entry: HostEntry, generation: u64, ctx: &mut ModelContext<Self>) {
+        let key = entry.key.clone();
+        if let EntryKind::Device(device) = &entry.kind {
+            if !device.ssh_listening {
+                self.statuses
+                    .insert(key, HostStatus::Offline(OfflineReason::NoSshServer));
+                return;
+            }
+        }
+        // Keep showing the previous result while checking again, unless there is none.
+        self.statuses
+            .entry(key.clone())
+            .or_insert(HostStatus::Checking);
+        let config_path = self.config_path.clone();
+        let kind = entry.kind;
+        ctx.spawn(
+            async move { check_host(&config_path, kind).await },
+            move |me, status, ctx| {
+                if generation != me.generation || !me.entries.iter().any(|entry| entry.key == key) {
+                    return;
+                }
+                me.statuses.insert(key, status);
+                ctx.emit(RemoteHostsEvent::Changed);
+                ctx.notify();
+            },
+        );
+    }
+
+    fn schedule_report(&self, ctx: &mut ModelContext<Self>) {
+        ctx.spawn(Timer::after(Duration::from_secs(10)), |me, _, ctx| {
+            me.report_device(ctx);
+            me.schedule_next_report(ctx);
+        });
+    }
+
+    fn schedule_next_report(&self, ctx: &mut ModelContext<Self>) {
+        ctx.spawn(Timer::after(REPORT_INTERVAL), |me, _, ctx| {
+            me.report_device(ctx);
+            me.schedule_next_report(ctx);
+        });
+    }
+
+    /// Tells the account's device list how to reach this installation.
+    fn report_device(&mut self, ctx: &mut ModelContext<Self>) {
+        let Some(access) = relay_access(ctx) else {
+            return;
+        };
+        let device_id = self.device_id.clone();
+        ctx.spawn(
+            async move {
+                let record = local_device_record(device_id).await;
+                let record = serde_json::to_value(record)?;
+                access.backend.report_device(record).await
+            },
+            |_, result, _| {
+                if let Err(error) = result {
+                    log::warn!("Could not report this device to the account: {error:#}");
+                }
+            },
+        );
+    }
+}
+
+/// How a discovered device's address is shown: the account and the first reported address.
+fn device_address_text(device: &DeviceRecord) -> String {
+    let host = device.addresses.first().unwrap_or(&device.name);
+    let mut text = if device.username.is_empty() {
+        host.clone()
+    } else {
+        format!("{}@{host}", device.username)
+    };
+    if device.ssh_port != 22 {
+        text = format!("{text}:{}", device.ssh_port);
+    }
+    text
+}
+
+async fn local_device_record(id: String) -> DeviceRecord {
+    let candidates = device::sshd_port_candidates();
+    let mut ssh_port = candidates.first().copied().unwrap_or(22);
+    let mut ssh_listening = false;
+    for port in candidates {
+        if is_local_ssh_server(port).await {
+            ssh_port = port;
+            ssh_listening = true;
+            break;
+        }
+    }
+    DeviceRecord {
+        id,
+        name: device::local_hostname(),
+        os: device::local_os().to_owned(),
+        username: device::local_username(),
+        ssh_port,
+        ssh_listening,
+        addresses: device::local_addresses()
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+        app_version: ChannelState::app_version()
+            .unwrap_or(concat!("v", env!("CARGO_PKG_VERSION")))
+            .to_owned(),
+        last_seen: None,
+    }
+}
+
+/// Whether an SSH server answers on `port` of this machine: it greets with `SSH-`.
+async fn is_local_ssh_server(port: u16) -> bool {
+    use futures::AsyncReadExt as _;
+
+    let check = async move {
+        let mut stream =
+            Async::<TcpStream>::connect(SocketAddr::new(IpAddr::from([127, 0, 0, 1]), port))
+                .await
+                .ok()?;
+        let mut banner = [0u8; 4];
+        stream.read_exact(&mut banner).await.ok()?;
+        Some(&banner == b"SSH-")
+    }
+    .boxed();
+    match select(check, Timer::after(Duration::from_secs(2))).await {
+        Either::Left((is_ssh, _)) => is_ssh.unwrap_or(false),
+        Either::Right(_) => false,
+    }
+}
+
+/// Whether something accepts TCP connections at `address` within `timeout`.
+async fn can_reach(address: IpAddr, port: u16, timeout: Duration) -> bool {
+    let connect = Async::<TcpStream>::connect(SocketAddr::new(address, port)).boxed();
+    match select(connect, Timer::after(timeout)).await {
+        Either::Left((result, _)) => result.is_ok(),
+        Either::Right(_) => false,
+    }
+}
+
+/// Checks a host and says what state it is in.
+async fn check_host(config_path: &Path, kind: EntryKind) -> HostStatus {
+    let target = match kind {
+        EntryKind::Alias(alias) => Target::Alias(alias),
+        EntryKind::Device(device) => {
+            let Some(address) = reachable_address(&device).await else {
+                return HostStatus::Offline(OfflineReason::NoReachableAddress);
+            };
+            Target::Address {
+                host: address.to_string(),
+                user: (!device.username.is_empty()).then_some(device.username),
+                port: device.ssh_port,
+            }
+        }
+    };
+
+    let mut command = command::r#async::Command::new("ssh");
+    command
+        .args(probe::probe_args(config_path, &target))
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let output = command.output().boxed();
+    let output = match select(output, Timer::after(PROBE_TIMEOUT)).await {
+        Either::Left((Ok(output), _)) => output,
+        Either::Left((Err(error), _)) => {
+            log::warn!("Could not run ssh: {error}");
+            return HostStatus::Offline(OfflineReason::NoSshClient);
+        }
+        Either::Right(_) => {
+            return HostStatus::Offline(OfflineReason::Probe {
+                failure: ProbeFailure::TimedOut,
+                target: Some(target),
+            })
+        }
+    };
+    let outcome = probe::parse_outcome(
+        output.status.code(),
+        &String::from_utf8_lossy(&output.stdout),
+        &String::from_utf8_lossy(&output.stderr),
+    );
+    match outcome {
+        Ok(report) if report.can_connect() => HostStatus::Online { target, report },
+        Ok(report) => HostStatus::Offline(OfflineReason::MissingTools {
+            target,
+            mosh_server: report.mosh_server.is_some(),
+            zellij: report.zellij.is_some(),
+        }),
+        Err(failure) => HostStatus::Offline(OfflineReason::Probe {
+            failure,
+            target: Some(target),
+        }),
+    }
+}
+
+/// The best of a device's addresses at which an SSH server answers: tried all at once,
+/// preferring the order in which the device listed them.
+async fn reachable_address(device: &DeviceRecord) -> Option<IpAddr> {
+    let addresses: Vec<IpAddr> = device
+        .addresses
+        .iter()
+        .filter_map(|address| address.parse().ok())
+        .filter(device::is_reportable)
+        .collect();
+    let results = join_all(
+        addresses
+            .iter()
+            .map(|address| can_reach(*address, device.ssh_port, ADDRESS_TIMEOUT)),
+    )
+    .await;
+    addresses
+        .into_iter()
+        .zip(results)
+        .find_map(|(address, reachable)| reachable.then_some(address))
+}
+
+/// The installation's device id, created on first use. It lives in the data directory, not
+/// in `~/.ferry`, so that copying dotfiles to another machine does not copy it.
+fn load_or_create_device_id(data_dir: &Path) -> String {
+    let path = data_dir.join("device_id");
+    if let Ok(id) = std::fs::read_to_string(&path) {
+        let id = id.trim();
+        if uuid::Uuid::parse_str(id).is_ok() {
+            return id.to_owned();
+        }
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    if let Err(error) = std::fs::create_dir_all(data_dir).and_then(|_| std::fs::write(&path, &id)) {
+        log::warn!(
+            "Could not save the device id to {}: {error}",
+            path.display()
+        );
+    }
+    id
+}
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;
