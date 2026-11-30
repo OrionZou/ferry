@@ -41,6 +41,11 @@ pub struct WorkerSession {
     pub attached_clients: usize,
     #[serde(default)]
     pub last_output_unix: u64,
+    /// The shell has exited; attaching starts it again with the earlier output.
+    #[serde(default)]
+    pub exited: bool,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
 }
 
 impl WorkerListing {

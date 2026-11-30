@@ -37,9 +37,11 @@ Usage:
   ferry-ssh-worker [options] DESTINATION SESSION   attach to SESSION, creating it if needed
   ferry-ssh-worker --list [--json] [--install] [options] DESTINATION
   ferry-ssh-worker install [options] DESTINATION
+  ferry-ssh-worker --kill SESSION [options] DESTINATION   end a running session
 
 On the remote host:
   ferry-ssh-worker list [--json]                   sessions on this host
+  ferry-ssh-worker kill SESSION                    end a running session
   ferry-ssh-worker history [--session NAME] [--max-bytes N] [--before-attach]
                                                    a session's output so far (or only from
                                                    before it was last attached)
@@ -63,6 +65,10 @@ Options:
             Some("daemon") => daemon::run().map(|_| 0),
             Some("proxy") => proxy::run().map(|_| 0),
             Some("list") => list_local(args.iter().any(|arg| arg == "--json")),
+            Some("kill") => {
+                let name = args.get(1).context("missing SESSION")?;
+                kill_local(name)
+            }
             Some("history") => {
                 let mut session = None;
                 let mut max_bytes = DEFAULT_HISTORY;
@@ -117,6 +123,28 @@ Options:
                     print_list(&info, parsed.json)?;
                     return Ok(0);
                 }
+                if let Some(name) = &parsed.kill {
+                    let target = parsed.target()?;
+                    let info = remote::probe(&target, parsed.batch)?;
+                    let worker = info.worker.clone().context(
+                        "ferry-ssh-worker is not installed on this host, so it has no sessions",
+                    )?;
+                    let mut options = vec!["-T"];
+                    if parsed.batch {
+                        options.extend(["-o", "BatchMode=yes"]);
+                    }
+                    let output = target
+                        .command(
+                            &options,
+                            &format!("{} kill {}", remote::quote(&worker), remote::quote(name)),
+                        )
+                        .stdin(std::process::Stdio::null())
+                        .output()
+                        .context("could not run ssh")?;
+                    std::io::stdout().write_all(&output.stdout)?;
+                    std::io::stderr().write_all(&output.stderr)?;
+                    return Ok(output.status.code().unwrap_or(255));
+                }
                 let session = parsed
                     .positional
                     .get(1)
@@ -142,6 +170,7 @@ Options:
         json: bool,
         batch: bool,
         install: bool,
+        kill: Option<String>,
     }
 
     impl Parsed {
@@ -183,6 +212,9 @@ Options:
                 "--json" => parsed.json = true,
                 "--batch" => parsed.batch = true,
                 "--install" => parsed.install = true,
+                "--kill" => {
+                    parsed.kill = Some(args.next().context("--kill needs a SESSION")?.clone())
+                }
                 flag if flag.starts_with('-') && flag.len() > 1 => {
                     bail!("unknown option {flag}\n\n{USAGE}")
                 }
@@ -227,7 +259,13 @@ Options:
             println!(
                 "{}\t{}{}",
                 session.name,
-                if session.busy { "busy" } else { "idle" },
+                if session.exited {
+                    "exited"
+                } else if session.busy {
+                    "busy"
+                } else {
+                    "idle"
+                },
                 if session.attached_clients > 0 {
                     format!("\t{} attached", session.attached_clients)
                 } else {
@@ -301,12 +339,16 @@ Options:
             .map(|session| {
                 [
                     session.name.clone(),
-                    if session.busy {
-                        text("running", "运行程序中")
+                    if session.exited {
+                        match session.exit_code {
+                            Some(code) => format!("{} ({code})", text("exited", "已退出")),
+                            None => text("exited", "已退出").to_owned(),
+                        }
+                    } else if session.busy {
+                        text("running", "运行程序中").to_owned()
                     } else {
-                        text("idle", "空闲")
-                    }
-                    .to_owned(),
+                        text("idle", "空闲").to_owned()
+                    },
                     session.attached_clients.to_string(),
                     format!("{} {}", ago(session.created_unix, now), text("ago", "前")),
                     format!(
@@ -344,6 +386,28 @@ Options:
             table += &line(row.iter().map(String::as_str).collect());
         }
         table
+    }
+
+    /// `ferry-ssh-worker kill SESSION` on the remote host: ends the session and prints the
+    /// session list as JSON.
+    fn kill_local(name: &str) -> Result<i32> {
+        let mut stream =
+            proxy::connect_existing()?.context(format!("there is no session named {name:?}"))?;
+        let hello = ClientMessage::Hello(Hello {
+            version: PROTOCOL_VERSION,
+            request: Request::Kill {
+                session: name.to_owned(),
+            },
+        });
+        write_frame(&mut stream, &hello.encode())?;
+        match ServerMessage::read_from(&mut stream)? {
+            ServerMessage::Sessions(sessions) => {
+                println!("{}", serde_json::to_string(&sessions)?);
+                Ok(0)
+            }
+            ServerMessage::Error(message) => bail!("{message}"),
+            other => bail!("unexpected answer {other:?}"),
+        }
     }
 
     /// `ferry-ssh-worker history` inside a session: prints the session's earlier output,

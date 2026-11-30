@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use pathfinder_color::ColorU;
 use remote_hosts::command::{
@@ -41,7 +42,22 @@ struct HostMouseStates {
     row: MouseStateHandle,
     connect: MouseStateHandle,
     login: MouseStateHandle,
-    sessions: HashMap<String, MouseStateHandle>,
+    sessions: HashMap<String, SessionMouseStates>,
+}
+
+#[derive(Default)]
+struct SessionMouseStates {
+    row: MouseStateHandle,
+    end: MouseStateHandle,
+}
+
+/// What a session row says about the session.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SessionState {
+    Running,
+    RunningProgram,
+    Ending,
+    Exited,
 }
 
 pub struct RemoteHostsPanel {
@@ -68,6 +84,11 @@ pub enum RemoteHostsPanelAction {
         session: String,
     },
     SshLogin(HostKey),
+    /// Ends a running session.
+    EndSession {
+        key: HostKey,
+        session: String,
+    },
 }
 
 pub enum RemoteHostsPanelEvent {
@@ -206,13 +227,19 @@ impl RemoteHostsPanel {
             after_setup.as_ref().map(|_| 0),
         );
         let title = format!("{}: {session}", entry.name);
+        let was_set_up_before = existing.is_some();
         self.session_error = None;
         ctx.emit(RemoteHostsPanelEvent::RunInNewTab {
             title,
             command,
             remote_shell,
-            was_set_up_before: existing.is_some(),
+            was_set_up_before,
             after_setup,
+        });
+        // The session list changes once the session has started (or started again).
+        let key = key.clone();
+        self.model.update(ctx, |model, ctx| {
+            model.check_host_later(&key, Duration::from_secs(5), ctx)
         });
         ctx.notify();
     }
@@ -402,7 +429,7 @@ impl RemoteHostsPanel {
         let mut column = Flex::column().with_child(row);
         if is_expanded {
             column.add_child(
-                Container::new(self.render_details(entry, status, states, appearance))
+                Container::new(self.render_details(entry, status, states, appearance, app))
                     .with_padding(Padding::uniform(6.).with_left(22.))
                     .finish(),
             );
@@ -422,7 +449,9 @@ impl RemoteHostsPanel {
         status: Option<&HostStatus>,
         states: &HostMouseStates,
         appearance: &Appearance,
+        app: &AppContext,
     ) -> Box<dyn Element> {
+        let model = self.model.as_ref(app);
         let sub_text = sub_text_color(appearance);
         let mut column = Flex::column().with_spacing(6.);
         if let HostSource::Discovered {
@@ -472,14 +501,23 @@ impl RemoteHostsPanel {
                     ));
                 }
                 for session in &listing.sessions {
-                    let Some(mouse_state) = states.sessions.get(&session.name) else {
+                    let Some(mouse_states) = states.sessions.get(&session.name) else {
                         continue;
+                    };
+                    let state = if session.exited {
+                        SessionState::Exited
+                    } else if model.is_ending(&entry.key, &session.name) {
+                        SessionState::Ending
+                    } else if session.busy {
+                        SessionState::RunningProgram
+                    } else {
+                        SessionState::Running
                     };
                     column.add_child(render_session_row(
                         &entry.key,
                         &session.name,
-                        session.busy,
-                        mouse_state.clone(),
+                        state,
+                        mouse_states,
                         appearance,
                     ));
                 }
@@ -640,6 +678,10 @@ impl TypedActionView for RemoteHostsPanel {
                 self.connect(key, session, ctx);
             }
             RemoteHostsPanelAction::SshLogin(key) => self.ssh_login(key, ctx),
+            RemoteHostsPanelAction::EndSession { key, session } => {
+                self.model
+                    .update(ctx, |model, ctx| model.end_session(key, session, ctx));
+            }
         }
     }
 }
@@ -647,8 +689,8 @@ impl TypedActionView for RemoteHostsPanel {
 fn render_session_row(
     key: &HostKey,
     name: &str,
-    busy: bool,
-    mouse_state: MouseStateHandle,
+    state: SessionState,
+    mouse_states: &SessionMouseStates,
     appearance: &Appearance,
 ) -> Box<dyn Element> {
     let theme = appearance.theme();
@@ -656,12 +698,24 @@ fn render_session_row(
     let sub_text = sub_text_color(appearance);
     let font = appearance.ui_font_family();
     let label = name.to_owned();
-    let action = RemoteHostsPanelAction::AttachSession {
+    let (state_text, state_color) = match state {
+        SessionState::Running => (i18n::tr("running"), theme.ui_green_color()),
+        SessionState::RunningProgram => (i18n::tr("running a program"), theme.ui_green_color()),
+        SessionState::Ending => (i18n::tr("ending…"), sub_text),
+        SessionState::Exited => (i18n::tr("exited"), sub_text),
+    };
+    let name_color = if state == SessionState::Exited {
+        sub_text
+    } else {
+        main_text
+    };
+    // Clicking an exited session starts it again, with its earlier output.
+    let attach = RemoteHostsPanelAction::AttachSession {
         key: key.clone(),
         session: name.to_owned(),
     };
-    Hoverable::new(mouse_state, move |hover| {
-        let mut row = Flex::row()
+    let row = Hoverable::new(mouse_states.row.clone(), move |hover| {
+        let row = Flex::row()
             .with_cross_axis_alignment(CrossAxisAlignment::Center)
             .with_spacing(6.)
             .with_child(
@@ -675,18 +729,16 @@ fn render_session_row(
                     1.,
                     Text::new_inline(label.clone(), font, 12.)
                         .with_clip(ClipConfig::ellipsis())
-                        .with_color(main_text)
+                        .with_color(name_color)
                         .finish(),
                 )
                 .finish(),
-            );
-        if busy {
-            row.add_child(
-                Text::new_inline(i18n::tr("running a program").to_owned(), font, 10.)
-                    .with_color(sub_text)
+            )
+            .with_child(
+                Text::new_inline(state_text.to_owned(), font, 10.)
+                    .with_color(state_color)
                     .finish(),
             );
-        }
         let mut container = Container::new(row.finish())
             .with_padding(Padding::uniform(3.).with_left(4.))
             .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)));
@@ -695,9 +747,28 @@ fn render_session_row(
         }
         container.finish()
     })
-    .on_click(move |ctx, _, _| ctx.dispatch_typed_action(action.clone()))
+    .on_click(move |ctx, _, _| ctx.dispatch_typed_action(attach.clone()))
     .with_cursor(Cursor::PointingHand)
-    .finish()
+    .finish();
+
+    let mut line = Flex::row()
+        .with_main_axis_size(MainAxisSize::Max)
+        .with_cross_axis_alignment(CrossAxisAlignment::Center)
+        .with_spacing(2.)
+        .with_child(Shrinkable::new(1., row).finish());
+    if matches!(state, SessionState::Running | SessionState::RunningProgram) {
+        line.add_child(icon_button(
+            WarpIcon::X,
+            i18n::tr("End session"),
+            mouse_states.end.clone(),
+            RemoteHostsPanelAction::EndSession {
+                key: key.clone(),
+                session: name.to_owned(),
+            },
+            appearance,
+        ));
+    }
+    line.finish()
 }
 
 fn icon_button(

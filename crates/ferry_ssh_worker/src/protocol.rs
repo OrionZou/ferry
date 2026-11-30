@@ -9,7 +9,7 @@ use std::io::{self, Read, Write};
 use serde::{Deserialize, Serialize};
 
 /// Changes whenever the messages change incompatibly. Client and daemon must agree on it.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// The largest frame either side accepts.
 pub const MAX_FRAME_LEN: usize = 4 << 20;
@@ -32,6 +32,10 @@ pub enum Request {
         max_bytes: u64,
         #[serde(default)]
         before_attach: bool,
+    },
+    /// Ends a running session. Answered with the session list.
+    Kill {
+        session: String,
     },
 }
 
@@ -72,6 +76,13 @@ pub struct SessionInfo {
     pub last_output_unix: u64,
     pub attached_clients: usize,
     pub busy: bool,
+    /// The shell has exited; attaching starts it again with the earlier output.
+    #[serde(default)]
+    pub exited: bool,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub ended_unix: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

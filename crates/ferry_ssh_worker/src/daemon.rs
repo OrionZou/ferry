@@ -35,6 +35,13 @@ const IDLE_EXIT_AFTER: Duration = Duration::from_secs(60);
 /// The most sessions one daemon runs.
 const MAX_SESSIONS: usize = 64;
 
+/// How many ended sessions are remembered, and for how long.
+const MAX_ENDED_SESSIONS: usize = 32;
+const ENDED_SESSION_LIFETIME: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// How long a session asked to end gets to do so on a hangup before it is killed.
+const HANGUP_GRACE: Duration = Duration::from_secs(3);
+
 /// Where the daemon of this protocol version keeps its socket, lock and log.
 pub fn run_dir() -> Result<PathBuf> {
     let home = std::env::var_os("HOME").context("HOME is not set")?;
@@ -78,8 +85,21 @@ struct SessionState {
     fresh_attach_offset: u64,
 }
 
+/// A session whose shell has exited, remembered with its output so that it can be listed
+/// and started again under its name with its earlier output.
+struct EndedSession {
+    name: String,
+    shell: String,
+    created: SystemTime,
+    ended: SystemTime,
+    code: i32,
+    log: OutputLog,
+}
+
 struct Daemon {
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// Ended sessions, oldest first.
+    ended: Mutex<Vec<EndedSession>>,
     connections: AtomicUsize,
     next_connection_id: AtomicU64,
 }
@@ -97,6 +117,7 @@ pub fn run() -> Result<()> {
 
     let daemon = Arc::new(Daemon {
         sessions: Mutex::new(HashMap::new()),
+        ended: Mutex::new(Vec::new()),
         connections: AtomicUsize::new(0),
         next_connection_id: AtomicU64::new(1),
     });
@@ -129,8 +150,10 @@ fn exit_when_idle(daemon: &Daemon, socket: &Path) {
     let mut idle_since = Instant::now();
     loop {
         thread::sleep(Duration::from_secs(5));
+        // Remembered ended sessions keep the daemon running too, until they expire.
         let is_idle = daemon.connections.load(Ordering::SeqCst) == 0
-            && daemon.sessions.lock().expect("sessions lock").is_empty();
+            && daemon.sessions.lock().expect("sessions lock").is_empty()
+            && prune_ended(&mut daemon.ended.lock().expect("ended lock")) == 0;
         if !is_idle {
             idle_since = Instant::now();
         } else if idle_since.elapsed() >= IDLE_EXIT_AFTER {
@@ -178,6 +201,14 @@ fn serve_connection(daemon: &Arc<Daemon>, stream: UnixStream) -> Result<()> {
             write_frame(&mut writer, &ServerMessage::Sessions(sessions).encode())?;
             Ok(())
         }
+        Request::Kill { session } => {
+            let message = match kill_session(daemon, &session) {
+                Ok(()) => ServerMessage::Sessions(list_sessions(daemon)),
+                Err(error) => ServerMessage::Error(format!("{error:#}")),
+            };
+            write_frame(&mut writer, &message.encode())?;
+            Ok(())
+        }
         Request::Attach(request) => serve_attach(daemon, request, reader, writer),
         Request::History {
             session,
@@ -213,24 +244,99 @@ fn serve_connection(daemon: &Arc<Daemon>, stream: UnixStream) -> Result<()> {
     }
 }
 
+/// Forgets ended sessions beyond the limits and returns how many are left.
+fn prune_ended(ended: &mut Vec<EndedSession>) -> usize {
+    ended.retain(|session| {
+        session
+            .ended
+            .elapsed()
+            .is_ok_and(|age| age < ENDED_SESSION_LIFETIME)
+    });
+    let excess = ended.len().saturating_sub(MAX_ENDED_SESSIONS);
+    ended.drain(..excess);
+    ended.len()
+}
+
 fn list_sessions(daemon: &Daemon) -> Vec<SessionInfo> {
-    let sessions = daemon.sessions.lock().expect("sessions lock");
-    let mut list: Vec<SessionInfo> = sessions
-        .values()
-        .map(|session| {
-            let state = session.state.lock().expect("session lock");
-            SessionInfo {
-                name: session.name.clone(),
-                shell: session.shell.clone(),
-                created_unix: unix_seconds(session.created),
-                last_output_unix: unix_seconds(state.last_output),
-                attached_clients: state.clients.len(),
-                busy: pty::is_busy(&session.master, session.shell_pid),
-            }
-        })
-        .collect();
+    let mut list: Vec<SessionInfo> = {
+        let sessions = daemon.sessions.lock().expect("sessions lock");
+        sessions
+            .values()
+            .map(|session| {
+                let state = session.state.lock().expect("session lock");
+                SessionInfo {
+                    name: session.name.clone(),
+                    shell: session.shell.clone(),
+                    created_unix: unix_seconds(session.created),
+                    last_output_unix: unix_seconds(state.last_output),
+                    attached_clients: state.clients.len(),
+                    busy: pty::is_busy(&session.master, session.shell_pid),
+                    exited: false,
+                    exit_code: None,
+                    ended_unix: None,
+                }
+            })
+            .collect()
+    };
+    let mut ended = daemon.ended.lock().expect("ended lock");
+    prune_ended(&mut ended);
+    list.extend(ended.iter().map(|session| SessionInfo {
+        name: session.name.clone(),
+        shell: session.shell.clone(),
+        created_unix: unix_seconds(session.created),
+        last_output_unix: unix_seconds(session.ended),
+        attached_clients: 0,
+        busy: false,
+        exited: true,
+        exit_code: Some(session.code),
+        ended_unix: Some(unix_seconds(session.ended)),
+    }));
     list.sort_by(|a, b| a.name.cmp(&b.name));
     list
+}
+
+/// Ends a running session: hangs up its shell (which hangs up its jobs), and kills what is
+/// left after a grace period. Returns once the session has ended, or when it would not.
+fn kill_session(daemon: &Daemon, name: &str) -> Result<()> {
+    let session = daemon
+        .sessions
+        .lock()
+        .expect("sessions lock")
+        .get(name)
+        .cloned();
+    let Some(session) = session else {
+        let has_ended = daemon
+            .ended
+            .lock()
+            .expect("ended lock")
+            .iter()
+            .any(|ended| ended.name == name);
+        anyhow::ensure!(has_ended, "there is no session named {name:?}");
+        return Ok(());
+    };
+    // The shell leads its own session, so its process group id is its pid.
+    let group = -(session.shell_pid as libc::pid_t);
+    log(&format!("ending session {name:?}"));
+    for signal in [libc::SIGHUP, libc::SIGKILL] {
+        // SAFETY: kill only sends a signal.
+        unsafe {
+            libc::kill(group, signal);
+        }
+        let deadline = Instant::now() + HANGUP_GRACE;
+        while Instant::now() < deadline {
+            let is_running = daemon
+                .sessions
+                .lock()
+                .expect("sessions lock")
+                .values()
+                .any(|running| Arc::ptr_eq(running, &session));
+            if !is_running {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    anyhow::bail!("session {name:?} did not end")
 }
 
 /// Returns the session named in `request`, starting it if it does not exist.
@@ -253,6 +359,17 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
     let pty = pty::spawn_login_shell(request.cols, request.rows, &request.env, &request.session)
         .context("could not start the shell")?;
     let reader = pty.master.try_clone()?;
+    // A session started again under the name of an ended one carries on from its output.
+    let mut log_start = OutputLog::new(OUTPUT_LOG_CAPACITY);
+    {
+        let mut ended = daemon.ended.lock().expect("ended lock");
+        if let Some(index) = ended.iter().position(|ended| ended.name == request.session) {
+            let previous = ended.remove(index);
+            let (_, output) = previous.log.read_from(0);
+            log_start.push(&output);
+            log_start.push(b"\r\n[ferry-ssh-worker] session started again\r\n");
+        }
+    }
     let session = Arc::new(Session {
         name: request.session.clone(),
         shell: pty.shell,
@@ -260,7 +377,7 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
         master: pty.master,
         created: SystemTime::now(),
         state: Mutex::new(SessionState {
-            log: OutputLog::new(OUTPUT_LOG_CAPACITY),
+            log: log_start,
             last_output: SystemTime::now(),
             clients: HashMap::new(),
             input_received: HashMap::new(),
@@ -273,21 +390,18 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
         session.name, session.shell, session.shell_pid
     ));
 
-    let daemon = daemon.clone();
     let pumped = session.clone();
+    thread::spawn(move || pump_output(&pumped, reader));
+    let daemon = daemon.clone();
+    let waited = session.clone();
     let child = pty.child;
-    thread::spawn(move || pump_output(&daemon, &pumped, reader, child));
+    thread::spawn(move || wait_for_exit(&daemon, &waited, child));
     Ok((session, true))
 }
 
 /// Copies the shell's output into the session's log and to every attached client until the
-/// shell exits, then ends the session.
-fn pump_output(
-    daemon: &Daemon,
-    session: &Arc<Session>,
-    mut reader: File,
-    mut child: std::process::Child,
-) {
+/// terminal is closed.
+fn pump_output(session: &Session, mut reader: File) {
     let mut buffer = vec![0u8; MAX_DATA_CHUNK];
     loop {
         match reader.read(&mut buffer) {
@@ -312,22 +426,49 @@ fn pump_output(
             Err(_) => break,
         }
     }
-    let code = child
-        .wait()
-        .ok()
-        .and_then(|status| status.code())
+}
+
+/// Waits for the shell to exit, then ends the session: it is remembered with its output, and
+/// its clients are told. This does not wait for programs the shell left running in the
+/// background, which may keep the terminal open.
+fn wait_for_exit(daemon: &Daemon, session: &Arc<Session>, mut child: std::process::Child) {
+    let status = child.wait().ok();
+    let code = status
+        .and_then(|status| {
+            status.code().or_else(|| {
+                use std::os::unix::process::ExitStatusExt as _;
+                status.signal().map(|signal| 128 + signal)
+            })
+        })
         .unwrap_or(-1);
+    // Let the last output arrive.
+    thread::sleep(Duration::from_millis(200));
     log(&format!("session {:?} ended with {code}", session.name));
+    let log = {
+        let mut state = session.state.lock().expect("session lock");
+        for client in state.clients.values() {
+            let _ = client.send(ServerMessage::Exited { code });
+        }
+        state.clients.clear();
+        std::mem::replace(&mut state.log, OutputLog::new(0))
+    };
+    let mut ended = daemon.ended.lock().expect("ended lock");
+    ended.retain(|other| other.name != session.name);
+    ended.push(EndedSession {
+        name: session.name.clone(),
+        shell: session.shell.clone(),
+        created: session.created,
+        ended: SystemTime::now(),
+        code,
+        log,
+    });
+    prune_ended(&mut ended);
+    drop(ended);
     daemon
         .sessions
         .lock()
         .expect("sessions lock")
         .retain(|_, other| !Arc::ptr_eq(other, session));
-    let mut state = session.state.lock().expect("session lock");
-    for client in state.clients.values() {
-        let _ = client.send(ServerMessage::Exited { code });
-    }
-    state.clients.clear();
 }
 
 fn serve_attach(

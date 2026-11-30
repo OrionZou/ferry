@@ -9,7 +9,7 @@
 
 pub mod view;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -18,7 +18,7 @@ use async_io::{Async, Timer};
 use futures::future::{join_all, select, Either};
 use futures::FutureExt as _;
 use instant::Instant;
-use remote_hosts::command::{worker_list_args, Target};
+use remote_hosts::command::{worker_kill_args, worker_list_args, Target};
 use remote_hosts::device::{self, DeviceRecord};
 use remote_hosts::probe::{self, ProbeFailure, WorkerListing};
 use remote_hosts::ssh_config::{self, SshConfig};
@@ -129,6 +129,8 @@ pub struct RemoteHosts {
     /// Counts refreshes, so that results of an older one are dropped.
     generation: u64,
     last_refresh: Option<Instant>,
+    /// Sessions being ended, by host.
+    ending: HashSet<(HostKey, String)>,
 }
 
 impl Entity for RemoteHosts {
@@ -153,6 +155,7 @@ impl RemoteHosts {
             signed_in: false,
             generation: 0,
             last_refresh: None,
+            ending: HashSet::new(),
         };
         ctx.subscribe_to_model(&AuthManager::handle(ctx), |me, _, event, ctx| {
             if let AuthManagerEvent::AuthComplete = event {
@@ -393,6 +396,77 @@ impl RemoteHosts {
                 ctx.notify();
             },
         );
+    }
+
+    /// Checks the host `key` again after `delay`, as after attaching to one of its sessions,
+    /// which may have started it.
+    pub fn check_host_later(
+        &mut self,
+        key: &HostKey,
+        delay: Duration,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        let key = key.clone();
+        ctx.spawn(Timer::after(delay), move |me, _, ctx| {
+            let Some(entry) = me.entries.iter().find(|entry| entry.key == key).cloned() else {
+                return;
+            };
+            let generation = me.generation;
+            me.probe(entry, generation, ctx);
+            ctx.notify();
+        });
+    }
+
+    /// Whether the session `session` on the host `key` is being ended.
+    pub fn is_ending(&self, key: &HostKey, session: &str) -> bool {
+        self.ending.contains(&(key.clone(), session.to_owned()))
+    }
+
+    /// Ends the running session `session` on the host `key`, then checks the host again so
+    /// that the session shows as exited.
+    pub fn end_session(&mut self, key: &HostKey, session: &str, ctx: &mut ModelContext<Self>) {
+        let Some(HostStatus::Online { target, .. }) = self.statuses.get(key) else {
+            return;
+        };
+        let Some(entry) = self.entries.iter().find(|entry| entry.key == *key).cloned() else {
+            return;
+        };
+        let pending = (key.clone(), session.to_owned());
+        if !self.ending.insert(pending.clone()) {
+            return;
+        }
+        let args = worker_kill_args(&self.config_path, target, session);
+        ctx.spawn(
+            async move {
+                let mut command = command::r#async::Command::new(worker_path());
+                command
+                    .args(args)
+                    .stdin(std::process::Stdio::null())
+                    .kill_on_drop(true);
+                let output = command.output().boxed();
+                let result = match select(output, Timer::after(PROBE_TIMEOUT)).await {
+                    Either::Left((Ok(output), _)) if output.status.success() => Ok(()),
+                    Either::Left((Ok(output), _)) => {
+                        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+                    }
+                    Either::Left((Err(error), _)) => Err(error.to_string()),
+                    Either::Right(_) => Err("timed out".to_owned()),
+                };
+                result
+            },
+            move |me, result, ctx| {
+                me.ending.remove(&pending);
+                if let Err(error) = result {
+                    log::warn!("Could not end session {:?}: {error}", pending.1);
+                }
+                let generation = me.generation;
+                me.probe(entry, generation, ctx);
+                ctx.emit(RemoteHostsEvent::Changed);
+                ctx.notify();
+            },
+        );
+        ctx.emit(RemoteHostsEvent::Changed);
+        ctx.notify();
     }
 
     fn schedule_report(&self, ctx: &mut ModelContext<Self>) {

@@ -104,3 +104,11 @@ fn history_command() {
         " '/Users/me/My Apps/ferry-ssh-worker' history --before-attach"
     );
 }
+
+#[test]
+fn kill_args() {
+    assert_eq!(
+        worker_kill_args(Path::new(CONFIG), &Target::Alias("mac".into()), "work"),
+        ["--kill", "work", "--batch", "-F", CONFIG, "mac"]
+    );
+}

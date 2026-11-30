@@ -1,14 +1,17 @@
 use super::*;
 
-const LISTING: &str = r#"{"os":"Darwin","arch":"arm64","home":"/Users/me","login_shell":"/bin/zsh","worker":"/Users/me/.ferry-ssh-worker/bin/ferry-ssh-worker","can_install":false,"sessions":[{"name":"work","shell":"/bin/bash","created_unix":1,"last_output_unix":2,"attached_clients":1,"busy":true}]}"#;
+const LISTING: &str = r#"{"os":"Darwin","arch":"arm64","home":"/Users/me","login_shell":"/bin/zsh","worker":"/Users/me/.ferry-ssh-worker/bin/ferry-ssh-worker","can_install":false,"sessions":[{"name":"work","shell":"/bin/bash","created_unix":1,"last_output_unix":2,"attached_clients":1,"busy":true},{"name":"old","shell":"/bin/sh","exited":true,"exit_code":129}]}"#;
 
 #[test]
 fn reads_a_listing() {
     let listing = parse_outcome(Some(0), &format!("motd\n{LISTING}\n"), "").unwrap();
     assert_eq!(listing.os, "Darwin");
     assert!(listing.can_connect());
-    assert_eq!(listing.sessions.len(), 1);
+    assert_eq!(listing.sessions.len(), 2);
     assert!(listing.sessions[0].busy);
+    assert!(!listing.sessions[0].exited);
+    assert!(listing.sessions[1].exited);
+    assert_eq!(listing.sessions[1].exit_code, Some(129));
     assert_eq!(listing.shell_of("work"), "/bin/bash");
     assert_eq!(listing.shell_of("new"), "/bin/zsh");
     assert!(listing.session("work").is_some());

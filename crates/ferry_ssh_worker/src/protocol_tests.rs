@@ -29,6 +29,12 @@ fn messages_round_trip() {
                 before_attach: true,
             },
         }),
+        ClientMessage::Hello(Hello {
+            version: PROTOCOL_VERSION,
+            request: Request::Kill {
+                session: "work".into(),
+            },
+        }),
         ClientMessage::Input {
             offset: 7,
             data: b"ls\r".to_vec(),
@@ -71,6 +77,9 @@ fn messages_round_trip() {
             last_output_unix: 2,
             attached_clients: 1,
             busy: true,
+            exited: false,
+            exit_code: None,
+            ended_unix: None,
         }]),
         ServerMessage::History(b"earlier\r\n".to_vec()),
         ServerMessage::Error("nope".into()),

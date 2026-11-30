@@ -102,6 +102,18 @@ pub fn worker_list_args(config_path: &Path, target: &Target) -> Vec<String> {
     args
 }
 
+/// The arguments for `ferry-ssh-worker` that end the running session `session` on `target`
+/// without asking for anything.
+pub fn worker_kill_args(config_path: &Path, target: &Target, session: &str) -> Vec<String> {
+    let mut args = vec![
+        "--kill".to_owned(),
+        session.to_owned(),
+        "--batch".to_owned(),
+    ];
+    args.extend(worker_target_args(config_path, target));
+    args
+}
+
 /// The shell command that attaches to the session `session` on `target` with
 /// `ferry-ssh-worker`, creating it if it does not exist. `session` must have passed
 /// [`validate_session_name`].

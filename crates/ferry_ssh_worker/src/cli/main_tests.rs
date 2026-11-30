@@ -11,6 +11,9 @@ fn sessions_table_lines_up() {
             last_output_unix: 4600,
             attached_clients: 1,
             busy: false,
+            exited: false,
+            exit_code: None,
+            ended_unix: None,
         },
         SessionInfo {
             name: "build-long".into(),
@@ -19,6 +22,9 @@ fn sessions_table_lines_up() {
             last_output_unix: 4630,
             attached_clients: 0,
             busy: true,
+            exited: false,
+            exit_code: None,
+            ended_unix: None,
         },
     ];
     assert_eq!(
@@ -30,4 +36,17 @@ build-long  running  0         1h ago   30s ago      /bin/bash
 "
     );
     assert_eq!(sessions_table(&[], 0), "No sessions.\n");
+
+    let ended = vec![SessionInfo {
+        name: "old".into(),
+        shell: "/bin/sh".into(),
+        created_unix: 0,
+        last_output_unix: 60,
+        attached_clients: 0,
+        busy: false,
+        exited: true,
+        exit_code: Some(129),
+        ended_unix: Some(60),
+    }];
+    assert!(sessions_table(&ended, 120).contains("old      exited (129)"));
 }
