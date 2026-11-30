@@ -23,9 +23,9 @@
   #define MyAppPublisher "Ferry"
   #define MyAppURL "https://github.com/OrionZou/warp-slim"
   #define MyAppId "ferry-terminal"
-  ; Must match the app id the Rust app sets (AppId::new("dev", "ferry", "Ferry")).
+; Must match the app id the Rust app sets (AppId::new("dev", "ferry", "Ferry")).
   #define AppUserModelId "dev.ferry." + MyAppName
-  ; Where the app keeps its data (the `directories` project dirs for dev.ferry.Ferry).
+; Where the app keeps its data (the `directories` project dirs for dev.ferry.Ferry).
   #define AppDataVendor "ferry"
   #define BannerImage "installer-images\ferry-banner.bmp"
   #define LogoImage "installer-images\ferry-logo.bmp"
