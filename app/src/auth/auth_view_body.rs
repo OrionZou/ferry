@@ -157,13 +157,43 @@ enum PasswordFormStatus {
     Notice(String),
 }
 
+/// Undoes what a CJK input method (or a paste) can slip into text that must be ASCII, such
+/// as an email address: full-width forms (`ｕｓｅｒ＠ｅｘａｍｐｌｅ．ｃｏｍ`) become ASCII, the
+/// ideographic full stop `。` becomes `.`, and whitespace and invisible format characters
+/// (zero-width spaces, BOMs) are dropped.
+fn normalize_typed_ascii(input: &str) -> String {
+    input
+        .chars()
+        .filter_map(|c| match c {
+            '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0),
+            '\u{3002}' | '\u{FF61}' => Some('.'),
+            '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FEFF}' => None,
+            c if c.is_whitespace() => None,
+            c => Some(c),
+        })
+        .collect()
+}
+
+/// Normalizes a typed email address (see [`normalize_typed_ascii`]). Returns `Err` with the
+/// offending characters if it still contains anything other than ASCII, which the account
+/// backend rejects as an invalid address.
+fn normalize_email(input: &str) -> Result<String, Vec<char>> {
+    let email = normalize_typed_ascii(input);
+    let non_ascii: Vec<char> = email.chars().filter(|c| !c.is_ascii()).collect();
+    if non_ascii.is_empty() {
+        Ok(email)
+    } else {
+        Err(non_ascii)
+    }
+}
+
 /// The shortest and longest one-time code the account backend may be set up to send.
 const EMAIL_CODE_LENGTHS: std::ops::RangeInclusive<usize> = 6..=10;
 
 /// Turns what the user typed or pasted into the code field into the code itself, or
 /// `None` if it can't be one. Spaces are dropped, since codes are often shown in groups.
 fn normalize_email_code(input: &str) -> Option<String> {
-    let code: String = input.chars().filter(|c| !c.is_whitespace()).collect();
+    let code = normalize_typed_ascii(input);
     (EMAIL_CODE_LENGTHS.contains(&code.len()) && code.chars().all(|c| c.is_ascii_digit()))
         .then_some(code)
 }
@@ -383,12 +413,23 @@ impl AuthViewBody {
             return;
         }
 
-        let email = self
-            .email_input
-            .as_ref(ctx)
-            .buffer_text(ctx)
-            .trim()
-            .to_owned();
+        let email = match normalize_email(&self.email_input.as_ref(ctx).buffer_text(ctx)) {
+            Ok(email) => email,
+            Err(non_ascii) => {
+                // Log the code points only, not the address.
+                let code_points = non_ascii
+                    .iter()
+                    .map(|c| format!("U+{:04X}", *c as u32))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                log::warn!("Email address contains non-ASCII characters: {code_points}");
+                self.fail_password_form(
+                    "The email address contains non-English characters. Switch to an English input method and type it again.",
+                    ctx,
+                );
+                return;
+            }
+        };
         let password = self.password_input.as_ref(ctx).buffer_text(ctx);
         let code = normalize_email_code(&self.code_input.as_ref(ctx).buffer_text(ctx));
         let code_email = self.code_email.clone();
@@ -1286,12 +1327,11 @@ impl TypedActionView for AuthViewBody {
                 self.show_password_form(PasswordFormMode::ForgotPassword, ctx);
             }
             AuthViewBodyAction::EnterResetCode => {
-                let email = self.email_input.as_ref(ctx).buffer_text(ctx);
-                let email = email.trim();
+                let email = normalize_typed_ascii(&self.email_input.as_ref(ctx).buffer_text(ctx));
                 if email.is_empty() {
                     self.fail_password_form("Enter your email address.", ctx);
                 } else {
-                    self.code_email = email.to_owned();
+                    self.code_email = email;
                     self.show_password_form(PasswordFormMode::ResetPassword, ctx);
                 }
             }
