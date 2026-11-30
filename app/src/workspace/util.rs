@@ -27,6 +27,7 @@ pub(super) struct WorkspaceMouseStates {
     pub(super) more_info_banner_button: MouseStateHandle,
     pub(super) resource_center_icon: MouseStateHandle,
     pub(super) tabs_panel_icon: MouseStateHandle,
+    pub(super) quick_commands_icon: MouseStateHandle,
     pub(super) settings_icon: MouseStateHandle,
     pub(super) dismiss_banner_button: MouseStateHandle,
     pub(super) sign_in_button: MouseStateHandle,

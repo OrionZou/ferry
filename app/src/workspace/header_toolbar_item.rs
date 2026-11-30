@@ -26,6 +26,8 @@ use crate::workspace::tab_settings::TabSettings;
 pub enum HeaderToolbarItemKind {
     TabsPanel,
     CodeReview,
+    /// Opens the quick commands table.
+    QuickCommands,
 }
 
 impl HeaderToolbarItemKind {
@@ -33,6 +35,7 @@ impl HeaderToolbarItemKind {
         match self {
             Self::TabsPanel => i18n::tr("Tabs Panel"),
             Self::CodeReview => i18n::tr("Code Review"),
+            Self::QuickCommands => i18n::tr("Quick commands"),
         }
     }
 
@@ -40,6 +43,7 @@ impl HeaderToolbarItemKind {
         match self {
             Self::TabsPanel => Icon::Menu,
             Self::CodeReview => Icon::Diff,
+            Self::QuickCommands => Icon::Lightning,
         }
     }
 
@@ -53,6 +57,7 @@ impl HeaderToolbarItemKind {
                     && *TabSettings::as_ref(app).use_vertical_tabs
             }
             Self::CodeReview => cfg!(feature = "local_fs"),
+            Self::QuickCommands => cfg!(not(target_family = "wasm")),
         }
     }
 
@@ -64,7 +69,7 @@ impl HeaderToolbarItemKind {
         }
         match self {
             Self::CodeReview => *TabSettings::as_ref(app).show_code_review_button.value(),
-            Self::TabsPanel => true,
+            Self::TabsPanel | Self::QuickCommands => true,
         }
     }
 
@@ -73,11 +78,11 @@ impl HeaderToolbarItemKind {
     }
 
     pub fn default_right() -> Vec<Self> {
-        vec![Self::CodeReview]
+        vec![Self::QuickCommands, Self::CodeReview]
     }
 
     /// All toolbar item variants (availability filtering is done at the call site).
     pub fn all_items() -> Vec<Self> {
-        vec![Self::TabsPanel, Self::CodeReview]
+        vec![Self::TabsPanel, Self::QuickCommands, Self::CodeReview]
     }
 }

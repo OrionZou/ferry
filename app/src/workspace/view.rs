@@ -185,6 +185,7 @@ use crate::prompt::editor_modal::{
     EditorModal as PromptEditorModal, EditorModalEvent as PromptEditorModalEvent,
     OpenSource as PromptEditorOpenSource,
 };
+use crate::quick_commands::view::{QuickCommandsModal, QuickCommandsModalEvent};
 use crate::quit_warning::UnsavedStateSummary;
 use crate::referral_theme_status::ReferralThemeEvent;
 use crate::remote_hosts::view::{RemoteHostsPanel, RemoteHostsPanelEvent};
@@ -691,6 +692,9 @@ pub struct Workspace {
     vertical_tabs_search_input: ViewHandle<EditorView>,
     /// The remote hosts list of the vertical tabs panel, created when first shown.
     pub(crate) remote_hosts_panel: Option<ViewHandle<RemoteHostsPanel>>,
+    /// The quick commands table, created when first opened.
+    quick_commands_modal: Option<ViewHandle<QuickCommandsModal>>,
+    is_quick_commands_open: bool,
     tips_completed: ModelHandle<TipsCompleted>,
     user_default_shell_unsupported_banner_model_handle: ModelHandle<BannerState>,
     server_api: Arc<ServerApi>,
@@ -2234,6 +2238,8 @@ impl Workspace {
             tab_group_rename_editor: Self::tab_group_rename_editor(ctx),
             vertical_tabs_search_input: Self::vertical_tabs_search_input(ctx),
             remote_hosts_panel: None,
+            quick_commands_modal: None,
+            is_quick_commands_open: false,
             tips_completed,
             user_default_shell_unsupported_banner_model_handle,
             server_api,
@@ -6334,6 +6340,34 @@ impl Workspace {
             let panel = self.remote_hosts_panel(ctx);
             panel.update(ctx, |panel, ctx| panel.on_shown(ctx));
         }
+        ctx.notify();
+    }
+
+    fn toggle_quick_commands(&mut self, ctx: &mut ViewContext<Self>) {
+        if self.is_quick_commands_open {
+            self.is_quick_commands_open = false;
+            self.focus_active_tab(ctx);
+            ctx.notify();
+            return;
+        }
+        let modal = match &self.quick_commands_modal {
+            Some(modal) => modal.clone(),
+            None => {
+                let modal = ctx.add_typed_action_view(QuickCommandsModal::new);
+                ctx.subscribe_to_view(&modal, |me, _, event, ctx| match event {
+                    QuickCommandsModalEvent::Close => {
+                        me.is_quick_commands_open = false;
+                        me.focus_active_tab(ctx);
+                        ctx.notify();
+                    }
+                });
+                self.quick_commands_modal = Some(modal.clone());
+                modal
+            }
+        };
+        modal.update(ctx, |modal, ctx| modal.open(ctx));
+        self.is_quick_commands_open = true;
+        ctx.focus(&modal);
         ctx.notify();
     }
 
@@ -13552,6 +13586,23 @@ impl Workspace {
         let inner = match item {
             HeaderToolbarItemKind::TabsPanel => self.render_left_toggle_button(appearance, ctx),
             HeaderToolbarItemKind::CodeReview => self.render_right_panel_button(appearance, ctx),
+            HeaderToolbarItemKind::QuickCommands => Container::new(
+                Align::new(
+                    self.render_tab_bar_icon_button(
+                        appearance,
+                        icons::Icon::Lightning,
+                        &self.mouse_states.quick_commands_icon,
+                        WorkspaceAction::ToggleQuickCommands,
+                        i18n::tr("Quick commands").to_string(),
+                        None,
+                        self.is_quick_commands_open,
+                        false,
+                    )
+                    .finish(),
+                )
+                .finish(),
+            )
+            .finish(),
         };
         Some(
             Container::new(
@@ -15109,6 +15160,7 @@ impl Workspace {
                 }
                 Some(ChildView::new(&self.right_panel_view).finish())
             }
+            HeaderToolbarItemKind::QuickCommands => None,
         }
     }
 
@@ -16251,6 +16303,7 @@ impl TypedActionView for Workspace {
             SetVerticalTabsPanelMode(mode) => {
                 self.set_vertical_tabs_panel_mode(*mode, ctx);
             }
+            ToggleQuickCommands => self.toggle_quick_commands(ctx),
             ShowRemoteHosts => {
                 self.open_vertical_tabs_panel_if_enabled(ctx);
                 self.set_vertical_tabs_panel_mode(VerticalTabsPanelMode::RemoteHosts, ctx);
@@ -17615,6 +17668,14 @@ impl View for Workspace {
 
         if self.current_workspace_state.is_header_toolbar_editor_open {
             stack.add_child(ChildView::new(&self.header_toolbar_editor_modal).finish());
+        }
+
+        if let Some(modal) = self
+            .quick_commands_modal
+            .as_ref()
+            .filter(|_| self.is_quick_commands_open)
+        {
+            stack.add_child(ChildView::new(modal).finish());
         }
 
         if let Some(lightbox_view) = &self.lightbox_view {

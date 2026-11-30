@@ -335,6 +335,8 @@ pub enum WorkspaceAction {
     SetVerticalTabsPanelMode(VerticalTabsPanelMode),
     /// Opens the vertical tabs panel on the remote hosts list.
     ShowRemoteHosts,
+    /// Opens or closes the quick commands table.
+    ToggleQuickCommands,
     SetVerticalTabsDisplayGranularity(VerticalTabsDisplayGranularity),
     SetVerticalTabsTabItemMode(VerticalTabsTabItemMode),
     SetVerticalTabsViewMode(VerticalTabsViewMode),
@@ -722,6 +724,7 @@ impl WorkspaceAction {
             | ToggleVerticalTabsSettingsPopup
             | SetVerticalTabsPanelMode(_)
             | ShowRemoteHosts
+            | ToggleQuickCommands
             | SetVerticalTabsDisplayGranularity(_)
             | SetVerticalTabsTabItemMode(_)
             | SetVerticalTabsViewMode(_)

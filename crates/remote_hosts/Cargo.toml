@@ -12,6 +12,7 @@ gethostname = "1.1.0"
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+toml = "0.8.13"
 
 [target.'cfg(unix)'.dependencies]
 nix = { workspace = true, features = ["net"] }

@@ -6,4 +6,5 @@
 pub mod command;
 pub mod device;
 pub mod probe;
+pub mod quick_commands;
 pub mod ssh_config;

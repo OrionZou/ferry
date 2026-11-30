@@ -16,6 +16,9 @@ pub struct WorkerListing {
     /// The host's login shell, such as `/bin/zsh`.
     #[serde(default)]
     pub login_shell: String,
+    /// What `hostname` says on the host.
+    #[serde(default)]
+    pub hostname: String,
     /// A compatible worker installed on the host.
     #[serde(default)]
     pub worker: Option<String>,

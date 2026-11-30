@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn reads_a_probe_with_a_worker_and_sessions() {
     let stdout = format!(
-        "motd\nFSW-PROBE\nos=Linux\narch=x86_64\nhome=/home/me\nshell=/bin/zsh\n\
+        "motd\nFSW-PROBE\nos=Linux\narch=x86_64\nhome=/home/me\nshell=/bin/zsh\nhostname=box-1\n\
          candidate=0 0.0.1|/old/ferry-ssh-worker\n\
          candidate={PROTOCOL_VERSION} 0.1.0|/home/me/.ferry-ssh-worker/bin/ferry-ssh-worker\n\
          FSW-SESSIONS\n[{{\"name\":\"work\",\"shell\":\"/bin/zsh\",\"created_unix\":1,\"last_output_unix\":2,\"attached_clients\":0,\"busy\":false}}]\n\nFSW-END\n"
@@ -12,6 +12,7 @@ fn reads_a_probe_with_a_worker_and_sessions() {
     assert_eq!(info.os, "Linux");
     assert_eq!(info.home, "/home/me");
     assert_eq!(info.login_shell, "/bin/zsh");
+    assert_eq!(info.hostname, "box-1");
     assert_eq!(
         info.worker.as_deref(),
         Some("/home/me/.ferry-ssh-worker/bin/ferry-ssh-worker")

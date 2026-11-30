@@ -131,6 +131,9 @@ pub struct RemoteHosts {
     last_refresh: Option<Instant>,
     /// Sessions being ended, by host.
     ending: HashSet<(HostKey, String)>,
+    /// The host names hosts reported, by the name the list shows them under (their SSH name),
+    /// kept across runs. Quick commands use them to tell which host a terminal is on.
+    hostnames: HashMap<String, String>,
 }
 
 impl Entity for RemoteHosts {
@@ -156,6 +159,7 @@ impl RemoteHosts {
             generation: 0,
             last_refresh: None,
             ending: HashSet::new(),
+            hostnames: load_hostnames(),
         };
         ctx.subscribe_to_model(&AuthManager::handle(ctx), |me, _, event, ctx| {
             if let AuthManagerEvent::AuthComplete = event {
@@ -391,11 +395,44 @@ impl RemoteHosts {
                 if generation != me.generation || !me.entries.iter().any(|entry| entry.key == key) {
                     return;
                 }
+                if let HostStatus::Online { listing, .. } = &status {
+                    let name = me
+                        .entries
+                        .iter()
+                        .find(|entry| entry.key == key)
+                        .map(|entry| entry.name.clone());
+                    if let Some(name) = name.filter(|_| !listing.hostname.is_empty()) {
+                        if me.hostnames.get(&name) != Some(&listing.hostname) {
+                            me.hostnames.insert(name, listing.hostname.clone());
+                            save_hostnames(&me.hostnames);
+                        }
+                    }
+                }
                 me.statuses.insert(key, status);
                 ctx.emit(RemoteHostsEvent::Changed);
                 ctx.notify();
             },
         );
+    }
+
+    /// The host names hosts reported, by their SSH name.
+    pub fn hostnames_by_ssh_name(&self) -> &HashMap<String, String> {
+        &self.hostnames
+    }
+
+    /// The SSH names of the hosts in the SSH configuration and in the list, for choosing one.
+    pub fn ssh_names(&self) -> Vec<String> {
+        let config = SshConfig::load(&self.config_path, &self.home);
+        let mut names: Vec<String> = config
+            .hosts()
+            .iter()
+            .map(|host| host.alias.clone())
+            .collect();
+        names.extend(self.entries.iter().map(|entry| entry.name.clone()));
+        names.extend(self.hostnames.keys().cloned());
+        names.sort();
+        names.dedup();
+        names
     }
 
     /// Checks the host `key` again after `delay`, as after attaching to one of its sessions,
@@ -658,6 +695,33 @@ async fn reachable_address(device: &DeviceRecord) -> Option<IpAddr> {
         .into_iter()
         .zip(results)
         .find_map(|(address, reachable)| reachable.then_some(address))
+}
+
+fn hostnames_path() -> PathBuf {
+    warp_core::paths::data_dir().join("remote_hostnames.json")
+}
+
+fn load_hostnames() -> HashMap<String, String> {
+    std::fs::read_to_string(hostnames_path())
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_hostnames(hostnames: &HashMap<String, String>) {
+    let path = hostnames_path();
+    let result = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|_| {
+            std::fs::write(
+                &path,
+                serde_json::to_string_pretty(hostnames).unwrap_or_default(),
+            )
+        });
+    if let Err(error) = result {
+        log::warn!("Could not save {}: {error}", path.display());
+    }
 }
 
 /// The installation's device id, created on first use. It lives in the data directory, not

@@ -36,6 +36,9 @@ pub struct RemoteInfo {
     pub arch: String,
     pub home: String,
     pub login_shell: String,
+    /// What `hostname` says on the host, as shells there report it to the terminal.
+    #[serde(default)]
+    pub hostname: String,
     /// A compatible `ferry-ssh-worker` on the host.
     pub worker: Option<String>,
     /// The version of that worker.
@@ -75,6 +78,7 @@ echo "os=$(uname -s)"
 echo "arch=$(uname -m)"
 echo "home=$HOME"
 echo "shell=$SHELL"
+echo "hostname=$(hostname 2>/dev/null || uname -n)"
 found=
 for c in "$HOME/{INSTALL_DIR}/ferry-ssh-worker" "$(command -v ferry-ssh-worker 2>/dev/null)" /opt/ferry/ferry-ssh-worker /Applications/Ferry.app/Contents/MacOS/ferry-ssh-worker "$HOME/Applications/Ferry.app/Contents/MacOS/ferry-ssh-worker"; do
   if [ -n "$c" ] && [ -x "$c" ]; then
@@ -138,6 +142,7 @@ pub(crate) fn parse_probe(stdout: &str) -> Option<RemoteInfo> {
             "arch" => info.arch = value.to_owned(),
             "home" => info.home = value.to_owned(),
             "shell" => info.login_shell = value.to_owned(),
+            "hostname" => info.hostname = value.to_owned(),
             "candidate" => {
                 let Some((version, path)) = value.split_once('|') else {
                     continue;

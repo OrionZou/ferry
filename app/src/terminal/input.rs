@@ -6112,6 +6112,15 @@ impl Input {
             }
 
             let command = self.get_command(ctx);
+            // A quick command runs the full command defined for the host the shell is on.
+            #[cfg(not(target_family = "wasm"))]
+            let hostname = self
+                .active_block_session_id()
+                .and_then(|session_id| self.sessions.as_ref(ctx).get(session_id))
+                .map(|session| session.hostname().to_owned());
+            #[cfg(not(target_family = "wasm"))]
+            let command =
+                crate::quick_commands::expand_typed_command(command, hostname.as_deref(), ctx);
             if !self.try_execute_command(&command, ctx) {
                 return;
             }
