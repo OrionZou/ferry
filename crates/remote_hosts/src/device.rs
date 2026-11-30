@@ -1,7 +1,7 @@
 //! What a Ferry installation tells the account's other installations about itself, so that
 //! they can reach it over SSH.
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 
@@ -85,6 +85,7 @@ pub fn is_reportable(address: &IpAddr) -> bool {
 
 /// Interface names whose addresses only the machine itself can use, such as container
 /// bridges.
+#[cfg(unix)]
 fn is_local_only_interface(name: &str) -> bool {
     [
         "docker", "br-", "veth", "virbr", "lxc", "lxd", "cni", "flannel", "podman", "vmnet",
@@ -112,7 +113,7 @@ pub fn local_addresses() -> Vec<IpAddr> {
             .filter_map(|interface| {
                 let address = interface.address?;
                 if let Some(v4) = address.as_sockaddr_in() {
-                    Some(IpAddr::V4(Ipv4Addr::from(v4.ip())))
+                    Some(IpAddr::V4(std::net::Ipv4Addr::from(v4.ip())))
                 } else {
                     address.as_sockaddr_in6().map(|v6| IpAddr::V6(v6.ip()))
                 }

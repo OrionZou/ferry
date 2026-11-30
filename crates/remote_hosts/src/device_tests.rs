@@ -56,6 +56,7 @@ fn addresses_sort_v4_first_then_by_kind() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn local_only_interfaces() {
     assert!(is_local_only_interface("docker0"));

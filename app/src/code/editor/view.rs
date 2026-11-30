@@ -110,11 +110,9 @@ pub enum CodeEditorEvent {
     DelayedRenderingFlushed,
     /// Emitted when the render state layout has been updated.
     LayoutInvalidated,
+    /// `ctrl-c` on Windows, whether or not it copied a selection.
     #[cfg(windows)]
-    WindowsCtrlC {
-        /// True if the `ctrl-c` action was used to copy an active selection.
-        copied_selection: bool,
-    },
+    WindowsCtrlC,
     MouseHovered {
         offset: CharOffset,
         cmd: bool,
@@ -1068,10 +1066,8 @@ impl CodeEditorView {
                 ctx.emit(CodeEditorEvent::LayoutInvalidated);
             }
             #[cfg(windows)]
-            CodeEditorModelEvent::WindowsCtrlC { copied_selection } => {
-                ctx.emit(CodeEditorEvent::WindowsCtrlC {
-                    copied_selection: *copied_selection,
-                });
+            CodeEditorModelEvent::WindowsCtrlC => {
+                ctx.emit(CodeEditorEvent::WindowsCtrlC);
             }
         }
     }

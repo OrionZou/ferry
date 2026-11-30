@@ -200,11 +200,9 @@ pub enum CodeEditorModelEvent {
     /// Emitted when the render state layout has been updated.
     /// Consumers can use this to invalidate cached heights.
     LayoutInvalidated,
+    /// `ctrl-c` on Windows, whether or not it copied a selection.
     #[cfg(windows)]
-    WindowsCtrlC {
-        /// True if the `ctrl-c` action was used to copy an active selection.
-        copied_selection: bool,
-    },
+    WindowsCtrlC,
 }
 
 /// Triggers to delay rendering until a certain event.
@@ -1676,14 +1674,8 @@ impl CodeEditorModel {
             // selection model there, we have to do that separately. That is
             // handled by emitted the `WindowsCtrlC` event.
             self.clear_selections(ctx);
-            ctx.emit(CodeEditorModelEvent::WindowsCtrlC {
-                copied_selection: true,
-            });
-        } else {
-            ctx.emit(CodeEditorModelEvent::WindowsCtrlC {
-                copied_selection: false,
-            });
         }
+        ctx.emit(CodeEditorModelEvent::WindowsCtrlC);
     }
 
     pub fn cut(&mut self, ctx: &mut ModelContext<Self>) {
@@ -2091,6 +2083,24 @@ impl CodeEditorModel {
         self.syntax_tree.update(ctx, |syntax_tree, _ctx| {
             syntax_tree.set_color_map(color_map);
         });
+    }
+
+    /// Clear any selections, leaving the cursor at the end of the first selection.
+    #[cfg(windows)]
+    pub fn clear_selections(&self, ctx: &mut ModelContext<Self>) {
+        self.selection.update(ctx, |selection, ctx| {
+            let first_selection = *selection.selections(ctx).first();
+            selection.update_selection(
+                BufferSelectAction::SetSelectionOffsets {
+                    selections: vec1![SelectionOffsets {
+                        head: first_selection.tail,
+                        tail: first_selection.tail,
+                    }],
+                },
+                AutoScrollBehavior::None,
+                ctx,
+            );
+        })
     }
 
     /// Clear any selections, leaving the cursor at the start of the selection.
