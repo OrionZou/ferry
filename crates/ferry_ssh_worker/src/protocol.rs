@@ -1,0 +1,267 @@
+//! Messages between the client and the remote daemon.
+//!
+//! Every message is a frame: a 4-byte little-endian length, then a kind byte and the payload.
+//! Terminal input and output carry a little-endian `u64` byte offset followed by the raw
+//! bytes; every other message carries JSON.
+
+use std::io::{self, Read, Write};
+
+use serde::{Deserialize, Serialize};
+
+/// Changes whenever the messages change incompatibly. Client and daemon must agree on it.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// The largest frame either side accepts.
+pub const MAX_FRAME_LEN: usize = 4 << 20;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hello {
+    pub version: u32,
+    pub request: Request,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Request {
+    Attach(AttachRequest),
+    List,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttachRequest {
+    pub session: String,
+    /// Chosen once per client process, so that input resent after a reconnect is recognised.
+    pub client_id: String,
+    pub cols: u16,
+    pub rows: u16,
+    /// When resuming, the offset of the first output byte the client has not received yet.
+    pub resume_output_offset: Option<u64>,
+    /// When not resuming, how many bytes of earlier output to replay.
+    pub history_bytes: u64,
+    /// Environment for a newly created session's shell, such as `TERM` and `LANG`.
+    pub env: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attached {
+    pub created: bool,
+    /// The offset of the first output byte that follows.
+    pub output_offset: u64,
+    /// Earlier output the client asked for is no longer kept.
+    pub truncated: bool,
+    /// How many input bytes of this client the session has received.
+    pub input_received: u64,
+    pub shell: String,
+    /// A program other than the shell is in the foreground.
+    pub busy: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub name: String,
+    pub shell: String,
+    pub created_unix: u64,
+    pub last_output_unix: u64,
+    pub attached_clients: usize,
+    pub busy: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClientMessage {
+    Hello(Hello),
+    Input { offset: u64, data: Vec<u8> },
+    Resize { cols: u16, rows: u16 },
+    Ping,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ServerMessage {
+    Attached(Attached),
+    Output { offset: u64, data: Vec<u8> },
+    InputAck { received: u64 },
+    Exited { code: i32 },
+    Pong,
+    Sessions(Vec<SessionInfo>),
+    Error(String),
+}
+
+mod kind {
+    pub const HELLO: u8 = 1;
+    pub const INPUT: u8 = 2;
+    pub const RESIZE: u8 = 3;
+    pub const PING: u8 = 4;
+    pub const ATTACHED: u8 = 101;
+    pub const OUTPUT: u8 = 102;
+    pub const INPUT_ACK: u8 = 103;
+    pub const EXITED: u8 = 104;
+    pub const PONG: u8 = 105;
+    pub const SESSIONS: u8 = 106;
+    pub const ERROR: u8 = 107;
+}
+
+#[derive(Serialize, Deserialize)]
+struct Size {
+    cols: u16,
+    rows: u16,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Received {
+    received: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Code {
+    code: i32,
+}
+
+fn json<T: Serialize>(value: &T) -> Vec<u8> {
+    serde_json::to_vec(value).expect("protocol messages serialize")
+}
+
+fn with_offset(offset: u64, data: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(8 + data.len());
+    payload.extend_from_slice(&offset.to_le_bytes());
+    payload.extend_from_slice(data);
+    payload
+}
+
+fn split_offset(payload: &[u8]) -> io::Result<(u64, Vec<u8>)> {
+    if payload.len() < 8 {
+        return Err(invalid("data frame without an offset"));
+    }
+    let (offset, data) = payload.split_at(8);
+    Ok((
+        u64::from_le_bytes(offset.try_into().expect("8 bytes")),
+        data.to_vec(),
+    ))
+}
+
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.to_owned())
+}
+
+fn from_json<T: for<'de> Deserialize<'de>>(payload: &[u8]) -> io::Result<T> {
+    serde_json::from_slice(payload).map_err(|error| invalid(&error.to_string()))
+}
+
+impl ClientMessage {
+    pub fn encode(&self) -> Vec<u8> {
+        let (kind, payload) = match self {
+            ClientMessage::Hello(hello) => (kind::HELLO, json(hello)),
+            ClientMessage::Input { offset, data } => (kind::INPUT, with_offset(*offset, data)),
+            ClientMessage::Resize { cols, rows } => (
+                kind::RESIZE,
+                json(&Size {
+                    cols: *cols,
+                    rows: *rows,
+                }),
+            ),
+            ClientMessage::Ping => (kind::PING, Vec::new()),
+        };
+        frame(kind, &payload)
+    }
+
+    pub fn decode(kind: u8, payload: &[u8]) -> io::Result<Self> {
+        Ok(match kind {
+            kind::HELLO => ClientMessage::Hello(from_json(payload)?),
+            kind::INPUT => {
+                let (offset, data) = split_offset(payload)?;
+                ClientMessage::Input { offset, data }
+            }
+            kind::RESIZE => {
+                let size: Size = from_json(payload)?;
+                ClientMessage::Resize {
+                    cols: size.cols,
+                    rows: size.rows,
+                }
+            }
+            kind::PING => ClientMessage::Ping,
+            _ => return Err(invalid("unknown client message")),
+        })
+    }
+
+    pub fn read_from(reader: &mut impl Read) -> io::Result<Self> {
+        let (kind, payload) = read_frame(reader)?;
+        Self::decode(kind, &payload)
+    }
+}
+
+impl ServerMessage {
+    pub fn encode(&self) -> Vec<u8> {
+        let (kind, payload) = match self {
+            ServerMessage::Attached(attached) => (kind::ATTACHED, json(attached)),
+            ServerMessage::Output { offset, data } => (kind::OUTPUT, with_offset(*offset, data)),
+            ServerMessage::InputAck { received } => (
+                kind::INPUT_ACK,
+                json(&Received {
+                    received: *received,
+                }),
+            ),
+            ServerMessage::Exited { code } => (kind::EXITED, json(&Code { code: *code })),
+            ServerMessage::Pong => (kind::PONG, Vec::new()),
+            ServerMessage::Sessions(sessions) => (kind::SESSIONS, json(sessions)),
+            ServerMessage::Error(message) => (kind::ERROR, json(message)),
+        };
+        frame(kind, &payload)
+    }
+
+    pub fn decode(kind: u8, payload: &[u8]) -> io::Result<Self> {
+        Ok(match kind {
+            kind::ATTACHED => ServerMessage::Attached(from_json(payload)?),
+            kind::OUTPUT => {
+                let (offset, data) = split_offset(payload)?;
+                ServerMessage::Output { offset, data }
+            }
+            kind::INPUT_ACK => ServerMessage::InputAck {
+                received: from_json::<Received>(payload)?.received,
+            },
+            kind::EXITED => ServerMessage::Exited {
+                code: from_json::<Code>(payload)?.code,
+            },
+            kind::PONG => ServerMessage::Pong,
+            kind::SESSIONS => ServerMessage::Sessions(from_json(payload)?),
+            kind::ERROR => ServerMessage::Error(from_json(payload)?),
+            _ => return Err(invalid("unknown server message")),
+        })
+    }
+
+    pub fn read_from(reader: &mut impl Read) -> io::Result<Self> {
+        let (kind, payload) = read_frame(reader)?;
+        Self::decode(kind, &payload)
+    }
+}
+
+fn frame(kind: u8, payload: &[u8]) -> Vec<u8> {
+    let len = u32::try_from(payload.len() + 1).expect("frames are small");
+    let mut frame = Vec::with_capacity(5 + payload.len());
+    frame.extend_from_slice(&len.to_le_bytes());
+    frame.push(kind);
+    frame.extend_from_slice(payload);
+    frame
+}
+
+fn read_frame(reader: &mut impl Read) -> io::Result<(u8, Vec<u8>)> {
+    let mut len = [0u8; 4];
+    reader.read_exact(&mut len)?;
+    let len = u32::from_le_bytes(len) as usize;
+    if len == 0 || len > MAX_FRAME_LEN {
+        return Err(invalid("frame length out of range"));
+    }
+    let mut body = vec![0u8; len];
+    reader.read_exact(&mut body)?;
+    let kind = body.remove(0);
+    Ok((kind, body))
+}
+
+/// Writes one encoded message and flushes.
+pub fn write_frame(writer: &mut impl Write, frame: &[u8]) -> io::Result<()> {
+    writer.write_all(frame)?;
+    writer.flush()
+}
+
+/// Splits output into frames that stay well below [`MAX_FRAME_LEN`].
+pub const MAX_DATA_CHUNK: usize = 64 << 10;
+
+#[cfg(test)]
+#[path = "protocol_tests.rs"]
+mod tests;

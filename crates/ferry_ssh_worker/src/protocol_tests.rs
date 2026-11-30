@@ -1,0 +1,85 @@
+use std::io::Cursor;
+
+use super::*;
+
+#[test]
+fn messages_round_trip() {
+    let client = [
+        ClientMessage::Hello(Hello {
+            version: PROTOCOL_VERSION,
+            request: Request::Attach(AttachRequest {
+                session: "work".into(),
+                client_id: "c1".into(),
+                cols: 80,
+                rows: 24,
+                resume_output_offset: Some(42),
+                history_bytes: 0,
+                env: vec![("TERM".into(), "xterm-256color".into())],
+            }),
+        }),
+        ClientMessage::Hello(Hello {
+            version: PROTOCOL_VERSION,
+            request: Request::List,
+        }),
+        ClientMessage::Input {
+            offset: 7,
+            data: b"ls\r".to_vec(),
+        },
+        ClientMessage::Resize {
+            cols: 100,
+            rows: 30,
+        },
+        ClientMessage::Ping,
+    ];
+    let mut stream = Vec::new();
+    for message in &client {
+        stream.extend(message.encode());
+    }
+    let mut reader = Cursor::new(stream);
+    for message in &client {
+        assert_eq!(&ClientMessage::read_from(&mut reader).unwrap(), message);
+    }
+
+    let server = [
+        ServerMessage::Attached(Attached {
+            created: true,
+            output_offset: 3,
+            truncated: false,
+            input_received: 0,
+            shell: "/bin/zsh".into(),
+            busy: false,
+        }),
+        ServerMessage::Output {
+            offset: 3,
+            data: vec![0, 27, 255],
+        },
+        ServerMessage::InputAck { received: 9 },
+        ServerMessage::Exited { code: -1 },
+        ServerMessage::Pong,
+        ServerMessage::Sessions(vec![SessionInfo {
+            name: "work".into(),
+            shell: "/bin/bash".into(),
+            created_unix: 1,
+            last_output_unix: 2,
+            attached_clients: 1,
+            busy: true,
+        }]),
+        ServerMessage::Error("nope".into()),
+    ];
+    let mut stream = Vec::new();
+    for message in &server {
+        stream.extend(message.encode());
+    }
+    let mut reader = Cursor::new(stream);
+    for message in &server {
+        assert_eq!(&ServerMessage::read_from(&mut reader).unwrap(), message);
+    }
+}
+
+#[test]
+fn rejects_bad_frames() {
+    assert!(ServerMessage::read_from(&mut Cursor::new(vec![0, 0, 0, 0])).is_err());
+    assert!(ServerMessage::read_from(&mut Cursor::new(vec![1, 0, 0, 0, 250])).is_err());
+    let huge = ((MAX_FRAME_LEN + 1) as u32).to_le_bytes();
+    assert!(ServerMessage::read_from(&mut Cursor::new(huge.to_vec())).is_err());
+}
