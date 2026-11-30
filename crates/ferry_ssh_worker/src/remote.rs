@@ -38,8 +38,11 @@ pub struct RemoteInfo {
     pub login_shell: String,
     /// A compatible `ferry-ssh-worker` on the host.
     pub worker: Option<String>,
-    /// Whether this program can be copied there because the host's platform matches.
+    /// Whether a worker for the host's platform is at hand here to copy there.
     pub can_install: bool,
+    /// Whether this check installed the worker there.
+    #[serde(default)]
+    pub installed_now: bool,
     /// The host's sessions, when a compatible worker was found.
     pub sessions: Vec<SessionInfo>,
 }
@@ -156,8 +159,55 @@ pub(crate) fn parse_probe(stdout: &str) -> Option<RemoteInfo> {
     if !sessions_json.trim().is_empty() {
         info.sessions = serde_json::from_str(sessions_json.trim()).unwrap_or_default();
     }
-    info.can_install = platform_matches(&info.os, &info.arch);
+    info.can_install = local_binary_for(&info.os, &info.arch).is_some();
     Some(info)
+}
+
+/// Where workers for other platforms are kept, next to this program (or in the macOS app's
+/// resources): `ferry-ssh-worker-binaries/<platform>/ferry-ssh-worker`.
+pub const BINARIES_DIR: &str = "ferry-ssh-worker-binaries";
+
+/// The name of a platform in [`BINARIES_DIR`], such as `linux-x86_64` or `darwin-arm64`, for
+/// what `uname -s` and `uname -m` report.
+pub fn platform_key(os: &str, arch: &str) -> Option<String> {
+    let os = match os {
+        "Linux" => "linux",
+        "Darwin" => "darwin",
+        _ => return None,
+    };
+    let arch = match (os, arch) {
+        ("darwin", "arm64" | "aarch64") => "arm64",
+        ("linux", "arm64" | "aarch64") => "aarch64",
+        (_, "x86_64" | "amd64") => "x86_64",
+        _ => return None,
+    };
+    Some(format!("{os}-{arch}"))
+}
+
+/// A worker that runs on a host reporting `os` and `arch`: this program when the platform
+/// matches, else one from [`BINARIES_DIR`] (or `$FERRY_SSH_WORKER_BINARIES`).
+pub fn local_binary_for(os: &str, arch: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    if platform_matches(os, arch) {
+        return Some(exe);
+    }
+    let dir = exe.parent()?;
+    let mut roots: Vec<PathBuf> = std::env::var_os("FERRY_SSH_WORKER_BINARIES")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    roots.push(dir.join(BINARIES_DIR));
+    roots.push(dir.join("../Resources").join(BINARIES_DIR));
+    find_binary(&roots, os, arch)
+}
+
+/// The worker for a host reporting `os` and `arch` in the first of `roots` that has one.
+pub(crate) fn find_binary(roots: &[PathBuf], os: &str, arch: &str) -> Option<PathBuf> {
+    let key = platform_key(os, arch)?;
+    roots
+        .iter()
+        .map(|root| root.join(&key).join("ferry-ssh-worker"))
+        .find(|path| path.is_file())
 }
 
 /// Whether a host reporting `os` and `arch` (from `uname`) can run this program.
@@ -175,9 +225,9 @@ pub fn platform_matches(os: &str, arch: &str) -> bool {
     os == local_os && arch == std::env::consts::ARCH
 }
 
-/// Returns the path of a compatible worker on the remote host, copying this program there
-/// first if needed.
-pub fn ensure_worker(target: &SshTarget, info: &RemoteInfo) -> Result<String> {
+/// Returns the path of a compatible worker on the remote host, copying one there first if
+/// needed. `batch` makes `ssh` fail instead of asking for anything.
+pub fn ensure_worker(target: &SshTarget, info: &RemoteInfo, batch: bool) -> Result<String> {
     if let Some(worker) = &info.worker {
         return Ok(worker.clone());
     }
@@ -185,25 +235,30 @@ pub fn ensure_worker(target: &SshTarget, info: &RemoteInfo) -> Result<String> {
         bail!(
             "{} ({} {}).",
             text(
-                "There is no compatible ferry-ssh-worker on the remote host, and this one cannot run there. Install Ferry or ferry-ssh-worker on it",
-                "远程主机上没有兼容的 ferry-ssh-worker，本机这份也不能在那里运行。请先在远程主机上安装 Ferry 或 ferry-ssh-worker",
+                "There is no compatible ferry-ssh-worker on the remote host, and none for its platform is at hand here. Install Ferry or ferry-ssh-worker on it",
+                "远程主机上没有兼容的 ferry-ssh-worker，本机也没有适合它平台的版本。请先在远程主机上安装 Ferry 或 ferry-ssh-worker",
             ),
             info.os,
             info.arch
         );
     }
-    install(target, info)
+    install(target, info, batch)
 }
 
-fn install(target: &SshTarget, info: &RemoteInfo) -> Result<String> {
-    let exe: PathBuf = std::env::current_exe().context("could not find this program")?;
+fn install(target: &SshTarget, info: &RemoteInfo, batch: bool) -> Result<String> {
+    let exe = local_binary_for(&info.os, &info.arch)
+        .context("no ferry-ssh-worker for the remote host's platform")?;
     let binary =
         std::fs::read(&exe).with_context(|| format!("could not read {}", exe.display()))?;
     let script = format!(
         r#"set -e; d="$HOME/{INSTALL_DIR}"; mkdir -p "$d"; chmod 700 "$HOME/.ferry-ssh-worker"; t="$d/.upload.$$"; cat > "$t"; chmod 755 "$t"; mv -f "$t" "$d/ferry-ssh-worker""#
     );
+    let mut options = vec!["-T"];
+    if batch {
+        options.extend(["-o", "BatchMode=yes"]);
+    }
     let mut child = target
-        .command(&["-T"], &single_quoted(&script))
+        .command(&options, &single_quoted(&script))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

@@ -613,10 +613,23 @@ EOF
   # other machines' workers look for it, with a CLI wrapper beside `ferry`.
   if [[ $RELEASE_CHANNEL = "oss" ]]; then
     echo "Building ferry-ssh-worker..."
+    WORKER_BINARIES_DIR="$BUNDLE_DIR/../../ferry-ssh-worker-binaries"
     if [[ $BUILD_BINARY == true ]]; then
-      cargo build --profile "$CARGO_PROFILE" -p ferry_ssh_worker --target "$DEFAULT_TARGET"
+      rm -rf "$WORKER_BINARIES_DIR"
+      "$WORKSPACE_ROOT_DIR/script/build_ferry_ssh_worker_binaries" "$WORKER_BINARIES_DIR"
     fi
-    cp "$BUNDLE_DIR/../../ferry-ssh-worker" "$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/MacOS/ferry-ssh-worker"
+    case "$DEFAULT_TARGET" in
+      x86_64-*) WORKER_PLATFORM="darwin-x86_64" ;;
+      *) WORKER_PLATFORM="darwin-arm64" ;;
+    esac
+    cp "$WORKER_BINARIES_DIR/$WORKER_PLATFORM/ferry-ssh-worker" "$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/MacOS/ferry-ssh-worker"
+    # The workers for other platforms, which Ferry installs on remote hosts.
+    for worker in "$WORKER_BINARIES_DIR"/*/ferry-ssh-worker; do
+      platform="$(basename "$(dirname "$worker")")"
+      [[ "$platform" == "$WORKER_PLATFORM" ]] && continue
+      install -d "$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/Resources/ferry-ssh-worker-binaries/$platform"
+      install -m 755 "$worker" "$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/Resources/ferry-ssh-worker-binaries/$platform/ferry-ssh-worker"
+    done
     cat > "$BUNDLED_RESOURCES_DIR/bin/ferry-ssh-worker" << 'EOF'
 #!/bin/bash
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

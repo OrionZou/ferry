@@ -288,20 +288,32 @@ else
   echo 'Skipping `cargo build` step due to --skip-build argument'
 fi
 
-# Ferry ships ferry-ssh-worker (persistent remote shells) next to its binary.
+# Ferry ships ferry-ssh-worker (persistent remote shells) next to its binary, plus the
+# worker for other platforms in ferry-ssh-worker-binaries/, which it installs on remote
+# hosts that have none. macOS workers can only be built on macOS: put them in
+# $FERRY_SSH_WORKER_EXTRA_BINARIES/<platform>/ferry-ssh-worker to include them.
 WORKER_PATH=""
+WORKER_BINARIES_DIR=""
 if [[ "$RELEASE_CHANNEL" == "oss" && "$ARTIFACT" == "app" ]]; then
-  WORKER_PATH="$CARGO_TARGET_OUTPUT_DIR/ferry-ssh-worker"
+  WORKER_BINARIES_DIR="$CARGO_TARGET_OUTPUT_DIR/ferry-ssh-worker-binaries"
   if [[ "$BUILD" == "true" ]]; then
-    cargo build -p ferry_ssh_worker --profile "$CARGO_PROFILE"
-    strip --strip-all "$WORKER_PATH"
+    rm -rf "$WORKER_BINARIES_DIR"
+    "$WORKSPACE_ROOT_DIR/script/build_ferry_ssh_worker_binaries" "$WORKER_BINARIES_DIR"
   fi
+  if [[ -n "${FERRY_SSH_WORKER_EXTRA_BINARIES:-}" ]]; then
+    cp -R "$FERRY_SSH_WORKER_EXTRA_BINARIES"/. "$WORKER_BINARIES_DIR"/
+  fi
+  case "$(uname -m)" in
+    aarch64|arm64) WORKER_PLATFORM="linux-aarch64" ;;
+    *) WORKER_PLATFORM="linux-x86_64" ;;
+  esac
+  WORKER_PATH="$WORKER_BINARIES_DIR/$WORKER_PLATFORM/ferry-ssh-worker"
   if [[ ! -f "$WORKER_PATH" ]]; then
-    echo "Missing $WORKER_PATH; build it with cargo build -p ferry_ssh_worker --profile $CARGO_PROFILE"
+    echo "Missing $WORKER_PATH; build it with script/build_ferry_ssh_worker_binaries $WORKER_BINARIES_DIR"
     exit 1
   fi
 fi
-export WORKER_PATH
+export WORKER_PATH WORKER_BINARIES_DIR
 
 if [[ "$ARTIFACT" == "warpctrl" ]]; then
   echo "Copying control-mode binary into $OUT_DIR/$WARP_BIN"

@@ -32,7 +32,7 @@ use crate::terminal::shared_session::relay::relay_access;
 const REPORT_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 /// The longest a check of one host may take, connection included.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long to wait for an SSH server to answer at each address of a discovered device.
 const ADDRESS_TIMEOUT: Duration = Duration::from_millis(1500);

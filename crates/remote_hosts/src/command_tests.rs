@@ -14,7 +14,15 @@ fn worker_commands_for_an_alias() {
     );
     assert_eq!(
         worker_list_args(Path::new(CONFIG), &target),
-        ["--list", "--json", "--batch", "-F", CONFIG, "mac"]
+        [
+            "--list",
+            "--json",
+            "--batch",
+            "--install",
+            "-F",
+            CONFIG,
+            "mac"
+        ]
     );
 }
 

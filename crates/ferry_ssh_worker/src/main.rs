@@ -35,7 +35,7 @@ mod cli {
     const USAGE: &str = "\
 Usage:
   ferry-ssh-worker [options] DESTINATION SESSION   attach to SESSION, creating it if needed
-  ferry-ssh-worker --list [--json] [options] DESTINATION
+  ferry-ssh-worker --list [--json] [--install] [options] DESTINATION
   ferry-ssh-worker install [options] DESTINATION
 
 On the remote host:
@@ -53,6 +53,7 @@ Options:
   --history BYTES    earlier output to show when attaching (default: 262144)
   --batch            never ask for passwords or host keys
   --json             print --list results as JSON
+  --install          with --list, install the worker on the host if it has none
 ";
 
     const DEFAULT_HISTORY: u64 = 256 << 10;
@@ -99,7 +100,7 @@ Options:
                 let parsed = parse(&args[1..])?;
                 let target = parsed.target()?;
                 let info = remote::probe(&target, parsed.batch)?;
-                let worker = remote::ensure_worker(&target, &info)?;
+                let worker = remote::ensure_worker(&target, &info, parsed.batch)?;
                 println!("{worker}");
                 Ok(0)
             }
@@ -107,7 +108,12 @@ Options:
                 let parsed = parse(&args)?;
                 if parsed.list {
                     let target = parsed.target()?;
-                    let info = remote::probe(&target, parsed.batch)?;
+                    let mut info = remote::probe(&target, parsed.batch)?;
+                    if parsed.install && info.worker.is_none() && info.can_install {
+                        let worker = remote::ensure_worker(&target, &info, parsed.batch)?;
+                        info.worker = Some(worker);
+                        info.installed_now = true;
+                    }
                     print_list(&info, parsed.json)?;
                     return Ok(0);
                 }
@@ -135,6 +141,7 @@ Options:
         list: bool,
         json: bool,
         batch: bool,
+        install: bool,
     }
 
     impl Parsed {
@@ -175,6 +182,7 @@ Options:
                 "--list" => parsed.list = true,
                 "--json" => parsed.json = true,
                 "--batch" => parsed.batch = true,
+                "--install" => parsed.install = true,
                 flag if flag.starts_with('-') && flag.len() > 1 => {
                     bail!("unknown option {flag}\n\n{USAGE}")
                 }

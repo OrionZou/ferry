@@ -96,7 +96,7 @@ enum Outcome {
 /// Attaches to the session and returns the exit code to end with.
 pub fn attach(options: AttachOptions) -> Result<i32> {
     let info = remote::probe(&options.target, false)?;
-    let worker = remote::ensure_worker(&options.target, &info)?;
+    let worker = remote::ensure_worker(&options.target, &info, false)?;
 
     let (events, receiver) = mpsc::channel();
     let mut client = Client {

@@ -451,6 +451,13 @@ impl RemoteHostsPanel {
                         appearance,
                     ));
                 }
+                if listing.installed_now {
+                    column.add_child(small_text(
+                        i18n::tr("ferry-ssh-worker was installed on this host."),
+                        sub_text,
+                        appearance,
+                    ));
+                }
                 if listing.sessions.is_empty() {
                     column.add_child(small_text(
                         i18n::tr("No sessions yet. Type a name to create one."),

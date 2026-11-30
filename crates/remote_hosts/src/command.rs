@@ -89,12 +89,14 @@ fn worker_target_args(config_path: &Path, target: &Target) -> Vec<String> {
     args
 }
 
-/// The arguments for `ferry-ssh-worker` that check `target` without asking for anything.
+/// The arguments for `ferry-ssh-worker` that check `target` without asking for anything,
+/// installing the worker there if it has none.
 pub fn worker_list_args(config_path: &Path, target: &Target) -> Vec<String> {
     let mut args = vec![
         "--list".to_owned(),
         "--json".to_owned(),
         "--batch".to_owned(),
+        "--install".to_owned(),
     ];
     args.extend(worker_target_args(config_path, target));
     args

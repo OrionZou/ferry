@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+#
+# Builds ferry-ssh-worker for every platform this machine can build it for, so that Ferry
+# can install it on remote hosts of other platforms. The binaries are written to
+# OUT_DIR/<platform>/ferry-ssh-worker, with <platform> one of linux-x86_64, linux-aarch64,
+# darwin-arm64 and darwin-x86_64 (the names `ferry-ssh-worker` looks for).
+#
+# Linux binaries are static (musl), so they run on any distribution, and are linked with
+# the rust-lld that ships with Rust, so no cross toolchain is needed. macOS binaries can
+# only be built on macOS. Needed Rust targets are added with rustup when missing.
+#
+# Usage:
+#   script/build_ferry_ssh_worker_binaries OUT_DIR
+
+set -euo pipefail
+
+if [[ $# -ne 1 ]]; then
+  echo "Usage: $0 OUT_DIR" >&2
+  exit 1
+fi
+OUT_DIR="$1"
+WORKSPACE_ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$WORKSPACE_ROOT_DIR"
+
+TARGETS=(x86_64-unknown-linux-musl:linux-x86_64 aarch64-unknown-linux-musl:linux-aarch64)
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  TARGETS+=(aarch64-apple-darwin:darwin-arm64 x86_64-apple-darwin:darwin-x86_64)
+fi
+
+installed_targets="$(rustup target list --installed)"
+for entry in "${TARGETS[@]}"; do
+  target="${entry%%:*}"
+  if ! grep -qx "$target" <<< "$installed_targets"; then
+    rustup target add "$target"
+  fi
+done
+
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+# Replaces the workspace's build.rustflags, whose `-Wl,` linker argument is for a C compiler
+# driver, not for rust-lld.
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C symbol-mangling-version=v0"
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C symbol-mangling-version=v0"
+
+TARGET_DIR="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+for entry in "${TARGETS[@]}"; do
+  target="${entry%%:*}"
+  platform="${entry##*:}"
+  echo "Building ferry-ssh-worker for $platform ($target)"
+  cargo build -p ferry_ssh_worker --release --target "$target" --config 'profile.release.strip="symbols"'
+  install -D -m 755 "$TARGET_DIR/$target/release/ferry-ssh-worker" "$OUT_DIR/$platform/ferry-ssh-worker"
+done
+echo "ferry-ssh-worker binaries are in $OUT_DIR"

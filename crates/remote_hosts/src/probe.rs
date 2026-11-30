@@ -22,6 +22,9 @@ pub struct WorkerListing {
     /// Whether the local worker can copy itself there on first attach.
     #[serde(default)]
     pub can_install: bool,
+    /// Whether this check just installed the worker there.
+    #[serde(default)]
+    pub installed_now: bool,
     #[serde(default)]
     pub sessions: Vec<WorkerSession>,
 }

@@ -33,6 +33,49 @@ fn reads_a_probe_without_a_worker() {
 }
 
 #[test]
+fn platform_keys() {
+    assert_eq!(
+        platform_key("Linux", "x86_64").as_deref(),
+        Some("linux-x86_64")
+    );
+    assert_eq!(
+        platform_key("Linux", "aarch64").as_deref(),
+        Some("linux-aarch64")
+    );
+    assert_eq!(
+        platform_key("Linux", "arm64").as_deref(),
+        Some("linux-aarch64")
+    );
+    assert_eq!(
+        platform_key("Darwin", "arm64").as_deref(),
+        Some("darwin-arm64")
+    );
+    assert_eq!(
+        platform_key("Darwin", "x86_64").as_deref(),
+        Some("darwin-x86_64")
+    );
+    assert_eq!(platform_key("FreeBSD", "amd64"), None);
+    assert_eq!(platform_key("Linux", "riscv64"), None);
+}
+
+#[test]
+fn binaries_for_other_platforms_come_from_the_binaries_dir() {
+    let base = std::env::temp_dir().join(format!("fsw_binaries_{}", std::process::id()));
+    let (empty, full) = (base.join("empty"), base.join("full"));
+    std::fs::create_dir_all(full.join("linux-aarch64")).unwrap();
+    std::fs::create_dir_all(&empty).unwrap();
+    let roots = [empty.clone(), full.clone()];
+    assert_eq!(find_binary(&roots, "Linux", "aarch64"), None);
+    std::fs::write(full.join("linux-aarch64/ferry-ssh-worker"), b"binary").unwrap();
+    assert_eq!(
+        find_binary(&roots, "Linux", "arm64"),
+        Some(full.join("linux-aarch64/ferry-ssh-worker"))
+    );
+    assert_eq!(find_binary(&roots, "Darwin", "arm64"), None);
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
 fn platforms() {
     assert_eq!(
         platform_matches("Linux", "x86_64"),
