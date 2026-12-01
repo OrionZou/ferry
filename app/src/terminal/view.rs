@@ -5269,6 +5269,13 @@ impl TerminalView {
             ModelEvent::RemoteLinkState(is_up) => {
                 if *is_up == Some(true) {
                     if let Some(shell_type) = self.bootstrap_on_link_up.take() {
+                        // A session attached again may have half a command left at its
+                        // prompt, such as a setup cut short before: the shell would read the
+                        // setup as the rest of it. Ctrl-C drops it (the session runs no
+                        // program, or it would not be set up), while the setup waits.
+                        if self.reset_next_subshell_bootstrap {
+                            self.write_to_pty(vec![escape_sequences::C0::ETX], ctx);
+                        }
                         self.schedule_auto_warpify(shell_type, ctx);
                     }
                 }
