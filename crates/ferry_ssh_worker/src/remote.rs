@@ -122,10 +122,13 @@ pub fn worker_command(shell: CommandShell, worker: &str, args: &[&str]) -> Strin
 }
 
 impl SshTarget {
-    /// An `ssh` command for this target that runs `remote_command`.
+    /// An `ssh` command for this target that runs `remote_command`. A `RemoteCommand` set for
+    /// the host in the SSH configuration is left out: `ssh` refuses to run with both, and it is
+    /// what new sessions run instead (see [`configured_remote_command`]).
     pub fn command(&self, extra_options: &[&str], remote_command: &str) -> Command {
         let mut command = Command::new(&self.program);
         command
+            .args(["-o", "RemoteCommand=none"])
             .args(&self.options)
             .args(extra_options)
             .arg(&self.destination)
@@ -133,6 +136,32 @@ impl SshTarget {
             .arg(remote_command);
         command
     }
+}
+
+/// The `RemoteCommand` that the SSH configuration sets for the target's host, which a new
+/// session runs in its shell when it starts (for example `cd ~/repos`).
+pub fn configured_remote_command(target: &SshTarget) -> Option<String> {
+    let output = run_to_completion(
+        Command::new(&target.program)
+            .arg("-G")
+            .args(&target.options)
+            .arg(&target.destination),
+    )
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_remote_command(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// The `remotecommand` line of what `ssh -G` prints, unless it is unset.
+pub(crate) fn parse_remote_command(config: &str) -> Option<String> {
+    config.lines().find_map(|line| {
+        let (key, value) = line.split_once(' ')?;
+        let value = value.trim();
+        (key.eq_ignore_ascii_case("remotecommand") && !value.is_empty() && value != "none")
+            .then(|| value.to_owned())
+    })
 }
 
 /// The check run on the remote host under `sh`. It must not contain single quotes.

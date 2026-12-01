@@ -96,6 +96,44 @@ fn probe_script_has_no_single_quotes() {
 }
 
 #[test]
+fn reads_the_configured_remote_command() {
+    let config = "user me\nport 22\nremotecommand cd ~/repos && ls\nrequesttty auto\n";
+    assert_eq!(
+        parse_remote_command(config).as_deref(),
+        Some("cd ~/repos && ls")
+    );
+    assert_eq!(parse_remote_command("user me\nremotecommand none\n"), None);
+    assert_eq!(parse_remote_command("user me\n"), None);
+}
+
+#[test]
+fn ssh_commands_leave_out_the_configured_remote_command() {
+    let target = SshTarget {
+        program: "ssh".to_owned(),
+        options: vec!["-p".to_owned(), "2222".to_owned()],
+        destination: "box".to_owned(),
+    };
+    let command = target.command(&["-T"], "true");
+    let args: Vec<_> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy())
+        .collect();
+    assert_eq!(
+        args,
+        [
+            "-o",
+            "RemoteCommand=none",
+            "-p",
+            "2222",
+            "-T",
+            "box",
+            "--",
+            "true"
+        ]
+    );
+}
+
+#[test]
 fn reads_a_windows_probe() {
     let stdout = format!(
         "FSW-PROBE\r\nos=Windows\r\narch=AMD64\r\nhome=C:\\Users\\me\r\nshell=cmd.exe\r\nhostname=PC\r\n\

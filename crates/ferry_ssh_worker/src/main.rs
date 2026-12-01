@@ -38,7 +38,9 @@ On the remote host:
                                                    a session's output so far (or only from
                                                    before it was last attached)
 
-DESTINATION is anything ssh accepts, such as a host alias or user@host.
+DESTINATION is anything ssh accepts, such as a host alias or user@host. A RemoteCommand
+set for it in the SSH configuration (such as `cd ~/repos`) is run by each new session's
+shell when it starts.
 While attached, press Ctrl-^ then . to detach; the session keeps running.
 
 Options:
@@ -142,11 +144,14 @@ Options:
                     .cloned()
                     .context("missing SESSION")?;
                 validate_session_name(&session)?;
+                let target = parsed.target()?;
+                let start_command = remote::configured_remote_command(&target);
                 client::attach(AttachOptions {
-                    target: parsed.target()?,
+                    target,
                     session,
                     history_bytes: parsed.history.unwrap_or(DEFAULT_HISTORY),
                     cwd: parsed.cwd.clone(),
+                    start_command,
                 })
             }
         }

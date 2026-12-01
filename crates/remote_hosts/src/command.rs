@@ -118,24 +118,19 @@ pub fn worker_kill_args(config_path: &Path, target: &Target, session: &str) -> V
 /// `ferry-ssh-worker`, creating it if it does not exist. `session` must have passed
 /// [`validate_session_name`].
 /// With `history_bytes`, that much earlier output is replayed when attaching (the worker's
-/// default otherwise). A session that is started gets `cwd` (on the remote host, where `~`
-/// is expanded) as its directory.
+/// default otherwise). A session that is started runs the host's `RemoteCommand` from the
+/// SSH configuration first, such as `cd ~/repos`.
 pub fn worker_attach_command(
     worker: &Path,
     config_path: &Path,
     target: &Target,
     session: &str,
     history_bytes: Option<u64>,
-    cwd: Option<&str>,
 ) -> String {
     let mut args = vec![local_path(worker)];
     if let Some(bytes) = history_bytes {
         args.push("--history".to_owned());
         args.push(bytes.to_string());
-    }
-    if let Some(cwd) = cwd.map(str::trim).filter(|cwd| !cwd.is_empty()) {
-        args.push("--cwd".to_owned());
-        args.push(cwd.to_owned());
     }
     args.extend(worker_target_args(config_path, target));
     args.push(session.to_owned());
@@ -153,9 +148,16 @@ pub fn remote_history_command(remote_worker: &str) -> String {
 }
 
 /// The shell command that logs in to `target` with plain `ssh`, so that the user can confirm
-/// the host's key or type a password.
+/// the host's key or type a password. It opens a login shell even when the configuration
+/// sets a `RemoteCommand` for the host, which is meant for sessions.
 pub fn ssh_login_command(config_path: &Path, target: &Target) -> String {
-    let mut args = vec!["ssh".to_owned(), "-F".to_owned(), local_path(config_path)];
+    let mut args = vec![
+        "ssh".to_owned(),
+        "-o".to_owned(),
+        "RemoteCommand=none".to_owned(),
+        "-F".to_owned(),
+        local_path(config_path),
+    ];
     args.extend(target.ssh_args());
     join_quoted(&args, Shell::current())
 }

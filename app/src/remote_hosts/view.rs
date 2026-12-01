@@ -1,6 +1,6 @@
 //! The remote hosts list in the left panel.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -34,9 +34,6 @@ use crate::editor::{EditorView, Event as EditorEvent, SingleLineEditorOptions, T
 use crate::terminal::shell::ShellType;
 
 const HORIZONTAL_PADDING: f32 = 8.;
-
-/// Where a new session's shell starts unless another directory is typed.
-const DEFAULT_CWD: &str = "~/repos";
 const STATUS_DOT_SIZE: f32 = 8.;
 const ICON_BUTTON_SIZE: f32 = 14.;
 
@@ -45,21 +42,28 @@ struct HostMouseStates {
     row: MouseStateHandle,
     connect: MouseStateHandle,
     login: MouseStateHandle,
+    /// The heading of the session list, which folds it.
+    sessions_heading: MouseStateHandle,
+    sessions_scroll: ClippedScrollStateHandle,
     sessions: HashMap<String, SessionMouseStates>,
 }
 
 #[derive(Default)]
 struct SessionMouseStates {
     row: MouseStateHandle,
-    end: MouseStateHandle,
 }
+
+/// How many sessions the list shows before it scrolls.
+const MAX_VISIBLE_SESSIONS: usize = 10;
+/// The height of a session row and the space between rows.
+const SESSION_ROW_HEIGHT: f32 = 22.;
+const SESSION_ROW_SPACING: f32 = 2.;
 
 /// What a session row says about the session.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SessionState {
     Running,
     RunningProgram,
-    Ending,
     Exited,
 }
 
@@ -67,8 +71,8 @@ pub struct RemoteHostsPanel {
     model: ModelHandle<RemoteHosts>,
     expanded: Option<HostKey>,
     session_editor: ViewHandle<EditorView>,
-    /// Where a new session's shell starts on the remote host.
-    cwd_editor: ViewHandle<EditorView>,
+    /// Hosts whose session list is folded.
+    folded_sessions: HashSet<HostKey>,
     /// Why the typed session name cannot be used.
     session_error: Option<String>,
     scroll_state: ClippedScrollStateHandle,
@@ -89,11 +93,8 @@ pub enum RemoteHostsPanelAction {
         session: String,
     },
     SshLogin(HostKey),
-    /// Ends a running session.
-    EndSession {
-        key: HostKey,
-        session: String,
-    },
+    /// Folds or unfolds a host's session list.
+    ToggleSessions(HostKey),
 }
 
 pub enum RemoteHostsPanelEvent {
@@ -142,29 +143,11 @@ impl RemoteHostsPanel {
             _ => {}
         });
 
-        let cwd_editor = ctx.add_typed_action_view(|ctx| {
-            let appearance = Appearance::as_ref(ctx);
-            let options = SingleLineEditorOptions {
-                text: TextOptions::ui_text(Some(12.), appearance),
-                ..Default::default()
-            };
-            EditorView::single_line(options, ctx)
-        });
-        cwd_editor.update(ctx, |editor, ctx| {
-            editor.set_placeholder_text(i18n::tr("Starting directory, e.g. ~/repos/demo"), ctx);
-            editor.set_buffer_text(DEFAULT_CWD, ctx);
-        });
-        ctx.subscribe_to_view(&cwd_editor, |me, _, event, ctx| {
-            if let EditorEvent::Enter = event {
-                me.connect_with_typed_name(ctx);
-            }
-        });
-
         let mut panel = Self {
             model,
             expanded: None,
             session_editor,
-            cwd_editor,
+            folded_sessions: HashSet::new(),
             session_error: None,
             scroll_state: Default::default(),
             refresh_button: Default::default(),
@@ -223,7 +206,6 @@ impl RemoteHostsPanel {
     }
 
     fn connect(&mut self, key: &HostKey, session: &str, ctx: &mut ViewContext<Self>) {
-        let cwd = self.cwd_editor.as_ref(ctx).buffer_text(ctx);
         let model = self.model.as_ref(ctx);
         let Some(entry) = model.entries().iter().find(|entry| entry.key == *key) else {
             return;
@@ -255,7 +237,6 @@ impl RemoteHostsPanel {
             target,
             session,
             after_setup.as_ref().map(|_| 0),
-            Some(cwd.as_str()),
         );
         // The tab joins the host's tab group, which shows the host's name.
         let host = entry.name.clone();
@@ -465,7 +446,7 @@ impl RemoteHostsPanel {
         let mut column = Flex::column().with_child(row);
         if is_expanded {
             column.add_child(
-                Container::new(self.render_details(entry, status, states, appearance, app))
+                Container::new(self.render_details(entry, status, states, appearance))
                     .with_padding(Padding::uniform(6.).with_left(22.))
                     .finish(),
             );
@@ -485,9 +466,7 @@ impl RemoteHostsPanel {
         status: Option<&HostStatus>,
         states: &HostMouseStates,
         appearance: &Appearance,
-        app: &AppContext,
     ) -> Box<dyn Element> {
-        let model = self.model.as_ref(app);
         let sub_text = sub_text_color(appearance);
         let mut column = Flex::column().with_spacing(6.);
         if let HostSource::Discovered {
@@ -530,32 +509,22 @@ impl RemoteHostsPanel {
                         appearance,
                     ));
                 } else {
-                    column.add_child(small_text(
-                        i18n::tr("Sessions (click one to attach):"),
-                        sub_text,
-                        appearance,
-                    ));
-                }
-                for session in &listing.sessions {
-                    let Some(mouse_states) = states.sessions.get(&session.name) else {
-                        continue;
-                    };
-                    let state = if session.exited {
-                        SessionState::Exited
-                    } else if model.is_ending(&entry.key, &session.name) {
-                        SessionState::Ending
-                    } else if session.busy {
-                        SessionState::RunningProgram
-                    } else {
-                        SessionState::Running
-                    };
-                    column.add_child(render_session_row(
+                    let is_folded = self.folded_sessions.contains(&entry.key);
+                    column.add_child(render_sessions_heading(
                         &entry.key,
-                        &session.name,
-                        state,
-                        mouse_states,
+                        listing.sessions.len(),
+                        is_folded,
+                        states.sessions_heading.clone(),
                         appearance,
                     ));
+                    if !is_folded {
+                        column.add_child(self.render_session_list(
+                            entry,
+                            &listing.sessions,
+                            states,
+                            appearance,
+                        ));
+                    }
                 }
             }
             Some(HostStatus::Offline(reason)) => {
@@ -589,6 +558,59 @@ impl RemoteHostsPanel {
         column.finish()
     }
 
+    /// The host's sessions, scrolling when there are more than [`MAX_VISIBLE_SESSIONS`].
+    fn render_session_list(
+        &self,
+        entry: &HostEntry,
+        sessions: &[remote_hosts::probe::WorkerSession],
+        states: &HostMouseStates,
+        appearance: &Appearance,
+    ) -> Box<dyn Element> {
+        let mut list = Flex::column().with_spacing(SESSION_ROW_SPACING);
+        for session in sessions {
+            let Some(mouse_states) = states.sessions.get(&session.name) else {
+                continue;
+            };
+            let state = if session.exited {
+                SessionState::Exited
+            } else if session.busy {
+                SessionState::RunningProgram
+            } else {
+                SessionState::Running
+            };
+            list.add_child(
+                ConstrainedBox::new(render_session_row(
+                    &entry.key,
+                    &session.name,
+                    state,
+                    mouse_states,
+                    appearance,
+                ))
+                .with_height(SESSION_ROW_HEIGHT)
+                .finish(),
+            );
+        }
+        if sessions.len() <= MAX_VISIBLE_SESSIONS {
+            return list.finish();
+        }
+        let theme = appearance.theme();
+        let visible = MAX_VISIBLE_SESSIONS as f32;
+        ConstrainedBox::new(
+            ClippedScrollable::vertical(
+                states.sessions_scroll.clone(),
+                list.finish(),
+                ScrollbarWidth::Custom(4.),
+                theme.nonactive_ui_detail().into(),
+                theme.active_ui_detail().into(),
+                ElementFill::None,
+            )
+            .with_overlayed_scrollbar()
+            .finish(),
+        )
+        .with_height(visible * SESSION_ROW_HEIGHT + (visible - 1.) * SESSION_ROW_SPACING)
+        .finish()
+    }
+
     fn render_connect_row(
         &self,
         states: &HostMouseStates,
@@ -619,49 +641,12 @@ impl RemoteHostsPanel {
             .with_cursor(Cursor::PointingHand)
             .on_click(|ctx, _, _| ctx.dispatch_typed_action(RemoteHostsPanelAction::Connect))
             .finish();
-        let name_row = Flex::row()
+        Flex::row()
             .with_main_axis_size(MainAxisSize::Max)
             .with_cross_axis_alignment(CrossAxisAlignment::Center)
             .with_spacing(6.)
             .with_child(Shrinkable::new(1., input).finish())
             .with_child(connect)
-            .finish();
-
-        let sub_text = sub_text_color(appearance);
-        let cwd_input = Container::new(
-            TextInput::new(
-                self.cwd_editor.clone(),
-                UiComponentStyles::default()
-                    .set_background(ElementFill::None)
-                    .set_border_radius(CornerRadius::with_all(Radius::Pixels(0.)))
-                    .set_border_width(0.),
-            )
-            .build()
-            .finish(),
-        )
-        .with_padding(Padding::uniform(3.).with_left(6.).with_right(6.))
-        .with_background(internal_colors::fg_overlay_1(theme))
-        .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)))
-        .finish();
-        let cwd_row = Flex::row()
-            .with_main_axis_size(MainAxisSize::Max)
-            .with_cross_axis_alignment(CrossAxisAlignment::Center)
-            .with_spacing(6.)
-            .with_child(
-                Text::new_inline(
-                    i18n::tr("Start in").to_owned(),
-                    appearance.ui_font_family(),
-                    11.,
-                )
-                .with_color(sub_text)
-                .finish(),
-            )
-            .with_child(Shrinkable::new(1., cwd_input).finish())
-            .finish();
-        Flex::column()
-            .with_spacing(4.)
-            .with_child(name_row)
-            .with_child(cwd_row)
             .finish()
     }
 }
@@ -751,9 +736,11 @@ impl TypedActionView for RemoteHostsPanel {
                 self.connect(key, session, ctx);
             }
             RemoteHostsPanelAction::SshLogin(key) => self.ssh_login(key, ctx),
-            RemoteHostsPanelAction::EndSession { key, session } => {
-                self.model
-                    .update(ctx, |model, ctx| model.end_session(key, session, ctx));
+            RemoteHostsPanelAction::ToggleSessions(key) => {
+                if !self.folded_sessions.remove(key) {
+                    self.folded_sessions.insert(key.clone());
+                }
+                ctx.notify();
             }
         }
     }
@@ -774,7 +761,6 @@ fn render_session_row(
     let (state_text, state_color) = match state {
         SessionState::Running => (i18n::tr("running"), theme.ui_green_color()),
         SessionState::RunningProgram => (i18n::tr("running a program"), theme.ui_green_color()),
-        SessionState::Ending => (i18n::tr("ending…"), sub_text),
         SessionState::Exited => (i18n::tr("exited"), sub_text),
     };
     let name_color = if state == SessionState::Exited {
@@ -787,7 +773,7 @@ fn render_session_row(
         key: key.clone(),
         session: name.to_owned(),
     };
-    let row = Hoverable::new(mouse_states.row.clone(), move |hover| {
+    Hoverable::new(mouse_states.row.clone(), move |hover| {
         let row = Flex::row()
             .with_cross_axis_alignment(CrossAxisAlignment::Center)
             .with_spacing(6.)
@@ -822,26 +808,53 @@ fn render_session_row(
     })
     .on_click(move |ctx, _, _| ctx.dispatch_typed_action(attach.clone()))
     .with_cursor(Cursor::PointingHand)
-    .finish();
+    .finish()
+}
 
-    let mut line = Flex::row()
-        .with_main_axis_size(MainAxisSize::Max)
-        .with_cross_axis_alignment(CrossAxisAlignment::Center)
-        .with_spacing(2.)
-        .with_child(Shrinkable::new(1., row).finish());
-    if matches!(state, SessionState::Running | SessionState::RunningProgram) {
-        line.add_child(icon_button(
-            WarpIcon::X,
-            i18n::tr("End session"),
-            mouse_states.end.clone(),
-            RemoteHostsPanelAction::EndSession {
-                key: key.clone(),
-                session: name.to_owned(),
-            },
-            appearance,
-        ));
-    }
-    line.finish()
+/// The heading of a host's session list, which folds and unfolds it.
+fn render_sessions_heading(
+    key: &HostKey,
+    count: usize,
+    is_folded: bool,
+    mouse_state: MouseStateHandle,
+    appearance: &Appearance,
+) -> Box<dyn Element> {
+    let theme = appearance.theme();
+    let sub_text = sub_text_color(appearance);
+    let font = appearance.ui_font_family();
+    let label = i18n::tr!("Sessions ({count}, click one to attach)", count = count);
+    let chevron = if is_folded {
+        WarpIcon::ChevronRight
+    } else {
+        WarpIcon::ChevronDown
+    };
+    let toggle = RemoteHostsPanelAction::ToggleSessions(key.clone());
+    Hoverable::new(mouse_state, move |hover| {
+        let row = Flex::row()
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_spacing(4.)
+            .with_child(
+                ConstrainedBox::new(chevron.to_warpui_icon(sub_text.into()).finish())
+                    .with_width(12.)
+                    .with_height(12.)
+                    .finish(),
+            )
+            .with_child(
+                Text::new_inline(label.clone(), font, 11.)
+                    .with_color(sub_text)
+                    .finish(),
+            );
+        let mut container = Container::new(row.finish())
+            .with_padding(Padding::uniform(2.))
+            .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)));
+        if hover.is_hovered() {
+            container = container.with_background(internal_colors::fg_overlay_2(theme));
+        }
+        container.finish()
+    })
+    .on_click(move |ctx, _, _| ctx.dispatch_typed_action(toggle.clone()))
+    .with_cursor(Cursor::PointingHand)
+    .finish()
 }
 
 fn icon_button(
