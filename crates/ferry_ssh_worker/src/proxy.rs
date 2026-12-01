@@ -3,9 +3,6 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -13,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 
-use crate::daemon::{ensure_run_dir, run_dir, socket_path};
+use crate::daemon::{ensure_run_dir, run_dir};
+use crate::ipc::{self, Stream};
 use crate::protocol::{
     is_older_version, write_frame, ClientMessage, DaemonInfo, Hello, Request, ServerMessage,
     PROTOCOL_VERSION,
@@ -27,18 +25,16 @@ pub fn run() -> Result<()> {
     relay(stream)
 }
 
-/// Connects to the daemon's socket without starting it. Used to list sessions.
-pub fn connect_existing() -> Result<Option<UnixStream>> {
-    let socket = socket_path(&run_dir()?);
-    Ok(UnixStream::connect(socket).ok())
+/// Connects to the daemon without starting it. Used to list sessions.
+pub fn connect_existing() -> Result<Option<Stream>> {
+    Ok(ipc::connect(&run_dir()?).ok())
 }
 
-pub fn connect_or_start_daemon() -> Result<UnixStream> {
+pub fn connect_or_start_daemon() -> Result<Stream> {
     let run_dir = run_dir()?;
     ensure_run_dir(&run_dir)?;
-    let socket = socket_path(&run_dir);
-    if let Ok(stream) = UnixStream::connect(&socket) {
-        if !replace_outdated_daemon(&socket) {
+    if let Ok(stream) = ipc::connect(&run_dir) {
+        if !replace_outdated_daemon(&run_dir) {
             return Ok(stream);
         }
     }
@@ -49,17 +45,15 @@ pub fn connect_or_start_daemon() -> Result<UnixStream> {
         .truncate(false)
         .write(true)
         .open(run_dir.join("daemon.lock"))?;
-    // SAFETY: flock on a descriptor we own; released when `lock` is dropped.
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
-        return Err(io::Error::last_os_error()).context("could not lock the daemon");
-    }
-    if let Ok(stream) = UnixStream::connect(&socket) {
+    // Released when `lock` is dropped.
+    lock.lock().context("could not lock the daemon")?;
+    if let Ok(stream) = ipc::connect(&run_dir) {
         return Ok(stream);
     }
     start_daemon(&run_dir)?;
     let deadline = Instant::now() + DAEMON_START_TIMEOUT;
     loop {
-        match UnixStream::connect(&socket) {
+        match ipc::connect(&run_dir) {
             Ok(stream) => return Ok(stream),
             Err(error) if Instant::now() >= deadline => {
                 return Err(error).context("the daemon did not start; see daemon.log")
@@ -69,37 +63,55 @@ pub fn connect_or_start_daemon() -> Result<UnixStream> {
     }
 }
 
-/// Stops the daemon behind `socket` if it runs an older version than this program and has no
+/// Stops the daemon in `run_dir` if it runs an older version than this program and has no
 /// running sessions, so that a current one is started in its place. Returns whether it was
 /// stopped. A daemon with running sessions is left alone: they would end with it.
-fn replace_outdated_daemon(socket: &Path) -> bool {
+fn replace_outdated_daemon(run_dir: &Path) -> bool {
     let ours = env!("CARGO_PKG_VERSION");
-    let (running, pid) = match daemon_info(socket) {
+    let (running, pid) = match daemon_info(run_dir) {
         Some(info) if !is_older_version(&info.version, ours) => return false,
         Some(info) => (info.running_sessions, Some(info.pid)),
         // Daemons from before the Info request close the connection instead.
-        None => match running_sessions(socket) {
-            Some(running) => (running, peer_pid(socket)),
+        None => match running_sessions(run_dir) {
+            Some(running) => (running, peer_pid(run_dir)),
             None => return false,
         },
     };
     let Some(pid) = pid.filter(|_| running == 0) else {
         return false;
     };
+    stop_process(pid);
+    let deadline = Instant::now() + DAEMON_START_TIMEOUT;
+    while Instant::now() < deadline && ipc::is_listening(run_dir) {
+        thread::sleep(Duration::from_millis(50));
+    }
+    ipc::remove(run_dir);
+    true
+}
+
+#[cfg(unix)]
+fn stop_process(pid: u32) {
     // SAFETY: kill only sends a signal.
     unsafe {
         libc::kill(pid as libc::pid_t, libc::SIGTERM);
     }
-    let deadline = Instant::now() + DAEMON_START_TIMEOUT;
-    while Instant::now() < deadline && UnixStream::connect(socket).is_ok() {
-        thread::sleep(Duration::from_millis(50));
-    }
-    let _ = std::fs::remove_file(socket);
-    true
 }
 
-fn ask(socket: &Path, request: Request) -> Option<ServerMessage> {
-    let mut stream = UnixStream::connect(socket).ok()?;
+#[cfg(windows)]
+fn stop_process(pid: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    // SAFETY: opens, ends and closes the process; the handle is closed once.
+    unsafe {
+        if let Ok(process) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+            let _ = TerminateProcess(process, 0);
+            let _ = CloseHandle(process);
+        }
+    }
+}
+
+fn ask(run_dir: &Path, request: Request) -> Option<ServerMessage> {
+    let mut stream = ipc::connect(run_dir).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     let hello = ClientMessage::Hello(Hello {
         version: PROTOCOL_VERSION,
@@ -109,15 +121,15 @@ fn ask(socket: &Path, request: Request) -> Option<ServerMessage> {
     ServerMessage::read_from(&mut stream).ok()
 }
 
-fn daemon_info(socket: &Path) -> Option<DaemonInfo> {
-    match ask(socket, Request::Info)? {
+fn daemon_info(run_dir: &Path) -> Option<DaemonInfo> {
+    match ask(run_dir, Request::Info)? {
         ServerMessage::Info(info) => Some(info),
         _ => None,
     }
 }
 
-fn running_sessions(socket: &Path) -> Option<usize> {
-    match ask(socket, Request::List)? {
+fn running_sessions(run_dir: &Path) -> Option<usize> {
+    match ask(run_dir, Request::List)? {
         ServerMessage::Sessions(sessions) => {
             Some(sessions.iter().filter(|session| !session.exited).count())
         }
@@ -125,9 +137,12 @@ fn running_sessions(socket: &Path) -> Option<usize> {
     }
 }
 
-/// The process id of the daemon listening on `socket`, from the connection's peer.
-fn peer_pid(socket: &Path) -> Option<u32> {
-    let stream = UnixStream::connect(socket).ok()?;
+/// The process id of the daemon listening in `run_dir`, from the connection's peer. Only old
+/// Unix daemons need it: newer ones report their process id.
+#[cfg(unix)]
+fn peer_pid(run_dir: &Path) -> Option<u32> {
+    use std::os::fd::AsRawFd as _;
+    let stream = ipc::connect(run_dir).ok()?;
     let fd = stream.as_raw_fd();
     #[cfg(target_os = "linux")]
     {
@@ -168,6 +183,11 @@ fn peer_pid(socket: &Path) -> Option<u32> {
     }
 }
 
+#[cfg(windows)]
+fn peer_pid(_run_dir: &Path) -> Option<u32> {
+    None
+}
+
 fn start_daemon(run_dir: &Path) -> Result<()> {
     let exe = std::env::current_exe().context("could not find this program")?;
     let log = OpenOptions::new()
@@ -180,6 +200,13 @@ fn start_daemon(run_dir: &Path) -> Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(log));
+    detach(&mut command)
+}
+
+/// Starts the daemon apart from the SSH connection, so that it keeps running when that ends.
+#[cfg(unix)]
+fn detach(command: &mut Command) -> Result<()> {
+    use std::os::unix::process::CommandExt as _;
     // SAFETY: setsid is async-signal-safe. A session of its own keeps the daemon running when
     // the SSH connection that started it ends.
     unsafe {
@@ -194,17 +221,38 @@ fn start_daemon(run_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Copies stdin to the socket and the socket to stdout until either side ends.
-fn relay(stream: UnixStream) -> Result<()> {
+/// Starts the daemon apart from the SSH connection, so that it keeps running when that ends.
+/// The Windows OpenSSH server ends the processes of a connection, which it keeps in a job
+/// object, when the connection ends; the daemon leaves that job. Where the job does not allow
+/// that, the daemon still starts but ends with the connection.
+#[cfg(windows)]
+fn detach(command: &mut Command) -> Result<()> {
+    use std::os::windows::process::CommandExt as _;
+
+    use windows::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, DETACHED_PROCESS};
+    // Not a new process group: that would turn off Ctrl-C for the daemon and, inherited, for
+    // the sessions' programs.
+    let flags = DETACHED_PROCESS.0;
+    command.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB.0);
+    if command.spawn().is_ok() {
+        return Ok(());
+    }
+    command.creation_flags(flags);
+    command.spawn().context("could not start the daemon")?;
+    Ok(())
+}
+
+/// Copies stdin to the daemon and the daemon to stdout until either side ends.
+fn relay(stream: Stream) -> Result<()> {
     let mut to_daemon = stream.try_clone()?;
     let shutdown = stream.try_clone()?;
+    let mut stdin = raw_stdio(StdioHandle::Input)?;
     thread::spawn(move || {
-        let mut stdin = io::stdin().lock();
         let _ = io::copy(&mut stdin, &mut to_daemon);
         let _ = shutdown.shutdown(std::net::Shutdown::Both);
     });
     let mut from_daemon = stream;
-    let mut stdout = File::from(io::stdout().as_fd_owned()?);
+    let mut stdout = raw_stdio(StdioHandle::Output)?;
     let mut buffer = vec![0u8; 64 << 10];
     loop {
         let n = match from_daemon.read(&mut buffer) {
@@ -220,14 +268,30 @@ fn relay(stream: UnixStream) -> Result<()> {
     Ok(())
 }
 
-trait StdoutFd {
-    fn as_fd_owned(&self) -> io::Result<std::os::fd::OwnedFd>;
+enum StdioHandle {
+    Input,
+    Output,
 }
 
-impl StdoutFd for io::Stdout {
-    /// An unbuffered handle to stdout, so relayed bytes go out at once.
-    fn as_fd_owned(&self) -> io::Result<std::os::fd::OwnedFd> {
+/// Stdin or stdout as a plain file: unbuffered, so relayed bytes go out at once, and passing
+/// bytes through unchanged (Rust's own stdio would translate text on a Windows console).
+fn raw_stdio(which: StdioHandle) -> io::Result<File> {
+    #[cfg(unix)]
+    {
         use std::os::fd::AsFd as _;
-        self.as_fd().try_clone_to_owned()
+        let owned = match which {
+            StdioHandle::Input => io::stdin().as_fd().try_clone_to_owned()?,
+            StdioHandle::Output => io::stdout().as_fd().try_clone_to_owned()?,
+        };
+        Ok(File::from(owned))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsHandle as _;
+        let owned = match which {
+            StdioHandle::Input => io::stdin().as_handle().try_clone_to_owned()?,
+            StdioHandle::Output => io::stdout().as_handle().try_clone_to_owned()?,
+        };
+        Ok(File::from(owned))
     }
 }

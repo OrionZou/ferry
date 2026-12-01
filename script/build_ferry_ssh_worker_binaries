@@ -3,11 +3,19 @@
 # Builds ferry-ssh-worker for every platform this machine can build it for, so that Ferry
 # can install it on remote hosts of other platforms. The binaries are written to
 # OUT_DIR/<platform>/ferry-ssh-worker, with <platform> one of linux-x86_64, linux-aarch64,
-# darwin-arm64 and darwin-x86_64 (the names `ferry-ssh-worker` looks for).
+# darwin-arm64 and darwin-x86_64 (the names `ferry-ssh-worker` looks for, with
+# windows-x86_64 and windows-aarch64).
 #
 # Linux binaries are static (musl), so they run on any distribution, and are linked with
 # the rust-lld that ships with Rust, so no cross toolchain is needed. macOS binaries can
 # only be built on macOS. Needed Rust targets are added with rustup when missing.
+#
+# The Windows worker (windows-x86_64/ferry-ssh-worker.exe) is built on Windows, with the C
+# runtime linked in so that it runs on hosts without the Visual C++ runtime:
+#   set RUSTFLAGS=-C target-feature=+crt-static
+#   cargo build -p ferry_ssh_worker --release --target x86_64-pc-windows-msvc
+# Put it in OUT_DIR/windows-x86_64/ next to the others, so that packages built from OUT_DIR
+# can install the worker on Windows hosts too.
 #
 # Usage:
 #   script/build_ferry_ssh_worker_binaries OUT_DIR
