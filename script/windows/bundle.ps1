@@ -158,8 +158,14 @@ if (-Not $SKIP_BUILD_BINARY) {
     # script/build_ferry_ssh_worker_binaries on Linux and macOS).
     if ("$CHANNEL" -eq 'oss') {
         Write-Output 'Building ferry-ssh-worker'
+        # With the C runtime linked in, so that the copy Ferry installs on other Windows hosts
+        # runs there without the Visual C++ runtime. (RUSTFLAGS replaces the workspace's
+        # build.rustflags, whose symbol mangling setting is kept.)
+        $env:RUSTFLAGS = '-C target-feature=+crt-static -C symbol-mangling-version=v0'
         cargo build -p ferry_ssh_worker --profile "$CARGO_PROFILE" --target $PLATFORM_TARGET
-        if (-Not $?) {
+        $WORKER_BUILT = $?
+        Remove-Item Env:RUSTFLAGS
+        if (-Not $WORKER_BUILT) {
             Write-Error 'Failed to build ferry-ssh-worker'
             exit 1
         }

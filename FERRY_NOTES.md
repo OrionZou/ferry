@@ -24,6 +24,7 @@ Ferry（渡）是从 Warp 精简出来的自用终端：删掉了 AI，账号和
 | 快捷命令 | 用短命令代替长命令，按主机区分，配置在 `~/.ferry/quick_commands.toml` | `cdd6e3a5` |
 | 细节 | 远程会话的连接状态灯；注册邮箱已存在时给出提示 | `f14b7f53` `3240f48a` |
 | Windows | Windows 能重新编译；安装包换成 Ferry 品牌并有中文界面；worker 客户端支持 Windows | `0f75fb58` `19192cc3` `e7dec6d7` `6322dcb3` 等 |
+| Windows 远程主机 | ferry-ssh-worker 0.4.0：Windows 也能当被连接的远程主机（ConPTY 会话、断线续传、自动安装），见 3、4.5 节 | 本次提交 |
 
 发布（都是私有仓库里的 prerelease）：
 - `v0.1.0-cdd6e3a5`：Linux `.deb` / AppImage，macOS arm64 `.dmg`
@@ -58,20 +59,26 @@ Cargo 内部的渠道名仍然叫 `Oss`。界面上提到 Warp 自家服务（Wa
 - **目标**：像 mosh 一样在弱网下不断线，像 zellij 一样会话一直留在远程，但显示用的是 Ferry 自己的终端（blocks），而不是另一套 TUI。它是一个独立的命令行程序，Warp 或普通终端也能直接用 `ferry-ssh-worker host session` 连接。
 - **结构**：
   - 客户端通过 `ssh` 连到远程，在远程运行 `ferry-ssh-worker proxy`。
-  - proxy 连接每个用户各自的守护进程，套接字在 `~/.ferry-ssh-worker/run-v1/daemon.sock`。
+  - proxy 连接每个用户各自的守护进程，地址在 `~/.ferry-ssh-worker/run-v3/`：Unix 上是套接字 `daemon.sock`；Windows 上是只监听本机的 TCP 端口，端口号和随机密钥写在 `daemon.port`，连接时先发密钥，守护进程回一个字节确认（`ipc.rs`）。
   - 守护进程持有 PTY，所以 ssh 断了 shell 也不会退出。
 - **断线续传**：按字节偏移续传输出，客户端会重发对方还没确认收到的输入。重新连接时，用 `history --before-attach` 补上之前的输出。
 - **会话管理**：
   - `--list --json --batch` 列出会话；`--kill` 结束会话；`--install` 在远程没有 worker 时自动安装。
-  - 安装包里的 `ferry-ssh-worker-binaries/<platform>/` 带有 Linux x86_64/aarch64（静态 musl）和 macOS arm64/x86_64 四个平台的 worker。
-  - macOS 版只能在 Mac 上编译，打 Linux 或 Windows 包时通过 `FERRY_SSH_WORKER_EXTRA_BINARIES` 传入。
+  - 安装包里的 `ferry-ssh-worker-binaries/<platform>/` 带有 Linux x86_64/aarch64（静态 musl）、macOS arm64/x86_64 和 Windows x86_64（`windows-x86_64/ferry-ssh-worker.exe`，静态链接 C 运行库）的 worker。
+  - macOS 版只能在 Mac 上编译，Windows 版只能在 Windows 上编译；打其他平台的包时通过 `FERRY_SSH_WORKER_EXTRA_BINARIES` 传入。
 - **断开连接**：按 `Ctrl-^` 再按 `.`。
 - **Windows 客户端**（`terminal.rs` 的 `win` 模块）：
   - 原始模式用 `ENABLE_VIRTUAL_TERMINAL_INPUT/PROCESSING`。
   - 输出用 `WriteConsoleW`，不完整的 UTF-8 字节先缓存下来，凑齐再写。
   - 输入用 `ReadConsoleW` 转成 UTF-8，跨两次读取的代理对要拼接起来。
   - 窗口大小靠轮询获得。
-  - Windows 上没有守护进程和 proxy，只有客户端。
+- **Windows 远程主机**（0.4.0 起）：
+  - 检查主机时先用 `sh` 的脚本；没有输出且 ssh 不是以 255 退出时，再用 `powershell -EncodedCommand` 跑一份 Windows 版检查，报告 `os=Windows`、`arch=AMD64`、sshd 的默认 shell（`HKLM\SOFTWARE\OpenSSH\DefaultShell`，默认 `cmd.exe`）。
+  - 在远程执行的命令按 sshd 的 shell 拼写（`remote::worker_command`）：cmd 写成 `"路径" proxy`（sshd 自己会包成 `cmd.exe /c "…"`，不要再加一层引号）；PowerShell 写成 `& '路径' proxy`。
+  - 会话用 ConPTY（`pty_windows.rs`）；shell 是 `$FERRY_SSH_WORKER_SHELL`、PATH 里的 `pwsh.exe` 或 Windows PowerShell。每个会话的进程放在一个作业对象里：结束会话就结束整个作业，作业里还有别的进程就算"运行中"。
+  - 守护进程用 `CREATE_BREAKAWAY_FROM_JOB` 脱离 sshd 的作业，否则连接一断就被杀掉（orion-win11 上 sshd 的作业允许脱离）。
+  - 守护进程启动时调用 `SetConsoleCtrlHandler(NULL, FALSE)`：sshd 启动的命令处在新的进程组里，Ctrl-C 被关闭，并会一路继承给会话里的程序。不调用的话，在会话里按 Ctrl-C 停不下程序（已实测）。
+  - Ferry 连接 Windows 会话时不做 Ferry 的 shell 集成（没有命令块），因为上游 Warp 的 PowerShell 子 shell 集成还是 `todo!()`（`bootstrap.rs`，PLAT-750），直接用会崩溃。
 
 ---
 
@@ -136,14 +143,22 @@ Cargo 内部的渠道名仍然叫 `Oss`。界面上提到 Warp 自家服务（Wa
 
 所以 `ferry_ssh_worker::remote::run_to_completion` 在 Windows 上把 stdout 重定向到临时文件，结束后读回来再删掉。远程主机面板的"检查"和"结束会话"都依赖这个函数。以后新增一次性调用 ssh 的地方，也要用它。
 
-### 4.5 Mac 编译机（macmini-m6）
+### 4.5 Windows 当远程主机的坑
+
+- **PowerShell 会自己读重定向的 stdin。** 用 `[Console]::OpenStandardInput()` 读二进制时，读到 135168 字节后就卡住（同样的数据用 Git 的 `cat.exe` 能完整收到）。所以 Windows 上安装 worker 时，发送的是 76 字符一行的 base64，PowerShell 通过 `$input` 读进来再解码。
+- **系统的 ConPTY 会改写输出。** 它会把 shell 的输出重新绘制，未知的 DCS/OSC 序列虽然能透传，但会排到周围文字之前；`PSEUDOCONSOLE_PASSTHROUGH_MODE`（0x8）在这台 Win11 上没有效果。影响：`history` 的起止标记失去作用，多次重连同一个 Windows 会话时，之前的输出可能重复显示。
+- **Ctrl-C 会清空控制台的输入缓冲区。** 测试里按 Ctrl-C 后要等提示符出来再输入，否则输入会丢。
+- **同版本的 worker 不会自动更新。** 测试新代码时，要先停掉远程的守护进程、删掉 `~/.ferry-ssh-worker/bin/ferry-ssh-worker.exe` 再安装。运行中的 exe 不能覆盖，但可以改名，安装脚本就是先把旧的改名为 `.old`。
+- **Unix 套接字路径不能太长**（`SUN_LEN`），用假 HOME 测试时要用短路径。
+
+### 4.6 Mac 编译机（macmini-m6）
 
 - 仓库在 `/Volumes/ssd-mac-os/repos/warp`，环境变量在 `/Volumes/ssd-mac-os/repos/warp-env.sh`，Rust 装在这块 SSD 上。
 - 用 `git push mac` 同步代码。
 - 打包用 `script/macos/bundle --channel oss --adhoc`。安装包没有公证，第一次打开要右键 →「打开」。
 - 不要用 AppleScript / System Events。
 
-### 4.6 Supabase 与网络
+### 4.7 Supabase 与网络
 
 - 项目是 `warp-slim`（ref `wlfkskwxqdxycbqtrrny`）。同一组织下的另一个项目属于用户本人，不要碰。
 - 在后端仓库根目录运行 `npx supabase ... --remote`，否则会连到本地的 Docker。
@@ -152,14 +167,14 @@ Cargo 内部的渠道名仍然叫 `Oss`。界面上提到 Warp 自家服务（Wa
 - Supabase 的 token 不能发给 warp-server。
 - 本机代理偶尔返回 `CONNECT tunnel failed, response 503`，GitHub 和 Supabase 都会遇到。重试即可，不是服务端的问题。
 
-### 4.7 测试方法
+### 4.8 测试方法
 
 - **端到端测试要真的跑一遍**：会话共享用 `session_relay/examples/e2e.rs` 和两个真实的 app 实例测试；worker 在 Linux 和 Mac 之间互连，还从 Windows 连到 Linux 测试了一整套流程（连接、中文、cwd、终端尺寸、断开、列表、带历史重连、退出、结束会话）。
 - 解析 ConPTY 的输出前，先去掉 CSI/OSC 转义序列和 `\r`。
 - **转发 SSH agent**：Windows 自带的 ssh 不能使用转发过来的 agent。测试时，可以在 Linux 上临时启动一个只监听 127.0.0.1、只认一把临时密钥的 sshd，再用 `ssh -R` 反向隧道让 Windows 连回来。测完关掉并删除这把密钥，系统的 sshd 和 `authorized_keys` 都不要动。
 - 测试会话起专门的名字（如 `wintest*`），不要碰用户自己的会话。
 
-### 4.8 协作约定
+### 4.9 协作约定
 
 - **SSH 主机密钥**：不替用户自动信任，由用户自己确认。
 - **sudo**：只通过临时的 `SUDO_ASKPASS` 脚本使用，用完立即删除，也不显示密码。
@@ -177,6 +192,11 @@ Cargo 内部的渠道名仍然叫 `Oss`。界面上提到 Warp 自家服务（Wa
   - 用正式版配置编译时，`warpui_core` 有几处未使用代码的警告；安装脚本里有两个 Inno Setup 的"已过时"提示。
   - 安装包没有签名，会弹 SmartScreen 提示。
   - 静默安装结束时会在后台启动一次 Ferry，因为 `[Run]` 没有 `skipifsilent`。这与上游 Warp 的行为一致，作用是更新后自动重启。
+- **Windows 远程主机**：
+  - 没有 Ferry 的命令块（需要先实现 PowerShell 子 shell 的 shell 集成）。
+  - 多次重连同一会话时，之前的输出可能重复显示（见 4.5）。
+  - 只验证了 Linux 连 Windows；Mac 连 Windows、Windows 连 Windows 用的是同一套代码，但还没有实测。
+  - ARM64 版 Windows worker 还没有编译。
 - **远程主机**：
   - 从面板结束会话后，对应标签页底部会留下重叠的文字。
   - dgx-spark 上的 `test` 会话还在用旧版守护进程。

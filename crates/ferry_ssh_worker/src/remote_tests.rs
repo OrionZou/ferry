@@ -94,3 +94,54 @@ fn probe_script_has_no_single_quotes() {
     assert!(!probe_script().contains('\''));
     assert_eq!(quote("/a b/it's"), r"'/a b/it'\''s'");
 }
+
+#[test]
+fn reads_a_windows_probe() {
+    let stdout = format!(
+        "FSW-PROBE\r\nos=Windows\r\narch=AMD64\r\nhome=C:\\Users\\me\r\nshell=cmd.exe\r\nhostname=PC\r\n\
+         candidate={PROTOCOL_VERSION} 0.4.0|C:\\Users\\me\\.ferry-ssh-worker\\bin\\ferry-ssh-worker.exe\r\n\
+         FSW-SESSIONS\r\n[]\r\n\r\nFSW-END\r\n"
+    );
+    let info = parse_probe(&stdout).unwrap();
+    assert!(info.is_windows());
+    assert_eq!(info.command_shell(), CommandShell::Cmd);
+    assert_eq!(
+        info.worker.as_deref(),
+        Some(r"C:\Users\me\.ferry-ssh-worker\bin\ferry-ssh-worker.exe")
+    );
+    assert_eq!(info.can_install, cfg!(all(windows, target_arch = "x86_64")));
+}
+
+#[test]
+fn windows_platform_keys() {
+    assert_eq!(
+        platform_key(WINDOWS, "AMD64").as_deref(),
+        Some("windows-x86_64")
+    );
+    assert_eq!(
+        platform_key(WINDOWS, "ARM64").as_deref(),
+        Some("windows-aarch64")
+    );
+    assert_eq!(binary_name(WINDOWS), "ferry-ssh-worker.exe");
+    assert_eq!(binary_name("Linux"), "ferry-ssh-worker");
+}
+
+#[test]
+fn worker_commands_for_each_remote_shell() {
+    assert_eq!(
+        worker_command(CommandShell::Posix, "/home/me/w", &["kill", "a b"]),
+        "'/home/me/w' kill 'a b'"
+    );
+    assert_eq!(
+        worker_command(CommandShell::Cmd, r"C:\Users\me\w.exe", &["proxy"]),
+        r#""C:\Users\me\w.exe" proxy"#
+    );
+    assert_eq!(
+        worker_command(
+            CommandShell::PowerShell,
+            r"C:\Users\o'n\w.exe",
+            &["kill", "工作"]
+        ),
+        r"& 'C:\Users\o''n\w.exe' kill 工作"
+    );
+}

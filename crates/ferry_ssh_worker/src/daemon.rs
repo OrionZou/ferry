@@ -1,15 +1,13 @@
 //! The long-lived process on the remote host that owns the sessions' shells.
 //!
-//! It listens on a Unix socket in `~/.ferry-ssh-worker/run-v<protocol>/`. Each SSH
+//! It listens in `~/.ferry-ssh-worker/run-v<protocol>/` (see [`crate::ipc`]). Each SSH
 //! connection runs `ferry-ssh-worker proxy`, which starts the daemon if needed and relays the
 //! SSH channel to that socket. The daemon outlives the connections; it exits a while after
 //! its last session has ended and nobody is connected.
 
 use std::collections::HashMap;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::PermissionsExt as _;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
@@ -19,6 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
 
+use crate::ipc::{self, Stream};
 use crate::output_log::OutputLog;
 use crate::protocol::{
     write_frame, AttachRequest, Attached, ClientMessage, DaemonInfo, Request, ServerMessage,
@@ -44,21 +43,28 @@ const HANGUP_GRACE: Duration = Duration::from_secs(3);
 
 /// Where the daemon of this protocol version keeps its socket, lock and log.
 pub fn run_dir() -> Result<PathBuf> {
-    let home = std::env::var_os("HOME").context("HOME is not set")?;
-    Ok(PathBuf::from(home)
+    Ok(home_dir()?
         .join(".ferry-ssh-worker")
         .join(format!("run-v{PROTOCOL_VERSION}")))
 }
 
-pub fn socket_path(run_dir: &Path) -> PathBuf {
-    run_dir.join("daemon.sock")
+/// The user's home directory: `$HOME`, or `%USERPROFILE%` on Windows.
+pub fn home_dir() -> Result<PathBuf> {
+    let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(variable)
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .with_context(|| format!("{variable} is not set"))
 }
 
-/// Creates the run directory, readable only by the user.
+/// Creates the run directory, readable only by the user. On Windows the user's profile
+/// directory, where it is, is already.
 pub fn ensure_run_dir(run_dir: &Path) -> Result<()> {
     fs::create_dir_all(run_dir)
         .with_context(|| format!("could not create {}", run_dir.display()))?;
+    #[cfg(unix)]
     for dir in [run_dir.parent(), Some(run_dir)].into_iter().flatten() {
+        use std::os::unix::fs::PermissionsExt as _;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
@@ -67,8 +73,7 @@ pub fn ensure_run_dir(run_dir: &Path) -> Result<()> {
 struct Session {
     name: String,
     shell: String,
-    shell_pid: u32,
-    master: File,
+    terminal: pty::Terminal,
     created: SystemTime,
     state: Mutex<SessionState>,
 }
@@ -106,13 +111,18 @@ struct Daemon {
 
 /// Runs the daemon in the foreground until it has been idle long enough.
 pub fn run() -> Result<()> {
+    #[cfg(windows)]
+    {
+        // The Windows OpenSSH server starts commands in a process group of their own, which
+        // turns off Ctrl-C for them and everything they start. Turned on again here, the
+        // sessions' shells inherit it, so Ctrl-C typed in a session stops its program.
+        // SAFETY: only changes how this process treats Ctrl-C.
+        let _ = unsafe { windows::Win32::System::Console::SetConsoleCtrlHandler(None, false) };
+    }
     let run_dir = run_dir()?;
     ensure_run_dir(&run_dir)?;
-    let socket = socket_path(&run_dir);
-    let _ = fs::remove_file(&socket);
-    let listener = UnixListener::bind(&socket)
-        .with_context(|| format!("could not bind {}", socket.display()))?;
-    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
+    let listener = ipc::Listener::bind(&run_dir)
+        .with_context(|| format!("could not listen in {}", run_dir.display()))?;
     log(&format!("daemon {} listening", std::process::id()));
 
     let daemon = Arc::new(Daemon {
@@ -124,15 +134,19 @@ pub fn run() -> Result<()> {
 
     {
         let daemon = daemon.clone();
-        let socket = socket.clone();
-        thread::spawn(move || exit_when_idle(&daemon, &socket));
+        let run_dir = run_dir.clone();
+        thread::spawn(move || exit_when_idle(&daemon, &run_dir));
     }
 
-    for stream in listener.incoming() {
-        match stream {
-            Ok(stream) => {
+    loop {
+        match listener.accept() {
+            Ok(mut stream) => {
                 let daemon = daemon.clone();
                 thread::spawn(move || {
+                    if let Err(error) = ipc::authenticate(&mut stream) {
+                        log(&format!("connection refused: {error}"));
+                        return;
+                    }
                     daemon.connections.fetch_add(1, Ordering::SeqCst);
                     if let Err(error) = serve_connection(&daemon, stream) {
                         log(&format!("connection ended: {error:#}"));
@@ -140,13 +154,15 @@ pub fn run() -> Result<()> {
                     daemon.connections.fetch_sub(1, Ordering::SeqCst);
                 });
             }
-            Err(error) => log(&format!("accept failed: {error}")),
+            Err(error) => {
+                log(&format!("accept failed: {error}"));
+                thread::sleep(Duration::from_millis(100));
+            }
         }
     }
-    Ok(())
 }
 
-fn exit_when_idle(daemon: &Daemon, socket: &Path) {
+fn exit_when_idle(daemon: &Daemon, run_dir: &Path) {
     let mut idle_since = Instant::now();
     loop {
         thread::sleep(Duration::from_secs(5));
@@ -158,7 +174,7 @@ fn exit_when_idle(daemon: &Daemon, socket: &Path) {
             idle_since = Instant::now();
         } else if idle_since.elapsed() >= IDLE_EXIT_AFTER {
             log("idle, exiting");
-            let _ = fs::remove_file(socket);
+            ipc::remove(run_dir);
             std::process::exit(0);
         }
     }
@@ -180,7 +196,7 @@ fn unix_seconds(time: SystemTime) -> u64 {
         .unwrap_or_default()
 }
 
-fn serve_connection(daemon: &Arc<Daemon>, stream: UnixStream) -> Result<()> {
+fn serve_connection(daemon: &Arc<Daemon>, stream: Stream) -> Result<()> {
     let mut reader = stream.try_clone()?;
     let mut writer = stream;
     let hello = match ClientMessage::read_from(&mut reader)? {
@@ -279,7 +295,7 @@ fn list_sessions(daemon: &Daemon) -> Vec<SessionInfo> {
                     created_unix: unix_seconds(session.created),
                     last_output_unix: unix_seconds(state.last_output),
                     attached_clients: state.clients.len(),
-                    busy: pty::is_busy(&session.master, session.shell_pid),
+                    busy: session.terminal.is_busy(),
                     exited: false,
                     exit_code: None,
                     ended_unix: None,
@@ -323,14 +339,9 @@ fn kill_session(daemon: &Daemon, name: &str) -> Result<()> {
         anyhow::ensure!(has_ended, "there is no session named {name:?}");
         return Ok(());
     };
-    // The shell leads its own session, so its process group id is its pid.
-    let group = -(session.shell_pid as libc::pid_t);
     log(&format!("ending session {name:?}"));
-    for signal in [libc::SIGHUP, libc::SIGKILL] {
-        // SAFETY: kill only sends a signal.
-        unsafe {
-            libc::kill(group, signal);
-        }
+    for force in [false, true] {
+        session.terminal.hang_up(force);
         let deadline = Instant::now() + HANGUP_GRACE;
         while Instant::now() < deadline {
             let is_running = daemon
@@ -373,7 +384,7 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
         request.cwd.as_deref(),
     )
     .context("could not start the shell")?;
-    let reader = pty.master.try_clone()?;
+    let reader = pty.output;
     // A session started again under the name of an ended one carries on from its output.
     let mut log_start = OutputLog::new(OUTPUT_LOG_CAPACITY);
     {
@@ -400,8 +411,7 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
     let session = Arc::new(Session {
         name: request.session.clone(),
         shell: pty.shell,
-        shell_pid: pty.child.id(),
-        master: pty.master,
+        terminal: pty.terminal,
         created: SystemTime::now(),
         state: Mutex::new(SessionState {
             log: log_start,
@@ -414,15 +424,17 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
     sessions.insert(request.session.clone(), session.clone());
     log(&format!(
         "session {:?} started ({}, pid {})",
-        session.name, session.shell, session.shell_pid
+        session.name,
+        session.shell,
+        session.terminal.shell_pid()
     ));
 
     let pumped = session.clone();
     thread::spawn(move || pump_output(&pumped, reader));
     let daemon = daemon.clone();
     let waited = session.clone();
-    let child = pty.child;
-    thread::spawn(move || wait_for_exit(&daemon, &waited, child));
+    let process = pty.process;
+    thread::spawn(move || wait_for_exit(&daemon, &waited, process));
     Ok((session, true))
 }
 
@@ -449,7 +461,7 @@ fn pump_output(session: &Session, mut reader: File) {
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             // Linux reports EIO once the shell and everything it started have closed the
-            // terminal.
+            // terminal; Windows reports a broken pipe once the pseudo console is closed.
             Err(_) => break,
         }
     }
@@ -458,18 +470,11 @@ fn pump_output(session: &Session, mut reader: File) {
 /// Waits for the shell to exit, then ends the session: it is remembered with its output, and
 /// its clients are told. This does not wait for programs the shell left running in the
 /// background, which may keep the terminal open.
-fn wait_for_exit(daemon: &Daemon, session: &Arc<Session>, mut child: std::process::Child) {
-    let status = child.wait().ok();
-    let code = status
-        .and_then(|status| {
-            status.code().or_else(|| {
-                use std::os::unix::process::ExitStatusExt as _;
-                status.signal().map(|signal| 128 + signal)
-            })
-        })
-        .unwrap_or(-1);
+fn wait_for_exit(daemon: &Daemon, session: &Arc<Session>, process: pty::ShellProcess) {
+    let code = process.wait();
     // Let the last output arrive.
     thread::sleep(Duration::from_millis(200));
+    session.terminal.close();
     log(&format!("session {:?} ended with {code}", session.name));
     let log = {
         let mut state = session.state.lock().expect("session lock");
@@ -501,8 +506,8 @@ fn wait_for_exit(daemon: &Daemon, session: &Arc<Session>, mut child: std::proces
 fn serve_attach(
     daemon: &Arc<Daemon>,
     request: AttachRequest,
-    mut reader: UnixStream,
-    writer: UnixStream,
+    mut reader: Stream,
+    writer: Stream,
 ) -> Result<()> {
     let (session, created) = match session_for(daemon, &request) {
         Ok(found) => found,
@@ -530,7 +535,7 @@ fn serve_attach(
         let _ = writer.shutdown(std::net::Shutdown::Both);
     });
 
-    let busy = pty::is_busy(&session.master, session.shell_pid);
+    let busy = session.terminal.is_busy();
     {
         // Replaying and registering under one lock, so no output falls in between.
         let mut state = session.state.lock().expect("session lock");
@@ -568,10 +573,10 @@ fn serve_attach(
     // attached afresh is made to redraw by changing the size briefly.
     let is_fresh = request.resume_output_offset.is_none();
     if !created && is_fresh && busy && request.rows > 1 {
-        pty::resize(&session.master, request.cols, request.rows - 1);
+        session.terminal.resize(request.cols, request.rows - 1);
         thread::sleep(Duration::from_millis(30));
     }
-    pty::resize(&session.master, request.cols, request.rows);
+    session.terminal.resize(request.cols, request.rows);
 
     let result = read_client_input(&session, &request.client_id, &sender, &mut reader);
 
@@ -590,9 +595,8 @@ fn read_client_input(
     session: &Session,
     client_id: &str,
     sender: &Sender<ServerMessage>,
-    reader: &mut UnixStream,
+    reader: &mut Stream,
 ) -> Result<()> {
-    let mut master = &session.master;
     loop {
         let message = match ClientMessage::read_from(reader) {
             Ok(message) => message,
@@ -608,7 +612,7 @@ fn read_client_input(
                 // Input sent again after a reconnect starts before what was received.
                 let skip = received.saturating_sub(offset) as usize;
                 if skip < data.len() {
-                    master.write_all(&data[skip..])?;
+                    session.terminal.write_input(&data[skip..])?;
                 }
                 let received = received.max(offset + data.len() as u64);
                 session
@@ -620,8 +624,8 @@ fn read_client_input(
                 let _ = sender.send(ServerMessage::InputAck { received });
             }
             ClientMessage::Resize { cols, rows } => {
-                if pty::size(&session.master) != Some((cols, rows)) {
-                    pty::resize(&session.master, cols, rows);
+                if session.terminal.size() != Some((cols, rows)) {
+                    session.terminal.resize(cols, rows);
                 }
             }
             ClientMessage::Ping => {

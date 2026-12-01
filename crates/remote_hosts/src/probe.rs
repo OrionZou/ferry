@@ -7,13 +7,14 @@ use serde::Deserialize;
 /// What the worker reported about the host.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct WorkerListing {
-    /// `uname -s`, for example `Linux` or `Darwin`.
+    /// `uname -s`, for example `Linux` or `Darwin`, or `Windows`.
     #[serde(default)]
     pub os: String,
-    /// `uname -m`.
+    /// `uname -m`; on Windows `AMD64` or `ARM64`.
     #[serde(default)]
     pub arch: String,
-    /// The host's login shell, such as `/bin/zsh`.
+    /// The host's login shell, such as `/bin/zsh`; on Windows the shell its SSH server runs
+    /// commands with, such as `cmd.exe`.
     #[serde(default)]
     pub login_shell: String,
     /// What `hostname` says on the host.

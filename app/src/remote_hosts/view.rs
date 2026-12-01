@@ -233,10 +233,13 @@ impl RemoteHostsPanel {
         // program, so only a shell waiting at its prompt is set up.
         let existing = listing.session(session);
         let is_busy = existing.is_some_and(|session| session.busy);
+        // PowerShell cannot be set up as a subshell yet, so sessions on Windows hosts run as a
+        // plain terminal, with their earlier output replayed on attach.
         let remote_shell = if is_busy {
             None
         } else {
             ShellType::from_name(listing.shell_of(session))
+                .filter(|shell| *shell != ShellType::PowerShell)
         };
         // Earlier output replayed on attach would end up in the block that the setup hides, so
         // an existing session set up again shows it with a history command afterwards instead.

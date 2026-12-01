@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use anyhow::{bail, Context as _, Result};
+use base64::Engine as _;
 use serde::Serialize;
 
 use crate::protocol::{SessionInfo, PROTOCOL_VERSION};
@@ -13,6 +14,9 @@ use crate::terminal::text;
 
 /// Where the worker installs itself on remote hosts, relative to the home directory.
 pub const INSTALL_DIR: &str = ".ferry-ssh-worker/bin";
+
+/// What `os` is for a Windows host. Unix hosts report `uname -s`.
+pub const WINDOWS: &str = "Windows";
 
 const BEGIN: &str = "FSW-PROBE";
 const SESSIONS: &str = "FSW-SESSIONS";
@@ -30,11 +34,13 @@ pub struct SshTarget {
 /// What a check of the remote host found.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct RemoteInfo {
-    /// `uname -s`, such as `Linux` or `Darwin`.
+    /// `uname -s`, such as `Linux` or `Darwin`, or [`WINDOWS`].
     pub os: String,
-    /// `uname -m`, such as `x86_64` or `arm64`.
+    /// `uname -m`, such as `x86_64` or `arm64`; on Windows `AMD64` or `ARM64`.
     pub arch: String,
     pub home: String,
+    /// The login shell; on Windows the shell the SSH server runs commands with (`cmd.exe`
+    /// unless set otherwise).
     pub login_shell: String,
     /// What `hostname` says on the host, as shells there report it to the terminal.
     #[serde(default)]
@@ -54,6 +60,65 @@ pub struct RemoteInfo {
     pub installed_now: bool,
     /// The host's sessions, when a compatible worker was found.
     pub sessions: Vec<SessionInfo>,
+}
+
+/// The shell that the remote host's SSH server runs commands with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandShell {
+    /// sh, bash, zsh or fish.
+    Posix,
+    /// `cmd.exe`, the Windows OpenSSH server's default.
+    Cmd,
+    PowerShell,
+}
+
+impl RemoteInfo {
+    pub fn is_windows(&self) -> bool {
+        self.os == WINDOWS
+    }
+
+    pub fn command_shell(&self) -> CommandShell {
+        if !self.is_windows() {
+            return CommandShell::Posix;
+        }
+        let shell = self.login_shell.to_lowercase();
+        if shell.contains("powershell") || shell.contains("pwsh") {
+            CommandShell::PowerShell
+        } else {
+            CommandShell::Cmd
+        }
+    }
+
+    /// The remote command that runs the worker at `worker` with `args`.
+    pub fn worker_command(&self, worker: &str, args: &[&str]) -> String {
+        worker_command(self.command_shell(), worker, args)
+    }
+}
+
+/// The command that runs the worker at `worker` with `args` under `shell`.
+pub fn worker_command(shell: CommandShell, worker: &str, args: &[&str]) -> String {
+    let is_plain = |arg: &str| {
+        !arg.is_empty()
+            && arg
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    };
+    let args: Vec<String> = args
+        .iter()
+        .map(|arg| match shell {
+            _ if is_plain(arg) => (*arg).to_owned(),
+            CommandShell::Posix => quote(arg),
+            CommandShell::Cmd => format!("\"{}\"", arg.replace('"', "")),
+            CommandShell::PowerShell => format!("'{}'", arg.replace('\'', "''")),
+        })
+        .collect();
+    let args = args.join(" ");
+    match shell {
+        CommandShell::Posix => format!("{} {args}", quote(worker)),
+        // The Windows OpenSSH server runs it as `cmd.exe /c "<command>"`.
+        CommandShell::Cmd => format!("\"{worker}\" {args}"),
+        CommandShell::PowerShell => format!("& '{}' {args}", worker.replace('\'', "''")),
+    }
 }
 
 impl SshTarget {
@@ -91,6 +156,53 @@ echo {SESSIONS}
 if [ -n "$found" ]; then "$found" list 2>/dev/null; fi
 echo
 echo {END}"#
+    )
+}
+
+/// The check run on a Windows host under PowerShell, printing what [`probe_script`] does.
+fn windows_probe_script() -> String {
+    format!(
+        r#"$ErrorActionPreference = 'SilentlyContinue'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+'{BEGIN}'
+'os={WINDOWS}'
+$arch = $env:PROCESSOR_ARCHITEW6432
+if (-not $arch) {{ $arch = $env:PROCESSOR_ARCHITECTURE }}
+"arch=$arch"
+"home=$env:USERPROFILE"
+$shell = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell).DefaultShell
+if (-not $shell) {{ $shell = 'cmd.exe' }}
+"shell=$shell"
+"hostname=$([System.Net.Dns]::GetHostName())"
+$found = $null
+$candidates = @(
+  (Join-Path $env:USERPROFILE '.ferry-ssh-worker\bin\ferry-ssh-worker.exe'),
+  (Get-Command ferry-ssh-worker.exe -CommandType Application | Select-Object -First 1).Source,
+  (Join-Path $env:LOCALAPPDATA 'Programs\Ferry\ferry-ssh-worker.exe'),
+  (Join-Path $env:ProgramFiles 'Ferry\ferry-ssh-worker.exe')
+)
+foreach ($c in $candidates) {{
+  if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) {{
+    $v = ((& $c protocol-version) | Out-String).Trim()
+    "candidate=$v|$c"
+    if (-not $found -and $v -like '{PROTOCOL_VERSION} *') {{ $found = $c }}
+  }}
+}}
+'{SESSIONS}'
+if ($found) {{ & $found list }}
+''
+'{END}'
+"#
+    )
+}
+
+/// A command that runs the PowerShell `script` from cmd and PowerShell alike.
+fn powershell_command(script: &str) -> String {
+    let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    format!(
+        "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {}",
+        base64::engine::general_purpose::STANDARD.encode(utf16)
     )
 }
 
@@ -134,17 +246,26 @@ pub fn probe(target: &SshTarget, batch: bool) -> Result<RemoteInfo> {
     let output = run_to_completion(&mut target.command(&options, &single_quoted(&probe_script())))
         .with_context(|| format!("could not run {}", target.program))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
-    match parse_probe(&stdout) {
-        Some(info) => Ok(info),
-        None => {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let detail = stderr
-                .lines()
-                .rfind(|line| !line.trim().is_empty())
-                .unwrap_or("ssh ended without output");
-            bail!("{detail}")
+    if let Some(info) = parse_probe(&stdout) {
+        return Ok(info);
+    }
+    // Logged in, but without `sh`: perhaps a Windows host. `ssh` ends with 255 when it could
+    // not log in at all.
+    if output.status.code() != Some(255) {
+        let windows = run_to_completion(
+            &mut target.command(&options, &powershell_command(&windows_probe_script())),
+        )
+        .with_context(|| format!("could not run {}", target.program))?;
+        if let Some(info) = parse_probe(&String::from_utf8_lossy(&windows.stdout)) {
+            return Ok(info);
         }
     }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let detail = stderr
+        .lines()
+        .rfind(|line| !line.trim().is_empty())
+        .unwrap_or("ssh ended without output");
+    bail!("{detail}")
 }
 
 pub(crate) fn parse_probe(stdout: &str) -> Option<RemoteInfo> {
@@ -205,21 +326,31 @@ pub(crate) fn parse_probe(stdout: &str) -> Option<RemoteInfo> {
 /// resources): `ferry-ssh-worker-binaries/<platform>/ferry-ssh-worker`.
 pub const BINARIES_DIR: &str = "ferry-ssh-worker-binaries";
 
-/// The name of a platform in [`BINARIES_DIR`], such as `linux-x86_64` or `darwin-arm64`, for
-/// what `uname -s` and `uname -m` report.
+/// The name of a platform in [`BINARIES_DIR`], such as `linux-x86_64`, `darwin-arm64` or
+/// `windows-x86_64`, for what `uname -s` and `uname -m` report (or the Windows check does).
 pub fn platform_key(os: &str, arch: &str) -> Option<String> {
     let os = match os {
         "Linux" => "linux",
         "Darwin" => "darwin",
+        WINDOWS => "windows",
         _ => return None,
     };
-    let arch = match (os, arch) {
+    let arch = match (os, arch.to_ascii_lowercase().as_str()) {
         ("darwin", "arm64" | "aarch64") => "arm64",
-        ("linux", "arm64" | "aarch64") => "aarch64",
+        ("linux" | "windows", "arm64" | "aarch64") => "aarch64",
         (_, "x86_64" | "amd64") => "x86_64",
         _ => return None,
     };
     Some(format!("{os}-{arch}"))
+}
+
+/// The worker's file name on a host reporting `os`.
+pub fn binary_name(os: &str) -> &'static str {
+    if os == WINDOWS {
+        "ferry-ssh-worker.exe"
+    } else {
+        "ferry-ssh-worker"
+    }
 }
 
 /// A worker that runs on a host reporting `os` and `arch`: this program when the platform
@@ -244,7 +375,7 @@ pub(crate) fn find_binary(roots: &[PathBuf], os: &str, arch: &str) -> Option<Pat
     let key = platform_key(os, arch)?;
     roots
         .iter()
-        .map(|root| root.join(&key).join("ferry-ssh-worker"))
+        .map(|root| root.join(&key).join(binary_name(os)))
         .find(|path| path.is_file())
 }
 
@@ -253,9 +384,11 @@ pub fn platform_matches(os: &str, arch: &str) -> bool {
     let local_os = match std::env::consts::OS {
         "linux" => "Linux",
         "macos" => "Darwin",
+        "windows" => WINDOWS,
         other => other,
     };
-    let arch = match arch {
+    let arch = arch.to_ascii_lowercase();
+    let arch = match arch.as_str() {
         "arm64" => "aarch64",
         "amd64" => "x86_64",
         other => other,
@@ -291,15 +424,19 @@ fn install(target: &SshTarget, info: &RemoteInfo, batch: bool) -> Result<String>
         .context("no ferry-ssh-worker for the remote host's platform")?;
     let binary =
         std::fs::read(&exe).with_context(|| format!("could not read {}", exe.display()))?;
-    let script = format!(
-        r#"set -e; d="$HOME/{INSTALL_DIR}"; mkdir -p "$d"; chmod 700 "$HOME/.ferry-ssh-worker"; t="$d/.upload.$$"; cat > "$t"; chmod 755 "$t"; mv -f "$t" "$d/ferry-ssh-worker""#
-    );
+    let command = if info.is_windows() {
+        powershell_command(WINDOWS_INSTALL_SCRIPT)
+    } else {
+        single_quoted(&format!(
+            r#"set -e; d="$HOME/{INSTALL_DIR}"; mkdir -p "$d"; chmod 700 "$HOME/.ferry-ssh-worker"; t="$d/.upload.$$"; cat > "$t"; chmod 755 "$t"; mv -f "$t" "$d/ferry-ssh-worker""#
+        ))
+    };
     let mut options = vec!["-T"];
     if batch {
         options.extend(["-o", "BatchMode=yes"]);
     }
     let mut child = target
-        .command(&options, &single_quoted(&script))
+        .command(&options, &command)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -309,7 +446,7 @@ fn install(target: &SshTarget, info: &RemoteInfo, batch: bool) -> Result<String>
         .stdin
         .take()
         .expect("stdin is piped")
-        .write_all(&binary)
+        .write_all(&upload_data(info, binary))
         .context("could not upload ferry-ssh-worker")?;
     let output = child.wait_with_output()?;
     if !output.status.success() {
@@ -318,8 +455,47 @@ fn install(target: &SshTarget, info: &RemoteInfo, batch: bool) -> Result<String>
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
+    if info.is_windows() {
+        return Ok(format!(
+            r"{}\{}\ferry-ssh-worker.exe",
+            info.home,
+            INSTALL_DIR.replace('/', r"\")
+        ));
+    }
     Ok(format!("{}/{INSTALL_DIR}/ferry-ssh-worker", info.home))
 }
+
+/// What to send to the install command: the binary itself, or for Windows hosts the binary
+/// in base64 lines, because PowerShell reads its redirected stdin as text itself.
+fn upload_data(info: &RemoteInfo, binary: Vec<u8>) -> Vec<u8> {
+    if !info.is_windows() {
+        return binary;
+    }
+    let encoded = base64::engine::general_purpose::STANDARD.encode(binary);
+    let mut lines = Vec::with_capacity(encoded.len() + encoded.len() / 76 + 1);
+    for line in encoded.as_bytes().chunks(76) {
+        lines.extend_from_slice(line);
+        lines.push(b'\n');
+    }
+    lines
+}
+
+/// Saves the worker sent in base64 lines on stdin on a Windows host. A worker that is running
+/// cannot be overwritten there, but it can be renamed, so an older one is moved aside first
+/// and removed once it no longer runs.
+const WINDOWS_INSTALL_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
+$dir = Join-Path $env:USERPROFILE '.ferry-ssh-worker\bin'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$upload = Join-Path $dir ".upload.$PID"
+$bytes = [Convert]::FromBase64String((($input | ForEach-Object { $_ }) -join ''))
+[System.IO.File]::WriteAllBytes($upload, $bytes)
+$worker = Join-Path $dir 'ferry-ssh-worker.exe'
+if (Test-Path -LiteralPath $worker) {
+  Move-Item -LiteralPath $worker -Destination "$worker.$PID.old" -Force
+}
+Move-Item -LiteralPath $upload -Destination $worker -Force
+Get-ChildItem -LiteralPath $dir -Filter '*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
+"#;
 
 /// Quotes a path for the remote login shell (sh, bash, zsh and fish alike).
 pub fn quote(path: &str) -> String {

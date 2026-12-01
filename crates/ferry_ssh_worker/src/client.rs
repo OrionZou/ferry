@@ -14,7 +14,7 @@ use anyhow::{bail, Context as _, Result};
 use crate::protocol::{
     write_frame, AttachRequest, ClientMessage, Hello, Request, ServerMessage, PROTOCOL_VERSION,
 };
-use crate::remote::{self, quote, SshTarget};
+use crate::remote::{self, SshTarget};
 use crate::terminal::{
     self, notice, report_link_state, text, AltScreenTracker, Input, LinkState, Output, RawMode,
 };
@@ -69,7 +69,8 @@ impl Drop for Connection {
 
 struct Client {
     options: AttachOptions,
-    worker: String,
+    /// The remote command that runs the worker's proxy.
+    proxy_command: String,
     client_id: String,
     events: Sender<Event>,
     connection: Option<Connection>,
@@ -102,11 +103,12 @@ enum Outcome {
 pub fn attach(options: AttachOptions) -> Result<i32> {
     let info = remote::probe(&options.target, false)?;
     let worker = remote::ensure_worker(&options.target, &info, false)?;
+    let proxy_command = info.worker_command(&worker, &["proxy"]);
 
     let (events, receiver) = mpsc::channel();
     let mut client = Client {
         options,
-        worker,
+        proxy_command,
         client_id: random_id(),
         events,
         connection: None,
@@ -236,7 +238,7 @@ impl Client {
         let mut child = self
             .options
             .target
-            .command(&options, &format!("{} proxy", quote(&self.worker)))
+            .command(&options, &self.proxy_command)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(if batch {

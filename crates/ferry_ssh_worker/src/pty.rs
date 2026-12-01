@@ -2,15 +2,17 @@
 
 use std::ffi::{CStr, OsString};
 use std::fs::File;
-use std::io;
+use std::io::{self, Write as _};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
 pub struct Pty {
-    pub master: File,
-    pub child: Child,
+    pub terminal: Terminal,
+    pub process: ShellProcess,
+    /// Where the shell's output is read from.
+    pub output: File,
     pub shell: String,
     /// The directory asked for did not exist, so the shell started in the home directory.
     pub missing_cwd: bool,
@@ -123,12 +125,94 @@ pub fn spawn_login_shell(
         });
     }
     let child = command.spawn()?;
+    let master = File::from(master);
     Ok(Pty {
-        master: File::from(master),
-        child,
+        output: master.try_clone()?,
+        terminal: Terminal {
+            master,
+            shell_pid: child.id(),
+        },
+        process: ShellProcess(child),
         shell,
         missing_cwd,
     })
+}
+
+/// The pseudo-terminal a session's shell runs on.
+pub struct Terminal {
+    master: File,
+    shell_pid: u32,
+}
+
+impl Terminal {
+    pub fn shell_pid(&self) -> u32 {
+        self.shell_pid
+    }
+
+    /// Types `data` into the terminal.
+    pub fn write_input(&self, data: &[u8]) -> io::Result<()> {
+        (&self.master).write_all(data)
+    }
+
+    /// Changes the terminal size, which sends `SIGWINCH` to the foreground program.
+    pub fn resize(&self, cols: u16, rows: u16) {
+        let size = winsize(cols, rows);
+        // SAFETY: TIOCSWINSZ reads a winsize from the pointer.
+        unsafe {
+            libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ as _, &size);
+        }
+    }
+
+    /// The current terminal size.
+    pub fn size(&self) -> Option<(u16, u16)> {
+        let mut size = winsize(1, 1);
+        // SAFETY: TIOCGWINSZ writes a winsize to the pointer.
+        let result =
+            unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCGWINSZ as _, &mut size) };
+        (result == 0).then_some((size.ws_col, size.ws_row))
+    }
+
+    /// Whether a program other than the shell is in the foreground.
+    pub fn is_busy(&self) -> bool {
+        // SAFETY: tcgetpgrp on a descriptor we own.
+        let foreground = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
+        foreground > 0 && foreground as u32 != self.shell_pid
+    }
+
+    /// Ends the shell and the programs it started: hangs them up, or with `force` kills them.
+    pub fn hang_up(&self, force: bool) {
+        // The shell leads its own session, so its process group id is its pid.
+        let group = -(self.shell_pid as libc::pid_t);
+        let signal = if force { libc::SIGKILL } else { libc::SIGHUP };
+        // SAFETY: kill only sends a signal.
+        unsafe {
+            libc::kill(group, signal);
+        }
+    }
+
+    /// Lets the output reader finish once the shell has exited. Nothing to do here: the
+    /// terminal closes when the shell and everything it started have closed it.
+    pub fn close(&self) {}
+}
+
+/// The session's shell process.
+pub struct ShellProcess(Child);
+
+impl ShellProcess {
+    /// Waits for the shell to exit and returns its exit code (128 plus the signal that ended
+    /// it, as shells report).
+    pub fn wait(mut self) -> i32 {
+        use std::os::unix::process::ExitStatusExt as _;
+        self.0
+            .wait()
+            .ok()
+            .and_then(|status| {
+                status
+                    .code()
+                    .or_else(|| status.signal().map(|signal| 128 + signal))
+            })
+            .unwrap_or(-1)
+    }
 }
 
 fn set_cloexec(fd: libc::c_int) {
@@ -139,30 +223,6 @@ fn set_cloexec(fd: libc::c_int) {
             libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
         }
     }
-}
-
-/// Changes the terminal size, which sends `SIGWINCH` to the foreground program.
-pub fn resize(master: &File, cols: u16, rows: u16) {
-    let size = winsize(cols, rows);
-    // SAFETY: TIOCSWINSZ reads a winsize from the pointer.
-    unsafe {
-        libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ as _, &size);
-    }
-}
-
-/// The current terminal size.
-pub fn size(master: &File) -> Option<(u16, u16)> {
-    let mut size = winsize(1, 1);
-    // SAFETY: TIOCGWINSZ writes a winsize to the pointer.
-    let result = unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCGWINSZ as _, &mut size) };
-    (result == 0).then_some((size.ws_col, size.ws_row))
-}
-
-/// Whether a program other than the shell (`shell_pid`) is in the foreground.
-pub fn is_busy(master: &File, shell_pid: u32) -> bool {
-    // SAFETY: tcgetpgrp on a descriptor we own.
-    let foreground = unsafe { libc::tcgetpgrp(master.as_raw_fd()) };
-    foreground > 0 && foreground as u32 != shell_pid
 }
 
 #[cfg(test)]
