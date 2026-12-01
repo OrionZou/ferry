@@ -15,13 +15,16 @@ fn tracks_the_alternate_screen_across_chunks() {
 
 #[test]
 fn link_state_sequences_are_private_oscs() {
-    assert_eq!(link_state_sequence(LinkState::Up), "\x1b]6973;link=up\x07");
     assert_eq!(
-        link_state_sequence(LinkState::Down),
-        "\x1b]6973;link=down\x07"
+        link_state_sequence(LinkState::Up, "main"),
+        "\x1b]6973;link=up;session=main\x07"
     );
     assert_eq!(
-        link_state_sequence(LinkState::Off),
+        link_state_sequence(LinkState::Down, "main"),
+        "\x1b]6973;link=down;session=main\x07"
+    );
+    assert_eq!(
+        link_state_sequence(LinkState::Off, "main"),
         "\x1b]6973;link=off\x07"
     );
 }

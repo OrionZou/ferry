@@ -5,13 +5,13 @@
 //! SSH channel to that socket. The daemon outlives the connections; it exits a while after
 //! its last session has ended and nobody is connected.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -20,10 +20,11 @@ use anyhow::{Context as _, Result};
 use crate::ipc::{self, Stream};
 use crate::output_log::OutputLog;
 use crate::protocol::{
-    write_frame, AttachRequest, Attached, ClientMessage, DaemonInfo, Request, ServerMessage,
-    SessionInfo, MAX_DATA_CHUNK, PROTOCOL_VERSION,
+    feature, write_frame, AttachRequest, Attached, ClientMessage, DaemonInfo, Request,
+    ServerMessage, SessionInfo, MAX_DATA_CHUNK, PROTOCOL_VERSION,
 };
-use crate::{history, pty};
+use crate::terminal::AltScreenTracker;
+use crate::{datagram, history, pty, skip, udp_server};
 
 /// How much output each session keeps for clients that reconnect or attach later.
 const OUTPUT_LOG_CAPACITY: usize = 4 << 20;
@@ -41,6 +42,25 @@ const ENDED_SESSION_LIFETIME: Duration = Duration::from_secs(7 * 24 * 3600);
 /// How long a session asked to end gets to do so on a hangup before it is killed.
 const HANGUP_GRACE: Duration = Duration::from_secs(3);
 
+/// Output that follows input by this long counts as produced after it (see
+/// [`datagram::EchoAck`]); an echo typically comes much sooner.
+pub(crate) const ECHO_DELAY: Duration = Duration::from_millis(50);
+
+/// The least unacknowledged output a client with flow control may have on the way over SSH.
+const MIN_STREAM_WINDOW: u64 = 32 << 10;
+
+/// The window is the output delivered in this long, so that it keeps up with the link while
+/// little is left waiting in buffers when the user presses Ctrl-C.
+const STREAM_WINDOW_TIME: Duration = Duration::from_millis(500);
+
+/// A UDP client counts as attached while heard from this recently.
+const UDP_ATTACHED_WITHIN_MS: u32 = 30_000;
+
+/// A client heard from this recently that is this far behind holds the session's programs
+/// back, as SSH would: they wait to print more until it catches up, rather than their output
+/// being dropped from the log before it is sent. A client that is not heard from does not.
+const THROTTLE_LIVE_WITHIN_MS: u32 = 5_000;
+const THROTTLE_BEHIND: u64 = 1 << 20;
 /// Where the daemon of this protocol version keeps its socket, lock and log.
 pub fn run_dir() -> Result<PathBuf> {
     Ok(home_dir()?
@@ -70,24 +90,152 @@ pub fn ensure_run_dir(run_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-struct Session {
+pub(crate) struct Session {
     name: String,
     shell: String,
     terminal: pty::Terminal,
     created: SystemTime,
     state: Mutex<SessionState>,
+    /// Input bytes received per client id, for dropping input sent twice. Held while input is
+    /// written, so that input arriving over SSH and UDP at once is written once.
+    input_received: Mutex<HashMap<String, u64>>,
+    /// Signalled when a client acknowledges output, for a held-back session to go on.
+    progress: Condvar,
+    /// When the user last pressed Ctrl-C (or the like), in [`datagram::now_ms`] time; 0 for
+    /// never. Programs are not held back for a while after, so that they can stop.
+    interrupted_ms: AtomicU32,
 }
 
-struct SessionState {
-    log: OutputLog,
+pub(crate) struct SessionState {
+    pub(crate) log: OutputLog,
     last_output: SystemTime,
-    /// Attached connections and where to send their messages.
-    clients: HashMap<u64, Sender<ServerMessage>>,
-    /// Input bytes received per client id, for dropping input sent twice.
-    input_received: HashMap<String, u64>,
+    /// Attached clients, woken when there is output.
+    clients: HashMap<u64, Subscriber>,
     /// Where the output stood when a client last attached afresh (not resuming). What came
     /// before is the session's earlier work; what follows includes the new terminal's setup.
     fresh_attach_offset: u64,
+    /// The shell's exit code, once it has exited.
+    pub(crate) exit_code: Option<i32>,
+}
+
+/// What wakes an attached client's sender.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Wake {
+    /// There is new output in the log.
+    Output,
+    Exited(i32),
+}
+
+/// An attached client: its sender reads the output from the session's log when woken.
+pub(crate) struct Subscriber {
+    /// Wakes the sender; returns false once it is gone.
+    pub(crate) notify: Box<dyn Fn(Wake) -> bool + Send>,
+    /// For UDP clients, when they were last heard from (in [`datagram::now_ms`] time). They
+    /// do not say when they go away, so they count as attached only while heard from.
+    pub(crate) last_heard_ms: Option<Arc<AtomicU32>>,
+    /// How much output the client has acknowledged, for clients that do.
+    pub(crate) acked: Option<Arc<AtomicU64>>,
+}
+
+impl Subscriber {
+    fn heard_within(&self, millis: u32) -> bool {
+        self.last_heard_ms.as_ref().is_none_or(|heard| {
+            datagram::now_ms().wrapping_sub(heard.load(Ordering::Relaxed)) < millis
+        })
+    }
+
+    /// Whether the client is so far behind `end` that the session should wait for it.
+    fn holds_back(&self, end: u64) -> bool {
+        self.acked.as_ref().is_some_and(|acked| {
+            end.saturating_sub(acked.load(Ordering::Relaxed)) > THROTTLE_BEHIND
+                && self.heard_within(THROTTLE_LIVE_WITHIN_MS)
+        })
+    }
+}
+
+impl Session {
+    pub(crate) fn state(&self) -> MutexGuard<'_, SessionState> {
+        self.state.lock().expect("session lock")
+    }
+
+    pub(crate) fn subscribe(&self, id: u64, subscriber: Subscriber) {
+        self.state().clients.insert(id, subscriber);
+    }
+
+    pub(crate) fn unsubscribe(&self, id: u64) {
+        self.state().clients.remove(&id);
+    }
+
+    /// How many input bytes of `client_id` the session has received.
+    pub(crate) fn input_received(&self, client_id: &str) -> u64 {
+        self.input_received
+            .lock()
+            .expect("input lock")
+            .get(client_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Types input of `client_id` that starts at `offset`, leaving out what was received
+    /// before. Returns how much input of the client has been received, and the bytes that
+    /// were new.
+    pub(crate) fn write_input<'a>(
+        &self,
+        client_id: &str,
+        offset: u64,
+        data: &'a [u8],
+    ) -> io::Result<(u64, &'a [u8])> {
+        let mut received = self.input_received.lock().expect("input lock");
+        let total = received.entry(client_id.to_owned()).or_insert(0);
+        if offset > *total {
+            // A gap: the input before it was lost. Never happens with the clients' resending.
+            return Ok((*total, &[]));
+        }
+        let skip = (*total - offset) as usize;
+        if skip >= data.len() {
+            return Ok((*total, &[]));
+        }
+        let fresh = &data[skip..];
+        if skip::is_interrupt(fresh) {
+            self.interrupted_ms
+                .store(datagram::now_ms().max(1), Ordering::Relaxed);
+            self.progress.notify_all();
+        }
+        self.terminal.write_input(fresh)?;
+        *total += fresh.len() as u64;
+        Ok((*total, fresh))
+    }
+
+    /// Tells a held-back session that a client acknowledged output.
+    pub(crate) fn note_progress(&self) {
+        self.progress.notify_all();
+    }
+
+    fn recently_interrupted(&self) -> bool {
+        let at = self.interrupted_ms.load(Ordering::Relaxed);
+        at != 0 && datagram::now_ms().wrapping_sub(at) < skip::SKIP_WINDOW.as_millis() as u32
+    }
+
+    pub(crate) fn resize(&self, cols: u16, rows: u16) {
+        if cols > 0 && rows > 0 && self.terminal.size() != Some((cols, rows)) {
+            self.terminal.resize(cols, rows);
+        }
+    }
+
+    /// Makes a full-screen program draw itself again, by changing the size briefly.
+    pub(crate) fn redraw(&self) {
+        if let Some((cols, rows)) = self.terminal.size() {
+            if rows > 1 {
+                self.terminal.resize(cols, rows - 1);
+                thread::sleep(Duration::from_millis(30));
+                self.terminal.resize(cols, rows);
+            }
+        }
+    }
+
+    pub(crate) fn is_busy(&self) -> bool {
+        self.terminal.is_busy()
+    }
 }
 
 /// A session whose shell has exited, remembered with its output so that it can be listed
@@ -121,6 +269,10 @@ pub fn run() -> Result<()> {
     }
     let run_dir = run_dir()?;
     ensure_run_dir(&run_dir)?;
+    crate::trace::init(
+        &run_dir.join("trace.log"),
+        std::env::var_os("FERRY_SSH_WORKER_TRACE").is_some() || run_dir.join("trace").exists(),
+    );
     let listener = ipc::Listener::bind(&run_dir)
         .with_context(|| format!("could not listen in {}", run_dir.display()))?;
     log(&format!("daemon {} listening", std::process::id()));
@@ -148,6 +300,7 @@ pub fn run() -> Result<()> {
                         return;
                     }
                     daemon.connections.fetch_add(1, Ordering::SeqCst);
+                    crate::trace!("D connection accepted");
                     if let Err(error) = serve_connection(&daemon, stream) {
                         log(&format!("connection ended: {error:#}"));
                     }
@@ -180,7 +333,7 @@ fn exit_when_idle(daemon: &Daemon, run_dir: &Path) {
     }
 }
 
-fn log(message: &str) {
+pub(crate) fn log(message: &str) {
     eprintln!(
         "[{}] {message}",
         SystemTime::now()
@@ -203,6 +356,7 @@ fn serve_connection(daemon: &Arc<Daemon>, stream: Stream) -> Result<()> {
         ClientMessage::Hello(hello) => hello,
         other => anyhow::bail!("expected a hello, got {other:?}"),
     };
+    crate::trace!("D hello {:?}", std::mem::discriminant(&hello.request));
     if hello.version != PROTOCOL_VERSION {
         let message = format!(
             "protocol version {} is not supported by this daemon ({PROTOCOL_VERSION})",
@@ -294,7 +448,11 @@ fn list_sessions(daemon: &Daemon) -> Vec<SessionInfo> {
                     shell: session.shell.clone(),
                     created_unix: unix_seconds(session.created),
                     last_output_unix: unix_seconds(state.last_output),
-                    attached_clients: state.clients.len(),
+                    attached_clients: state
+                        .clients
+                        .values()
+                        .filter(|client| client.heard_within(UDP_ATTACHED_WITHIN_MS))
+                        .count(),
                     busy: session.terminal.is_busy(),
                     exited: false,
                     exit_code: None,
@@ -417,9 +575,12 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
             log: log_start,
             last_output: SystemTime::now(),
             clients: HashMap::new(),
-            input_received: HashMap::new(),
             fresh_attach_offset: 0,
+            exit_code: None,
         }),
+        input_received: Mutex::new(HashMap::new()),
+        progress: Condvar::new(),
+        interrupted_ms: AtomicU32::new(0),
     });
     sessions.insert(request.session.clone(), session.clone());
     log(&format!(
@@ -443,21 +604,31 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
 fn pump_output(session: &Session, mut reader: File) {
     let mut buffer = vec![0u8; MAX_DATA_CHUNK];
     loop {
+        {
+            // Wait while a client that is there is far behind, as SSH would.
+            let mut state = session.state();
+            loop {
+                let end = state.log.end();
+                let held = state.clients.values().any(|client| client.holds_back(end));
+                if !held || session.recently_interrupted() {
+                    break;
+                }
+                state = session
+                    .progress
+                    .wait_timeout(state, Duration::from_millis(250))
+                    .expect("session lock")
+                    .0;
+            }
+        }
         match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => {
-                let data = &buffer[..n];
-                let mut state = session.state.lock().expect("session lock");
-                let offset = state.log.end();
-                state.log.push(data);
+                let mut state = session.state();
+                state.log.push(&buffer[..n]);
                 state.last_output = SystemTime::now();
-                let message = ServerMessage::Output {
-                    offset,
-                    data: data.to_vec(),
-                };
                 state
                     .clients
-                    .retain(|_, client| client.send(message.clone()).is_ok());
+                    .retain(|_, client| (client.notify)(Wake::Output));
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             // Linux reports EIO once the shell and everything it started have closed the
@@ -477,12 +648,13 @@ fn wait_for_exit(daemon: &Daemon, session: &Arc<Session>, process: pty::ShellPro
     session.terminal.close();
     log(&format!("session {:?} ended with {code}", session.name));
     let log = {
-        let mut state = session.state.lock().expect("session lock");
+        // Attached clients still send what output they have not, then the exit.
+        let mut state = session.state();
+        state.exit_code = Some(code);
         for client in state.clients.values() {
-            let _ = client.send(ServerMessage::Exited { code });
+            (client.notify)(Wake::Exited(code));
         }
-        state.clients.clear();
-        std::mem::replace(&mut state.log, OutputLog::new(0))
+        state.log.clone()
     };
     let mut ended = daemon.ended.lock().expect("ended lock");
     ended.retain(|other| other.name != session.name);
@@ -503,6 +675,31 @@ fn wait_for_exit(daemon: &Daemon, session: &Arc<Session>, process: pty::ShellPro
         .retain(|_, other| !Arc::ptr_eq(other, session));
 }
 
+/// What the sender of a client attached over SSH acts on.
+enum StreamEvent {
+    Wake(Wake),
+    /// A message to send as it is, such as an input acknowledgement.
+    Control(ServerMessage),
+    /// The client has the output before this offset.
+    OutputAcked(u64),
+    /// The client's input up to this offset was typed into the session just now.
+    InputWritten(u64),
+    /// The user pressed Ctrl-C (or the like).
+    Interrupt,
+}
+
+/// The optional parts of the protocol a client asked for that this daemon agrees to.
+fn agreed_features(request: &AttachRequest) -> Vec<String> {
+    let supported = [feature::FLOW, feature::SKIP, feature::ECHO, feature::UDP];
+    request
+        .features
+        .iter()
+        .filter(|name| supported.contains(&name.as_str()))
+        .filter(|name| name.as_str() != feature::UDP || udp_server::get().is_some())
+        .cloned()
+        .collect()
+}
+
 fn serve_attach(
     daemon: &Arc<Daemon>,
     request: AttachRequest,
@@ -520,54 +717,83 @@ fn serve_attach(
             return Err(error);
         }
     };
+    let mut features = agreed_features(&request);
+    let has_flow = features.iter().any(|name| name == feature::FLOW);
     let connection_id = daemon.next_connection_id.fetch_add(1, Ordering::SeqCst);
-    let (sender, receiver) = mpsc::channel::<ServerMessage>();
+    let last_heard_ms = Arc::new(AtomicU32::new(datagram::now_ms()));
+    let acked = Arc::new(AtomicU64::new(0));
+    let (sender, receiver) = mpsc::channel::<StreamEvent>();
 
-    // The writer thread owns the socket's write half.
-    let writer_thread = thread::spawn(move || {
-        let mut writer = writer;
-        for message in receiver {
-            let is_exit = matches!(message, ServerMessage::Exited { .. });
-            if write_frame(&mut writer, &message.encode()).is_err() || is_exit {
-                break;
-            }
-        }
-        let _ = writer.shutdown(std::net::Shutdown::Both);
-    });
-
-    let busy = session.terminal.is_busy();
-    {
-        // Replaying and registering under one lock, so no output falls in between.
-        let mut state = session.state.lock().expect("session lock");
+    let busy = session.is_busy();
+    let (from, wanted) = {
+        // Finding the start and subscribing under one lock, so no output falls in between.
+        let mut state = session.state();
         let wanted = match request.resume_output_offset {
             Some(offset) => offset,
             None => state.log.end().saturating_sub(request.history_bytes),
         };
-        let (from, data) = state.log.read_from(wanted);
+        let (from, _) = state.log.read_range(wanted, 0);
+        acked.store(from, Ordering::Relaxed);
         if request.resume_output_offset.is_none() {
             state.fresh_attach_offset = state.log.end();
         }
-        let input_received = state
-            .input_received
-            .get(&request.client_id)
-            .copied()
-            .unwrap_or(0);
-        let _ = sender.send(ServerMessage::Attached(Attached {
-            created,
-            output_offset: from,
-            truncated: from > wanted,
-            input_received,
-            shell: session.shell.clone(),
-            busy,
-        }));
-        for (index, chunk) in data.chunks(MAX_DATA_CHUNK).enumerate() {
-            let _ = sender.send(ServerMessage::Output {
-                offset: from + (index * MAX_DATA_CHUNK) as u64,
-                data: chunk.to_vec(),
-            });
+        let wake = sender.clone();
+        state.clients.insert(
+            connection_id,
+            Subscriber {
+                notify: Box::new(move |event| wake.send(StreamEvent::Wake(event)).is_ok()),
+                last_heard_ms: Some(last_heard_ms.clone()),
+                acked: has_flow.then(|| acked.clone()),
+            },
+        );
+        if let Some(code) = state.exit_code {
+            let _ = sender.send(StreamEvent::Wake(Wake::Exited(code)));
         }
-        state.clients.insert(connection_id, sender.clone());
+        (from, wanted)
+    };
+    let udp = if features.iter().any(|name| name == feature::UDP) {
+        let offer = udp_server::get().and_then(|server| {
+            server
+                .open_channel(session.clone(), &request.client_id)
+                .map_err(|error| log(&format!("could not open a UDP channel: {error:#}")))
+                .ok()
+        });
+        if offer.is_none() {
+            features.retain(|name| name != feature::UDP);
+        }
+        offer
+    } else {
+        None
+    };
+    let has = |name: &str| features.iter().any(|agreed| agreed == name);
+    let options = StreamOptions {
+        flow: has(feature::FLOW),
+        skip: has(feature::SKIP),
+        echo: has(feature::ECHO),
+    };
+    // Written before the writer thread starts, so that it comes before any output.
+    let mut writer = writer;
+    let attached = ServerMessage::Attached(Attached {
+        created,
+        output_offset: from,
+        truncated: from > wanted,
+        input_received: session.input_received(&request.client_id),
+        shell: session.shell.clone(),
+        busy,
+        features,
+        udp,
+    });
+    if let Err(error) = write_frame(&mut writer, &attached.encode()) {
+        session.unsubscribe(connection_id);
+        return Err(error.into());
     }
+
+    // The writer thread owns the socket's write half.
+    let writer_thread = {
+        let session = session.clone();
+        let acked = acked.clone();
+        thread::spawn(move || send_stream(&session, writer, &receiver, from, &acked, options))
+    };
 
     // The most recently attached client decides the size. A full-screen program in a session
     // attached afresh is made to redraw by changing the size briefly.
@@ -578,23 +804,252 @@ fn serve_attach(
     }
     session.terminal.resize(request.cols, request.rows);
 
-    let result = read_client_input(&session, &request.client_id, &sender, &mut reader);
+    let result = read_client_input(
+        &session,
+        &request.client_id,
+        &sender,
+        &last_heard_ms,
+        &mut reader,
+    );
 
-    session
-        .state
-        .lock()
-        .expect("session lock")
-        .clients
-        .remove(&connection_id);
+    session.unsubscribe(connection_id);
     drop(sender);
     let _ = writer_thread.join();
     result
 }
 
+#[derive(Clone, Copy)]
+struct StreamOptions {
+    flow: bool,
+    skip: bool,
+    echo: bool,
+}
+
+/// Sends a client attached over SSH its messages and the session's output from `next` on,
+/// until the connection or the session ends.
+fn send_stream(
+    session: &Session,
+    mut writer: Stream,
+    events: &Receiver<StreamEvent>,
+    mut next: u64,
+    shared_acked: &AtomicU64,
+    options: StreamOptions,
+) {
+    let mut sender = StreamSender {
+        next,
+        acked: next,
+        acks: VecDeque::new(),
+        interrupted_at: None,
+        echoes: VecDeque::new(),
+        exited: None,
+        alt_screen: AltScreenTracker::default(),
+        options,
+    };
+    let result = (|| -> io::Result<()> {
+        loop {
+            sender.send_output(session, &mut writer)?;
+            next = sender.next;
+            if let Some(code) = sender.exited {
+                if next >= session.state().log.end() {
+                    write_frame(&mut writer, &ServerMessage::Exited { code }.encode())?;
+                    return Ok(());
+                }
+            }
+            let now = Instant::now();
+            while let Some(&(due, input)) = sender.echoes.front() {
+                if due > now {
+                    break;
+                }
+                sender.echoes.pop_front();
+                let output = session.state().log.end();
+                write_frame(
+                    &mut writer,
+                    &ServerMessage::EchoAck { input, output }.encode(),
+                )?;
+            }
+            let deadline = [
+                sender.echoes.front().map(|(due, _)| *due),
+                sender
+                    .interrupted_at
+                    .map(|at| at + skip::SKIP_WINDOW)
+                    .filter(|end| *end > now),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
+            let event = match deadline {
+                Some(deadline) => {
+                    match events.recv_timeout(deadline.saturating_duration_since(now)) {
+                        Ok(event) => event,
+                        Err(RecvTimeoutError::Timeout) => continue,
+                        Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                    }
+                }
+                None => match events.recv() {
+                    Ok(event) => event,
+                    Err(_) => return Ok(()),
+                },
+            };
+            let mut pending = Some(event);
+            while let Some(event) = pending.take().or_else(|| events.try_recv().ok()) {
+                sender.handle(event, &mut writer)?;
+            }
+            if shared_acked.swap(sender.acked, Ordering::Relaxed) != sender.acked {
+                session.note_progress();
+            }
+        }
+    })();
+    let _ = result;
+    let _ = writer.shutdown(std::net::Shutdown::Both);
+}
+
+struct StreamSender {
+    /// The offset of the next output byte to send.
+    next: u64,
+    /// The client has the output before this ([`StreamOptions::flow`]).
+    acked: u64,
+    /// Recent acknowledgements, for the delivery rate.
+    acks: VecDeque<(Instant, u64)>,
+    interrupted_at: Option<Instant>,
+    /// Echo acknowledgements due: when, and for input up to where.
+    echoes: VecDeque<(Instant, u64)>,
+    exited: Option<i32>,
+    alt_screen: AltScreenTracker,
+    options: StreamOptions,
+}
+
+impl StreamSender {
+    fn handle(&mut self, event: StreamEvent, writer: &mut Stream) -> io::Result<()> {
+        match event {
+            StreamEvent::Wake(Wake::Output) => {}
+            StreamEvent::Wake(Wake::Exited(code)) => self.exited = Some(code),
+            StreamEvent::Control(message) => write_frame(writer, &message.encode())?,
+            StreamEvent::OutputAcked(received) => {
+                if received > self.acked {
+                    self.acked = received;
+                    let now = Instant::now();
+                    self.acks.push_back((now, received));
+                    while self
+                        .acks
+                        .front()
+                        .is_some_and(|(at, _)| now.duration_since(*at) > Duration::from_secs(2))
+                    {
+                        self.acks.pop_front();
+                    }
+                }
+            }
+            StreamEvent::InputWritten(input) => {
+                if self.options.echo {
+                    self.echoes.push_back((Instant::now() + ECHO_DELAY, input));
+                }
+            }
+            StreamEvent::Interrupt => {
+                if self.options.skip {
+                    self.interrupted_at = Some(Instant::now());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// How much unacknowledged output may be on the way: what the link delivers in
+    /// [`STREAM_WINDOW_TIME`], judged by the acknowledgements of the last two seconds.
+    fn window(&self) -> u64 {
+        if !self.options.flow {
+            return u64::MAX;
+        }
+        let rate = match (self.acks.front(), self.acks.back()) {
+            (Some((first_at, first)), Some((last_at, last))) if last_at > first_at => {
+                (last - first) as f64 / last_at.duration_since(*first_at).as_secs_f64()
+            }
+            _ => 0.0,
+        };
+        // Room to grow: the window allows twice what was delivered.
+        let window = 2.0 * rate * STREAM_WINDOW_TIME.as_secs_f64();
+        (window as u64).max(MIN_STREAM_WINDOW)
+    }
+
+    fn is_skipping(&self) -> bool {
+        self.interrupted_at
+            .is_some_and(|at| at.elapsed() < skip::SKIP_WINDOW)
+    }
+
+    fn send_output(&mut self, session: &Session, writer: &mut Stream) -> io::Result<()> {
+        loop {
+            {
+                let interrupted = self.is_skipping();
+                if let Some(plan) = plan_skip(session, self.next, &self.alt_screen, interrupted) {
+                    self.alt_screen.set_active(plan.alt_screen);
+                    write_frame(
+                        writer,
+                        &ServerMessage::Skipped {
+                            from: self.next,
+                            to: plan.to,
+                            data: plan.replacement,
+                        }
+                        .encode(),
+                    )?;
+                    self.next = plan.to;
+                    if plan.alt_screen {
+                        session.redraw();
+                    }
+                    continue;
+                }
+            }
+            let limit = self.acked.saturating_add(self.window());
+            let state = session.state();
+            let end = state.log.end();
+            if self.next >= end || self.next >= limit {
+                return Ok(());
+            }
+            let max = (end.min(limit) - self.next).min(MAX_DATA_CHUNK as u64) as usize;
+            let (from, data) = state.log.read_range(self.next, max);
+            drop(state);
+            if data.is_empty() {
+                return Ok(());
+            }
+            self.alt_screen.observe(&data);
+            self.next = from + data.len() as u64;
+            write_frame(
+                writer,
+                &ServerMessage::Output { offset: from, data }.encode(),
+            )?;
+        }
+    }
+}
+
+/// A skip from `next` to the latest output: when the client is far behind and pressed
+/// Ctrl-C (`interrupted`), or when the log no longer has the output from `next`.
+pub(crate) fn plan_skip(
+    session: &Session,
+    next: u64,
+    alt_screen: &AltScreenTracker,
+    interrupted: bool,
+) -> Option<skip::Plan> {
+    let state = session.state();
+    let start = state.log.start();
+    if next < start {
+        let (_, data) = state.log.read_from(start);
+        return Some(skip::plan_after_eviction(
+            state.log.evicted(),
+            next,
+            start,
+            &data,
+        ));
+    }
+    if !interrupted || state.log.end().saturating_sub(next) <= skip::SKIP_THRESHOLD {
+        return None;
+    }
+    let (from, data) = state.log.read_from(next);
+    drop(state);
+    skip::plan(&data, from, alt_screen.is_active())
+}
+
 fn read_client_input(
     session: &Session,
     client_id: &str,
-    sender: &Sender<ServerMessage>,
+    sender: &Sender<StreamEvent>,
+    last_heard_ms: &AtomicU32,
     reader: &mut Stream,
 ) -> Result<()> {
     loop {
@@ -603,33 +1058,24 @@ fn read_client_input(
             Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(()),
             Err(error) => return Err(error.into()),
         };
+        last_heard_ms.store(datagram::now_ms(), Ordering::Relaxed);
         match message {
             ClientMessage::Input { offset, data } => {
-                let received = {
-                    let state = session.state.lock().expect("session lock");
-                    state.input_received.get(client_id).copied().unwrap_or(0)
-                };
-                // Input sent again after a reconnect starts before what was received.
-                let skip = received.saturating_sub(offset) as usize;
-                if skip < data.len() {
-                    session.terminal.write_input(&data[skip..])?;
+                let (received, fresh) = session.write_input(client_id, offset, &data)?;
+                if !fresh.is_empty() {
+                    let _ = sender.send(StreamEvent::InputWritten(received));
+                    if skip::is_interrupt(fresh) {
+                        let _ = sender.send(StreamEvent::Interrupt);
+                    }
                 }
-                let received = received.max(offset + data.len() as u64);
-                session
-                    .state
-                    .lock()
-                    .expect("session lock")
-                    .input_received
-                    .insert(client_id.to_owned(), received);
-                let _ = sender.send(ServerMessage::InputAck { received });
+                let _ = sender.send(StreamEvent::Control(ServerMessage::InputAck { received }));
             }
-            ClientMessage::Resize { cols, rows } => {
-                if session.terminal.size() != Some((cols, rows)) {
-                    session.terminal.resize(cols, rows);
-                }
-            }
+            ClientMessage::Resize { cols, rows } => session.resize(cols, rows),
             ClientMessage::Ping => {
-                let _ = sender.send(ServerMessage::Pong);
+                let _ = sender.send(StreamEvent::Control(ServerMessage::Pong));
+            }
+            ClientMessage::OutputAck { received } => {
+                let _ = sender.send(StreamEvent::OutputAcked(received));
             }
             ClientMessage::Hello(_) => anyhow::bail!("unexpected second hello"),
         }

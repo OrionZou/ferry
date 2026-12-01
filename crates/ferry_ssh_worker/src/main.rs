@@ -49,6 +49,7 @@ Options:
   --history BYTES    earlier output to show when attaching (default: 262144)
   --cwd DIRECTORY    where a new session's shell starts (default: the home directory)
   --batch            never ask for passwords or host keys
+  --no-udp           stay on the SSH connection instead of moving to UDP
   --json             print --list results as JSON
   --install          with --list, install the worker on the host if it has none
 ";
@@ -145,13 +146,15 @@ Options:
                     .context("missing SESSION")?;
                 validate_session_name(&session)?;
                 let target = parsed.target()?;
-                let start_command = remote::configured_remote_command(&target);
+                let settings = remote::ssh_settings(&target);
                 client::attach(AttachOptions {
                     target,
                     session,
                     history_bytes: parsed.history.unwrap_or(DEFAULT_HISTORY),
                     cwd: parsed.cwd.clone(),
-                    start_command,
+                    start_command: settings.remote_command,
+                    hostname: settings.hostname,
+                    udp: parsed.udp,
                 })
             }
         }
@@ -169,6 +172,7 @@ Options:
         install: bool,
         kill: Option<String>,
         cwd: Option<String>,
+        udp: bool,
     }
 
     impl Parsed {
@@ -186,7 +190,10 @@ Options:
     }
 
     fn parse(args: &[String]) -> Result<Parsed> {
-        let mut parsed = Parsed::default();
+        let mut parsed = Parsed {
+            udp: std::env::var_os("FERRY_SSH_WORKER_NO_UDP").is_none(),
+            ..Parsed::default()
+        };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -210,6 +217,7 @@ Options:
                 "--json" => parsed.json = true,
                 "--batch" => parsed.batch = true,
                 "--install" => parsed.install = true,
+                "--no-udp" => parsed.udp = false,
                 "--cwd" => {
                     parsed.cwd = Some(args.next().context("--cwd needs a DIRECTORY")?.clone())
                 }

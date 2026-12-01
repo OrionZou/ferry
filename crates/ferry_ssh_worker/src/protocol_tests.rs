@@ -16,6 +16,7 @@ fn messages_round_trip() {
                 history_bytes: 0,
                 env: vec![("TERM".into(), "xterm-256color".into())],
                 cwd: Some("~/repos".into()),
+                features: vec![feature::FLOW.into(), feature::UDP.into()],
             }),
         }),
         ClientMessage::Hello(Hello {
@@ -49,6 +50,7 @@ fn messages_round_trip() {
             rows: 30,
         },
         ClientMessage::Ping,
+        ClientMessage::OutputAck { received: 1 << 40 },
     ];
     let mut stream = Vec::new();
     for message in &client {
@@ -67,6 +69,12 @@ fn messages_round_trip() {
             input_received: 0,
             shell: "/bin/zsh".into(),
             busy: false,
+            features: vec![feature::SKIP.into()],
+            udp: Some(UdpOffer {
+                port: 60001,
+                channel: 7,
+                key: "a2V5".into(),
+            }),
         }),
         ServerMessage::Output {
             offset: 3,
@@ -93,6 +101,15 @@ fn messages_round_trip() {
             pid: 42,
         }),
         ServerMessage::Error("nope".into()),
+        ServerMessage::Skipped {
+            from: 10,
+            to: 5000,
+            data: b"\x1b[?1049h".to_vec(),
+        },
+        ServerMessage::EchoAck {
+            input: 4,
+            output: 99,
+        },
     ];
     let mut stream = Vec::new();
     for message in &server {
@@ -118,4 +135,20 @@ fn rejects_bad_frames() {
     assert!(ServerMessage::read_from(&mut Cursor::new(vec![1, 0, 0, 0, 250])).is_err());
     let huge = ((MAX_FRAME_LEN + 1) as u32).to_le_bytes();
     assert!(ServerMessage::read_from(&mut Cursor::new(huge.to_vec())).is_err());
+}
+
+#[test]
+fn attach_messages_from_older_peers_still_parse() {
+    // An attach request and answer as protocol 3 clients and daemons wrote them.
+    let request: AttachRequest = serde_json::from_str(
+        r#"{"session":"s","client_id":"c","cols":80,"rows":24,"resume_output_offset":null,"history_bytes":0,"env":[]}"#,
+    )
+    .unwrap();
+    assert!(request.features.is_empty());
+    let attached: Attached = serde_json::from_str(
+        r#"{"created":false,"output_offset":0,"truncated":false,"input_received":0,"shell":"sh","busy":false}"#,
+    )
+    .unwrap();
+    assert!(!attached.has_feature(feature::FLOW));
+    assert_eq!(attached.udp, None);
 }

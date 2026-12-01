@@ -396,20 +396,21 @@ pub enum LinkState {
     Off,
 }
 
-/// The private OSC sequence that tells Ferry the link state, so its tab can show it. Other
-/// terminals ignore it.
-pub fn link_state_sequence(state: LinkState) -> &'static str {
+/// The private OSC sequence that tells Ferry the link state and the session's name, so its tab
+/// can show them. Other terminals ignore it. `session` is a validated session name, so it holds
+/// no `;` or control characters.
+pub fn link_state_sequence(state: LinkState, session: &str) -> String {
     match state {
-        LinkState::Up => "\x1b]6973;link=up\x07",
-        LinkState::Down => "\x1b]6973;link=down\x07",
-        LinkState::Off => "\x1b]6973;link=off\x07",
+        LinkState::Up => format!("\x1b]6973;link=up;session={session}\x07"),
+        LinkState::Down => format!("\x1b]6973;link=down;session={session}\x07"),
+        LinkState::Off => "\x1b]6973;link=off\x07".to_owned(),
     }
 }
 
-/// Tells the terminal the state of the link to the remote host.
-pub fn report_link_state(state: LinkState) {
+/// Tells the terminal the state of the link to the remote host of the session `session`.
+pub fn report_link_state(state: LinkState, session: &str) {
     let mut stderr = io::stderr().lock();
-    let _ = stderr.write_all(link_state_sequence(state).as_bytes());
+    let _ = stderr.write_all(link_state_sequence(state, session).as_bytes());
     let _ = stderr.flush();
 }
 
@@ -432,6 +433,12 @@ pub struct AltScreenTracker {
 impl AltScreenTracker {
     pub fn is_active(&self) -> bool {
         self.active
+    }
+
+    /// Sets the state, as when output that was not observed is known to have changed it.
+    pub fn set_active(&mut self, active: bool) {
+        self.active = active;
+        self.tail.clear();
     }
 
     pub fn observe(&mut self, data: &[u8]) {

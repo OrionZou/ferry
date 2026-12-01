@@ -16,12 +16,19 @@
 
 pub mod client;
 pub mod daemon;
+pub mod datagram;
 pub mod history;
 pub mod ipc;
 pub mod output_log;
+pub mod predict;
 pub mod protocol;
 pub mod proxy;
 #[cfg_attr(windows, path = "pty_windows.rs")]
 pub mod pty;
 pub mod remote;
+pub mod screen;
+pub mod skip;
 pub mod terminal;
+pub mod trace;
+pub mod udp_client;
+pub mod udp_server;

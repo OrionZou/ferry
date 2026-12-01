@@ -78,6 +78,33 @@ pub struct AttachRequest {
     /// a running session.
     #[serde(default)]
     pub cwd: Option<String>,
+    /// What the client can do beyond the basic protocol (see [`feature`]). Daemons ignore what
+    /// they do not know and answer with what they agreed to in [`Attached::features`].
+    #[serde(default)]
+    pub features: Vec<String>,
+}
+
+/// Optional parts of the protocol, agreed on when attaching. Older daemons and clients know
+/// none of them, so neither side uses one the other did not name.
+pub mod feature {
+    /// The client acknowledges output (`OutputAck`), and the daemon keeps at most a window of
+    /// unacknowledged output on the way.
+    pub const FLOW: &str = "flow";
+    /// Output far behind when the user presses Ctrl-C is skipped (`Skipped`).
+    pub const SKIP: &str = "skip";
+    /// The daemon says which output follows which input (`EchoAck`), for predicted echoes.
+    pub const ECHO: &str = "echo";
+    /// The daemon offers a UDP channel for the session ([`super::UdpOffer`]).
+    pub const UDP: &str = "udp";
+}
+
+/// A UDP channel the daemon opened for the attaching client (see [`crate::datagram`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UdpOffer {
+    pub port: u16,
+    pub channel: u64,
+    /// The channel's key, in base64.
+    pub key: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +119,17 @@ pub struct Attached {
     pub shell: String,
     /// A program other than the shell is in the foreground.
     pub busy: bool,
+    /// The optional parts of the protocol in use (see [`feature`]).
+    #[serde(default)]
+    pub features: Vec<String>,
+    #[serde(default)]
+    pub udp: Option<UdpOffer>,
+}
+
+impl Attached {
+    pub fn has_feature(&self, name: &str) -> bool {
+        self.features.iter().any(|feature| feature == name)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,22 +152,50 @@ pub struct SessionInfo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClientMessage {
     Hello(Hello),
-    Input { offset: u64, data: Vec<u8> },
-    Resize { cols: u16, rows: u16 },
+    Input {
+        offset: u64,
+        data: Vec<u8>,
+    },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
     Ping,
+    /// The client has the output before `received` ([`feature::FLOW`]).
+    OutputAck {
+        received: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ServerMessage {
     Attached(Attached),
-    Output { offset: u64, data: Vec<u8> },
-    InputAck { received: u64 },
-    Exited { code: i32 },
+    Output {
+        offset: u64,
+        data: Vec<u8>,
+    },
+    InputAck {
+        received: u64,
+    },
+    Exited {
+        code: i32,
+    },
     Pong,
     Sessions(Vec<SessionInfo>),
     History(Vec<u8>),
     Info(DaemonInfo),
     Error(String),
+    /// The output `[from, to)` is skipped; `data` stands for it ([`feature::SKIP`]).
+    Skipped {
+        from: u64,
+        to: u64,
+        data: Vec<u8>,
+    },
+    /// See [`crate::datagram::EchoAck`] ([`feature::ECHO`]).
+    EchoAck {
+        input: u64,
+        output: u64,
+    },
 }
 
 mod kind {
@@ -137,6 +203,7 @@ mod kind {
     pub const INPUT: u8 = 2;
     pub const RESIZE: u8 = 3;
     pub const PING: u8 = 4;
+    pub const OUTPUT_ACK: u8 = 5;
     pub const ATTACHED: u8 = 101;
     pub const OUTPUT: u8 = 102;
     pub const INPUT_ACK: u8 = 103;
@@ -146,6 +213,8 @@ mod kind {
     pub const ERROR: u8 = 107;
     pub const HISTORY: u8 = 108;
     pub const INFO: u8 = 109;
+    pub const SKIPPED: u8 = 110;
+    pub const ECHO_ACK: u8 = 111;
 }
 
 #[derive(Serialize, Deserialize)]
@@ -207,6 +276,9 @@ impl ClientMessage {
                 }),
             ),
             ClientMessage::Ping => (kind::PING, Vec::new()),
+            ClientMessage::OutputAck { received } => {
+                (kind::OUTPUT_ACK, received.to_le_bytes().to_vec())
+            }
         };
         frame(kind, &payload)
     }
@@ -226,6 +298,9 @@ impl ClientMessage {
                 }
             }
             kind::PING => ClientMessage::Ping,
+            kind::OUTPUT_ACK => ClientMessage::OutputAck {
+                received: split_offset(payload)?.0,
+            },
             _ => return Err(invalid("unknown client message")),
         })
     }
@@ -253,6 +328,14 @@ impl ServerMessage {
             ServerMessage::History(data) => (kind::HISTORY, data.clone()),
             ServerMessage::Info(info) => (kind::INFO, json(info)),
             ServerMessage::Error(message) => (kind::ERROR, json(message)),
+            ServerMessage::Skipped { from, to, data } => {
+                let mut payload = with_offset(*from, &to.to_le_bytes());
+                payload.extend_from_slice(data);
+                (kind::SKIPPED, payload)
+            }
+            ServerMessage::EchoAck { input, output } => {
+                (kind::ECHO_ACK, with_offset(*input, &output.to_le_bytes()))
+            }
         };
         frame(kind, &payload)
     }
@@ -275,6 +358,18 @@ impl ServerMessage {
             kind::HISTORY => ServerMessage::History(payload.to_vec()),
             kind::INFO => ServerMessage::Info(from_json(payload)?),
             kind::ERROR => ServerMessage::Error(from_json(payload)?),
+            kind::SKIPPED => {
+                let (from, rest) = split_offset(payload)?;
+                let (to, data) = split_offset(&rest)?;
+                ServerMessage::Skipped { from, to, data }
+            }
+            kind::ECHO_ACK => {
+                let (input, rest) = split_offset(payload)?;
+                ServerMessage::EchoAck {
+                    input,
+                    output: split_offset(&rest)?.0,
+                }
+            }
             _ => return Err(invalid("unknown server message")),
         })
     }

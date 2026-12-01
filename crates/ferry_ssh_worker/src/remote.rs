@@ -21,6 +21,8 @@ pub const WINDOWS: &str = "Windows";
 const BEGIN: &str = "FSW-PROBE";
 const SESSIONS: &str = "FSW-SESSIONS";
 const END: &str = "FSW-END";
+/// What the bootstrap prints before it becomes the proxy (see [`bootstrap_command`]).
+pub const PROXY_MARKER: &str = "FSW-PROXY";
 
 /// How to run `ssh` to the remote host.
 #[derive(Clone, Debug, Default)]
@@ -60,6 +62,10 @@ pub struct RemoteInfo {
     pub installed_now: bool,
     /// The host's sessions, when a compatible worker was found.
     pub sessions: Vec<SessionInfo>,
+    /// `$SSH_CONNECTION` there: the client's and the server's address and port as the SSH
+    /// server saw them.
+    #[serde(skip)]
+    pub ssh_connection: Option<String>,
 }
 
 /// The shell that the remote host's SSH server runs commands with.
@@ -93,6 +99,16 @@ impl RemoteInfo {
     pub fn worker_command(&self, worker: &str, args: &[&str]) -> String {
         worker_command(self.command_shell(), worker, args)
     }
+
+    /// The address the SSH client reached the host at, as the host saw it.
+    pub fn server_ip(&self) -> Option<std::net::IpAddr> {
+        self.ssh_connection
+            .as_deref()?
+            .split_whitespace()
+            .nth(2)?
+            .parse()
+            .ok()
+    }
 }
 
 /// The command that runs the worker at `worker` with `args` under `shell`.
@@ -124,7 +140,7 @@ pub fn worker_command(shell: CommandShell, worker: &str, args: &[&str]) -> Strin
 impl SshTarget {
     /// An `ssh` command for this target that runs `remote_command`. A `RemoteCommand` set for
     /// the host in the SSH configuration is left out: `ssh` refuses to run with both, and it is
-    /// what new sessions run instead (see [`configured_remote_command`]).
+    /// what new sessions run instead (see [`ssh_settings`]).
     pub fn command(&self, extra_options: &[&str], remote_command: &str) -> Command {
         let mut command = Command::new(&self.program);
         command
@@ -138,20 +154,40 @@ impl SshTarget {
     }
 }
 
-/// The `RemoteCommand` that the SSH configuration sets for the target's host, which a new
-/// session runs in its shell when it starts (for example `cd ~/repos`).
-pub fn configured_remote_command(target: &SshTarget) -> Option<String> {
+/// What the SSH configuration says about the target's host.
+#[derive(Clone, Debug, Default)]
+pub struct SshSettings {
+    /// The `RemoteCommand` set for the host, which a new session runs in its shell when it
+    /// starts (for example `cd ~/repos`).
+    pub remote_command: Option<String>,
+    /// The host name `ssh` connects to, after aliases.
+    pub hostname: Option<String>,
+}
+
+/// Reads the SSH configuration for the target with `ssh -G`.
+pub fn ssh_settings(target: &SshTarget) -> SshSettings {
     let output = run_to_completion(
         Command::new(&target.program)
             .arg("-G")
             .args(&target.options)
             .arg(&target.destination),
-    )
-    .ok()?;
+    );
+    let Ok(output) = output else {
+        return SshSettings::default();
+    };
     if !output.status.success() {
-        return None;
+        return SshSettings::default();
     }
-    parse_remote_command(&String::from_utf8_lossy(&output.stdout))
+    let config = String::from_utf8_lossy(&output.stdout);
+    SshSettings {
+        remote_command: parse_remote_command(&config),
+        hostname: config.lines().find_map(|line| {
+            let (key, value) = line.split_once(' ')?;
+            key.eq_ignore_ascii_case("hostname")
+                .then(|| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        }),
+    }
 }
 
 /// The `remotecommand` line of what `ssh -G` prints, unless it is unset.
@@ -166,6 +202,12 @@ pub(crate) fn parse_remote_command(config: &str) -> Option<String> {
 
 /// The check run on the remote host under `sh`. It must not contain single quotes.
 fn probe_script() -> String {
+    format!("{}\n{}", probe_header(), probe_footer())
+}
+
+/// The part of the check that finds the worker, leaving it in `$found` and its
+/// `protocol-version` in `$foundv`.
+fn probe_header() -> String {
     format!(
         r#"echo {BEGIN}
 echo "os=$(uname -s)"
@@ -173,19 +215,54 @@ echo "arch=$(uname -m)"
 echo "home=$HOME"
 echo "shell=$SHELL"
 echo "hostname=$(hostname 2>/dev/null || uname -n)"
+echo "sshconn=$SSH_CONNECTION"
 found=
+foundv=
 for c in "$HOME/{INSTALL_DIR}/ferry-ssh-worker" "$(command -v ferry-ssh-worker 2>/dev/null)" /opt/ferry/ferry-ssh-worker /Applications/Ferry.app/Contents/MacOS/ferry-ssh-worker "$HOME/Applications/Ferry.app/Contents/MacOS/ferry-ssh-worker"; do
   if [ -n "$c" ] && [ -x "$c" ]; then
     v=$("$c" protocol-version 2>/dev/null)
     echo "candidate=$v|$c"
-    case "$v" in "{PROTOCOL_VERSION} "*) if [ -z "$found" ]; then found="$c"; fi ;; esac
+    case "$v" in "{PROTOCOL_VERSION} "*) if [ -z "$found" ]; then found="$c"; foundv="$v"; fi ;; esac
   fi
-done
-echo {SESSIONS}
+done"#
+    )
+}
+
+/// The end of the check: the sessions of the worker found.
+fn probe_footer() -> String {
+    format!(
+        r#"echo {SESSIONS}
 if [ -n "$found" ]; then "$found" list 2>/dev/null; fi
 echo
 echo {END}"#
     )
+}
+
+/// The command of the first SSH connection to a POSIX host: the check, and when it finds a
+/// worker of exactly this version, the proxy right away, so that attaching takes one SSH
+/// connection instead of two. Otherwise it ends like the check, and the client installs or
+/// updates the worker as before. It prints `proxy=PATH` and [`PROXY_MARKER`] on lines of
+/// their own before the proxy starts.
+pub fn bootstrap_command() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    single_quoted(&format!(
+        r#"{}
+if [ -n "$found" ] && [ "$foundv" = "{PROTOCOL_VERSION} {version}" ]; then echo "proxy=$found"; echo {PROXY_MARKER}; exec "$found" proxy; fi
+{}"#,
+        probe_header(),
+        probe_footer()
+    ))
+}
+
+/// What the bootstrap printed before the proxy started: the host and the worker found.
+pub fn parse_bootstrap(stdout: &str) -> Option<(RemoteInfo, String)> {
+    let worker = stdout
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("proxy="))?
+        .to_owned();
+    let mut info = parse_probe(&format!("{stdout}\n{SESSIONS}\n{END}\n"))?;
+    info.worker = Some(worker.clone());
+    Some((info, worker))
 }
 
 /// The check run on a Windows host under PowerShell, printing what [`probe_script`] does.
@@ -204,6 +281,7 @@ $shell = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell).De
 if (-not $shell) {{ $shell = 'cmd.exe' }}
 "shell=$shell"
 "hostname=$([System.Net.Dns]::GetHostName())"
+"sshconn=$env:SSH_CONNECTION"
 $found = $null
 $candidates = @(
   (Join-Path $env:USERPROFILE '.ferry-ssh-worker\bin\ferry-ssh-worker.exe'),
@@ -315,6 +393,9 @@ pub(crate) fn parse_probe(stdout: &str) -> Option<RemoteInfo> {
             "home" => info.home = value.to_owned(),
             "shell" => info.login_shell = value.to_owned(),
             "hostname" => info.hostname = value.to_owned(),
+            "sshconn" if !value.trim().is_empty() => {
+                info.ssh_connection = Some(value.trim().to_owned())
+            }
             "candidate" => {
                 let Some((version, path)) = value.split_once('|') else {
                     continue;
