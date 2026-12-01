@@ -290,8 +290,9 @@ fi
 
 # Ferry ships ferry-ssh-worker (persistent remote shells) next to its binary, plus the
 # worker for other platforms in ferry-ssh-worker-binaries/, which it installs on remote
-# hosts that have none. macOS workers can only be built on macOS: put them in
-# $FERRY_SSH_WORKER_EXTRA_BINARIES/<platform>/ferry-ssh-worker to include them.
+# hosts that have none. macOS and Windows workers can only be built there: put them in
+# $FERRY_SSH_WORKER_EXTRA_BINARIES/<platform>/ (ferry-ssh-worker, or ferry-ssh-worker.exe
+# for Windows) to include them.
 WORKER_PATH=""
 WORKER_BINARIES_DIR=""
 if [[ "$RELEASE_CHANNEL" == "oss" && "$ARTIFACT" == "app" ]]; then
