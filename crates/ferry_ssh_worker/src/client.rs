@@ -37,6 +37,8 @@ pub struct AttachOptions {
     pub history_bytes: u64,
     /// Where a newly started session's shell starts.
     pub cwd: Option<String>,
+    /// A command that a newly started session's shell runs first, as if typed.
+    pub start_command: Option<String>,
 }
 
 enum Event {
@@ -387,6 +389,13 @@ impl Client {
         if input.is_empty() {
             return false;
         }
+        self.send_input(input);
+        false
+    }
+
+    /// Sends input to the session, or keeps it until attached; it is sent again until the
+    /// session confirms it.
+    fn send_input(&mut self, input: Vec<u8>) {
         let offset = self.input_total;
         self.input_total += input.len() as u64;
         self.unacked.extend(&input);
@@ -398,7 +407,6 @@ impl Client {
                 });
             }
         }
-        false
     }
 
     fn handle_server_message(&mut self, message: ServerMessage) -> Result<()> {
@@ -419,6 +427,11 @@ impl Client {
                     let data: Vec<u8> = self.unacked.iter().copied().collect();
                     if let Some(connection) = &mut self.connection {
                         connection.send(&ClientMessage::Input { offset, data });
+                    }
+                }
+                if attached.created {
+                    if let Some(command) = self.options.start_command.take() {
+                        self.send_input(format!("{command}\r").into_bytes());
                     }
                 }
                 if was_disconnected {

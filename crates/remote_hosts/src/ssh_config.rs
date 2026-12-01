@@ -20,6 +20,8 @@ pub const FERRY_CONFIG_TEMPLATE: &str = "\
 #     HostName 192.168.1.10
 #     User me
 #     Port 22
+#     # Run in each new session when it starts. 每个新会话启动时先执行：
+#     RemoteCommand cd ~/repos
 
 # Hosts from your own SSH config are available too. Keep this at the end of the file.
 # 下面这段让 ~/.ssh/config 里的主机也能用，请保留在文件末尾。
