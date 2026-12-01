@@ -24,7 +24,7 @@ struct MockHandler {
     identity_reported: bool,
     d_proto_hooks: Vec<DProtoHook>,
     pluggable_notifications: Vec<(Option<String>, String)>,
-    remote_link_states: Vec<Option<bool>>,
+    remote_link_states: Vec<(Option<bool>, Option<String>)>,
     cwd_updates: Vec<String>,
     registered_session_ids: HashSet<SessionId>,
     should_validate_dcs_hook_session_id: bool,
@@ -243,8 +243,8 @@ impl Handler for MockHandler {
         self.cwd_updates.push(path);
     }
 
-    fn set_remote_link_state(&mut self, is_up: Option<bool>) {
-        self.remote_link_states.push(is_up);
+    fn set_remote_link_state(&mut self, is_up: Option<bool>, session: Option<String>) {
+        self.remote_link_states.push((is_up, session));
     }
 
     fn set_keyboard_enhancement_flags(
@@ -914,12 +914,16 @@ fn parse_sourced_rc_file_hook_with_uname() {
 #[test]
 fn parse_ferry_remote_link_state() {
     let bytes: &[u8] =
-        b"\x1b]6973;link=up\x07a\x1b]6973;link=down\x1b\\b\x1b]6973;link=off\x07\x1b]6973;bogus\x07";
+        b"\x1b]6973;link=up\x07a\x1b]6973;link=down;session=main\x1b\\b\x1b]6973;link=off\x07\x1b]6973;bogus\x07";
     let (_, handler) = parse_bytes(bytes);
 
     assert_eq!(
         handler.remote_link_states,
-        vec![Some(true), Some(false), None]
+        vec![
+            (Some(true), None),
+            (Some(false), Some("main".to_owned())),
+            (None, None)
+        ]
     );
 }
 

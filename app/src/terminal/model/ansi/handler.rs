@@ -406,6 +406,6 @@ pub trait Handler {
 
     /// Callback for the state of a ferry-ssh-worker client's link to its remote host, sent
     /// with the private `OSC 6973 ; link=up|down|off` sequence. `None` means the client is
-    /// done and no state should be shown.
-    fn set_remote_link_state(&mut self, _is_up: Option<bool>) {}
+    /// done and no state should be shown. `session` is the name of the client's session.
+    fn set_remote_link_state(&mut self, _is_up: Option<bool>, _session: Option<String>) {}
 }

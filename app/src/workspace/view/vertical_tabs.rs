@@ -34,7 +34,7 @@ use warpui::ui_components::components::{UiComponent, UiComponentStyles};
 use warpui::ui_components::text_input::TextInput;
 use warpui::{AppContext, EntityId, SingletonEntity, ViewHandle, WindowId};
 
-use super::{render_group_member_icon_collage, select_unique_pane_kinds};
+use super::select_unique_pane_kinds;
 use crate::appearance::Appearance;
 use crate::code::editor::{add_color, remove_color};
 use crate::code::icon_from_file_path;
@@ -89,7 +89,10 @@ const GROUP_ACTION_BUTTON_PADDING: f32 = 2.;
 const GROUP_ACTION_BUTTON_GAP: f32 = 2.;
 const ROW_CORNER_RADIUS: f32 = 4.;
 const TAB_GROUP_MEMBER_INDENT: f32 = 12.;
-const TAB_GROUP_ICON_SIZE: f32 = 16.;
+/// The tab group header is a slim heading over its tabs, not a row like them.
+const TAB_GROUP_HEADER_CHEVRON_SIZE: f32 = 12.;
+const TAB_GROUP_HEADER_CHEVRON_GAP: f32 = 4.;
+const TAB_GROUP_HEADER_VERTICAL_PADDING: f32 = 1.;
 const TAB_GROUP_CONTENT_INSET: f32 = 4.;
 const BADGE_ICON_SIZE: f32 = 12.;
 const DETAIL_SIDECAR_DEFAULT_WIDTH: f32 = 320.;
@@ -2589,14 +2592,10 @@ fn render_tab_group_header_icon_button(
     .finish()
 }
 
-/// Renders the header row for a tab group: leading icon (chevron when expanded,
-/// member icon collage when collapsed), title + "N tabs", and (on hover) kebab
-/// + close buttons. Single-clicking outside the per-button regions toggles
-/// collapse; double-clicking opens the inline rename editor.
-///
-/// `collapsed_member_kinds` is the deduped list of pane kinds used to build the
-/// icon collage shown in place of the chevron when the group is collapsed.
-/// Pass `None` when the group is expanded; the chevron is rendered instead.
+/// Renders the header row for a tab group as a slim, one-line heading over its tabs: a
+/// chevron (down when expanded, right when collapsed), the title, "N tabs", and (on hover)
+/// kebab + close buttons. Single-clicking outside the per-button regions toggles collapse;
+/// double-clicking opens the inline rename editor.
 #[allow(clippy::too_many_arguments)]
 fn render_grouped_tabs_header(
     group: &TabGroup,
@@ -2607,7 +2606,6 @@ fn render_grouped_tabs_header(
     show_action_buttons: bool,
     is_being_renamed: bool,
     rename_editor: Option<&ViewHandle<EditorView>>,
-    collapsed_member_kinds: Option<&[SummaryPaneKind]>,
     app: &AppContext,
 ) -> Box<dyn Element> {
     let appearance = Appearance::as_ref(app);
@@ -2617,34 +2615,19 @@ fn render_grouped_tabs_header(
     let sub_text_color = theme.sub_text_color(theme.background());
     let group_id = group.id;
 
-    // Collapsed groups show the icon collage (same component as horizontal tab
-    // groups) in place of the chevron, sized to VERTICAL_TABS_ICON_SIZE so
-    // the 2-icon variant matches the tab Summary Pair layout exactly.
-    let tab_group_icon = if is_collapsed {
-        let kinds = collapsed_member_kinds.unwrap_or(&[]);
-        render_group_member_icon_collage(kinds, VERTICAL_TABS_ICON_SIZE, appearance)
+    let chevron = if is_collapsed {
+        WarpIcon::ChevronRight
     } else {
-        let chevron_button = render_tab_group_header_icon_button(
-            WarpIcon::ChevronDown,
-            TAB_GROUP_ICON_SIZE,
-            main_text_color,
-            internal_colors::fg_overlay_2(theme),
-            mouse_states.chevron.clone(),
-            Some(WorkspaceAction::ToggleTabGroupCollapsed(group_id)),
-        );
-        // Center the chevron in a `VERTICAL_TABS_ICON_SIZE` slot so the
-        // title aligns with member rows.
-        Flex::row()
-            .with_main_axis_size(MainAxisSize::Max)
-            .with_main_axis_alignment(MainAxisAlignment::Center)
-            .with_cross_axis_alignment(CrossAxisAlignment::Center)
-            .with_child(chevron_button)
-            .finish()
+        WarpIcon::ChevronDown
     };
-    let tab_group_icon = ConstrainedBox::new(tab_group_icon)
-        .with_width(VERTICAL_TABS_ICON_SIZE)
-        .with_height(VERTICAL_TABS_ICON_SIZE)
-        .finish();
+    let chevron_button = render_tab_group_header_icon_button(
+        chevron,
+        TAB_GROUP_HEADER_CHEVRON_SIZE,
+        sub_text_color,
+        internal_colors::fg_overlay_2(theme),
+        mouse_states.chevron.clone(),
+        Some(WorkspaceAction::ToggleTabGroupCollapsed(group_id)),
+    );
 
     let title_element: Box<dyn Element> =
         if let Some(editor) = rename_editor.filter(|_| is_being_renamed) {
@@ -2655,6 +2638,7 @@ fn render_grouped_tabs_header(
                 .clone()
                 .unwrap_or_else(|| i18n::tr("New Group").to_string());
             Text::new_inline(title_text, font_family, 12.)
+                .with_style(Properties::default().weight(Weight::Semibold))
                 .with_clip(ClipConfig::ellipsis())
                 .with_color(main_text_color.into())
                 .finish()
@@ -2665,14 +2649,13 @@ fn render_grouped_tabs_header(
         i18n::tr!("{count} tabs", count = member_count)
     };
     let subtitle = Text::new_inline(subtitle_text, font_family, 10.)
-        .with_clip(ClipConfig::ellipsis())
         .with_color(sub_text_color.into())
         .finish();
-    let text_column: Box<dyn Element> = Flex::column()
+    let text_row: Box<dyn Element> = Flex::row()
         .with_main_axis_size(MainAxisSize::Min)
-        .with_cross_axis_alignment(CrossAxisAlignment::Start)
-        .with_spacing(1.)
-        .with_child(title_element)
+        .with_cross_axis_alignment(CrossAxisAlignment::Center)
+        .with_spacing(6.)
+        .with_child(Shrinkable::new(1., title_element).finish())
         .with_child(subtitle)
         .finish();
 
@@ -2722,9 +2705,9 @@ fn render_grouped_tabs_header(
                 Flex::row()
                     .with_main_axis_size(MainAxisSize::Max)
                     .with_cross_axis_alignment(CrossAxisAlignment::Center)
-                    .with_spacing(ICON_TEXT_GAP)
-                    .with_child(tab_group_icon)
-                    .with_child(Shrinkable::new(1., text_column).finish())
+                    .with_spacing(TAB_GROUP_HEADER_CHEVRON_GAP)
+                    .with_child(chevron_button)
+                    .with_child(Shrinkable::new(1., text_row).finish())
                     .finish(),
             )
             .finish(),
@@ -2739,7 +2722,11 @@ fn render_grouped_tabs_header(
             WarpThemeFill::Solid(ColorU::transparent_black())
         };
         let mut container = Container::new(row)
-            .with_padding(Padding::uniform(GROUP_HORIZONTAL_PADDING))
+            .with_padding(
+                Padding::uniform(TAB_GROUP_HEADER_VERTICAL_PADDING)
+                    .with_left(GROUP_ACTION_BUTTON_PADDING)
+                    .with_right(GROUP_ACTION_BUTTON_PADDING),
+            )
             .with_corner_radius(CornerRadius::with_all(Radius::Pixels(ROW_CORNER_RADIUS)))
             .with_border(Border::all(1.).with_border_fill(border_fill));
         if is_header_selected || state.is_hovered() {
@@ -2849,10 +2836,6 @@ fn render_grouped_tab_container(
             .current_workspace_state
             .is_tab_group_being_renamed(group.id);
         let rename_editor = is_being_renamed.then(|| workspace.tab_group_rename_editor.clone());
-        // Compute member kinds only when collapsed — the collage is only
-        // rendered then, so this skips the per-tab pane walk when expanded.
-        let collapsed_member_kinds =
-            is_collapsed.then(|| workspace.compute_group_member_kinds(group.id, app));
         content.add_child(render_grouped_tabs_header(
             &group,
             member_count,
@@ -2862,7 +2845,6 @@ fn render_grouped_tab_container(
             hover_state.is_hovered(),
             is_being_renamed,
             rename_editor.as_ref(),
-            collapsed_member_kinds.as_deref(),
             app,
         ));
 
@@ -4000,6 +3982,24 @@ fn remote_link_state(pane: &TypedPane<'_>, app: &AppContext) -> Option<bool> {
     }
 }
 
+/// The name of a terminal pane's ferry-ssh-worker session, while it reports its state.
+fn remote_session_name(pane: &TypedPane<'_>, app: &AppContext) -> Option<String> {
+    match pane {
+        TypedPane::Terminal(terminal_pane) => terminal_pane
+            .terminal_view(app)
+            .as_ref(app)
+            .remote_session_name()
+            .map(str::to_owned),
+        TypedPane::Code(_)
+        | TypedPane::File
+        | TypedPane::Notebook
+        | TypedPane::Workflow
+        | TypedPane::Settings
+        | TypedPane::EnvVarCollection
+        | TypedPane::Other => None,
+    }
+}
+
 fn render_pane_title_slot(
     props: &PaneProps<'_>,
     generated_title: impl FnOnce() -> Box<dyn Element>,
@@ -4009,8 +4009,32 @@ fn render_pane_title_slot(
     appearance: &Appearance,
     app: &AppContext,
 ) -> Box<dyn Element> {
-    let title = render_title_override(props, font_size, text_color, clip, appearance, app)
-        .unwrap_or_else(generated_title);
+    let session_name =
+        remote_session_name(&props.typed, app).filter(|_| !props.shows_inline_tab_rename_editor());
+    let title = match session_name {
+        // A ferry-ssh-worker session shows its name, then what runs in it. A tab renamed by
+        // the user shows that name instead of the session's.
+        Some(session_name) => {
+            let name = props
+                .custom_vertical_tabs_title
+                .clone()
+                .or_else(|| props.display_title_override.clone())
+                .unwrap_or(session_name);
+            let name = Text::new_inline(name, appearance.ui_font_family(), font_size)
+                .with_style(Properties::default().weight(Weight::Semibold))
+                .with_color(text_color.into())
+                .finish();
+            Flex::row()
+                .with_main_axis_size(MainAxisSize::Min)
+                .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                .with_spacing(6.)
+                .with_child(name)
+                .with_child(Shrinkable::new(1., generated_title()).finish())
+                .finish()
+        }
+        None => render_title_override(props, font_size, text_color, clip, appearance, app)
+            .unwrap_or_else(generated_title),
+    };
     let title = match remote_link_state(&props.typed, app) {
         Some(is_up) => Flex::row()
             .with_main_axis_size(MainAxisSize::Min)

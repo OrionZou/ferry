@@ -981,13 +981,20 @@ where
             b"112" => self.handler.reset_color(color_index::CURSOR),
 
             // Ferry's private sequence: the state of a ferry-ssh-worker client's link to its
-            // remote host. Format: OSC 6973 ; link=up|down|off ST
-            b"6973" => match params.get(1).copied() {
-                Some(b"link=up") => self.handler.set_remote_link_state(Some(true)),
-                Some(b"link=down") => self.handler.set_remote_link_state(Some(false)),
-                Some(b"link=off") => self.handler.set_remote_link_state(None),
-                _ => unhandled(params),
-            },
+            // remote host, and the session's name.
+            // Format: OSC 6973 ; link=up|down [; session=NAME] ST, or OSC 6973 ; link=off ST
+            b"6973" => {
+                let session = params
+                    .get(2)
+                    .and_then(|param| param.strip_prefix(b"session="))
+                    .map(|name| String::from_utf8_lossy(name).into_owned());
+                match params.get(1).copied() {
+                    Some(b"link=up") => self.handler.set_remote_link_state(Some(true), session),
+                    Some(b"link=down") => self.handler.set_remote_link_state(Some(false), session),
+                    Some(b"link=off") => self.handler.set_remote_link_state(None, None),
+                    _ => unhandled(params),
+                }
+            }
 
             // FinalTerm prompt start/end marks.
             b"133" => match PromptMarker::try_from(&params[1..]) {

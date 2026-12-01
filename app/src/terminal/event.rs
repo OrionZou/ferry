@@ -139,7 +139,11 @@ pub enum Event {
     },
     /// The state of a ferry-ssh-worker client's link to its remote host: up, down, or `None`
     /// once the client is done.
-    RemoteLinkState(Option<bool>),
+    RemoteLinkState {
+        is_up: Option<bool>,
+        /// The name of the client's session, when it reports one.
+        session: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -475,7 +479,9 @@ impl Debug for Event {
             Event::ExitShell { session_id } => {
                 write!(f, "ExitShell(session: {session_id:?})")
             }
-            Event::RemoteLinkState(is_up) => write!(f, "RemoteLinkState({is_up:?})"),
+            Event::RemoteLinkState { is_up, session } => {
+                write!(f, "RemoteLinkState({is_up:?}, {session:?})")
+            }
         }
     }
 }

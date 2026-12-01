@@ -243,7 +243,9 @@ impl ModelEventDispatcher {
                 ModelEvent::PluggableNotification { title, body }
             }
             Event::ExitShell { session_id } => ModelEvent::ExitShell { session_id },
-            Event::RemoteLinkState(is_up) => ModelEvent::RemoteLinkState(is_up),
+            Event::RemoteLinkState { is_up, session } => {
+                ModelEvent::RemoteLinkState { is_up, session }
+            }
             _ => return,
         };
 
@@ -435,7 +437,11 @@ pub enum ModelEvent {
     },
     /// The state of a ferry-ssh-worker client's link to its remote host: up, down, or `None`
     /// once the client is done.
-    RemoteLinkState(Option<bool>),
+    RemoteLinkState {
+        is_up: Option<bool>,
+        /// The name of the client's session, when it reports one.
+        session: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug)]

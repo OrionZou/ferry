@@ -3062,9 +3062,9 @@ impl ansi::Handler for TerminalModel {
         }
     }
 
-    fn set_remote_link_state(&mut self, is_up: Option<bool>) {
+    fn set_remote_link_state(&mut self, is_up: Option<bool>, session: Option<String>) {
         self.event_proxy
-            .send_terminal_event(Event::RemoteLinkState(is_up));
+            .send_terminal_event(Event::RemoteLinkState { is_up, session });
     }
 
     fn set_keyboard_enhancement_flags(

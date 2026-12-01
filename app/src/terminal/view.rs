@@ -1920,6 +1920,9 @@ pub struct TerminalView {
     /// `None` when no such session reports its state.
     remote_link_state: Option<bool>,
 
+    /// The name of the ferry-ssh-worker session running here, while it reports its state.
+    remote_session_name: Option<String>,
+
     /// The shell of a ferry-ssh-worker session that is set up for Ferry once the worker
     /// reports that it is attached (see [`Self::schedule_auto_warpify`]).
     bootstrap_on_link_up: Option<ShellType>,
@@ -2663,6 +2666,7 @@ impl TerminalView {
             current_repo_path: None,
             terminal_title: Default::default(),
             remote_link_state: None,
+            remote_session_name: None,
             bootstrap_on_link_up: None,
             warpify_footer,
             pty_recorder: ctx
@@ -5266,7 +5270,7 @@ impl TerminalView {
                 self.terminal_title = title.to_owned();
                 self.update_pane_configuration(ctx);
             }
-            ModelEvent::RemoteLinkState(is_up) => {
+            ModelEvent::RemoteLinkState { is_up, session } => {
                 if *is_up == Some(true) {
                     if let Some(shell_type) = self.bootstrap_on_link_up.take() {
                         // A session attached again may have half a command left at its
@@ -5279,8 +5283,15 @@ impl TerminalView {
                         self.schedule_auto_warpify(shell_type, ctx);
                     }
                 }
-                if self.remote_link_state != *is_up {
+                // A client that is done reports no name; an older one never does.
+                let session = if is_up.is_some() {
+                    session.clone().or_else(|| self.remote_session_name.clone())
+                } else {
+                    None
+                };
+                if self.remote_link_state != *is_up || self.remote_session_name != session {
                     self.remote_link_state = *is_up;
+                    self.remote_session_name = session;
                     self.update_pane_configuration(ctx);
                     ctx.notify();
                 }
@@ -13507,6 +13518,11 @@ impl TerminalView {
     /// `None` when no such session reports its state.
     pub fn remote_link_state(&self) -> Option<bool> {
         self.remote_link_state
+    }
+
+    /// The name of the ferry-ssh-worker session running here, while it reports its state.
+    pub fn remote_session_name(&self) -> Option<&str> {
+        self.remote_session_name.as_deref()
     }
 
     fn register_subscriptions_for_warpify_footer(&mut self, ctx: &mut ViewContext<Self>) {
