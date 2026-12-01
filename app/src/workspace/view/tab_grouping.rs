@@ -6,13 +6,79 @@ use warpui::{EntityId, UpdateView, ViewContext};
 
 use super::{group_member_indices, Workspace};
 use crate::menu::{MenuItem, MenuItemFields};
-use crate::tab::{TabData, MOVE_TO_GROUP_LABEL};
+use crate::tab::{SelectedTabColor, TabData, MOVE_TO_GROUP_LABEL};
+use crate::ui_components::color_dot::TAB_COLOR_OPTIONS;
 use crate::workspace::action::{TabContextMenuAnchor, WorkspaceAction};
 use crate::workspace::tab_group::{TabGroup, TabGroupId};
 use crate::workspace::util::PaneViewLocator;
 
+/// The color of a remote host's tab group: one of the tab colors, picked from its name, so
+/// that a host keeps its color across restarts and computers.
+pub(crate) fn host_group_color(host: &str) -> warp_core::ui::theme::AnsiColorIdentifier {
+    // FNV-1a, which unlike the standard library's hashers is fixed.
+    let hash = host.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    TAB_COLOR_OPTIONS[(hash % TAB_COLOR_OPTIONS.len() as u64) as usize]
+}
+
 // TODO(johnturcoo) move tab grouping helpers here from workspace/view.rs.
 impl Workspace {
+    /// Moves the active tab into the tab group of the remote host `host`, after the group's
+    /// other tabs, so that a host's tabs stay together. When there is none yet, the group is
+    /// made, named after the host and in the host's color, at the end of the tabs.
+    pub(super) fn move_active_tab_to_host_group(
+        &mut self,
+        host: &str,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        if !FeatureFlag::GroupedTabs.is_enabled() {
+            return;
+        }
+        let tab_index = self.active_tab_index;
+        let Some(tab) = self.tabs.get(tab_index) else {
+            return;
+        };
+        let previous_group_id = tab.group_id;
+        let existing = self
+            .tab_groups
+            .values()
+            .find(|group| group.remote_host.as_deref() == Some(host))
+            .map(|group| group.id);
+        if existing.is_some() && existing == previous_group_id {
+            return;
+        }
+        // Where the tab goes, worked out before it joins: past the group's members, or for
+        // a new group past every other tab.
+        self.tabs[tab_index].group_id = None;
+        let (group_id, target) = match existing {
+            Some(group_id) => (
+                group_id,
+                self.index_after_group(group_id).unwrap_or(self.tabs.len()),
+            ),
+            None => {
+                let mut group = TabGroup::new();
+                group.name = Some(host.to_owned());
+                group.remote_host = Some(host.to_owned());
+                group.color = SelectedTabColor::Color(host_group_color(host));
+                let group_id = group.id;
+                self.tab_groups.insert(group_id, group);
+                let target = self.clamp_to_unpinned_region(&self.tabs, self.tabs.len());
+                (group_id, target)
+            }
+        };
+        self.tabs[tab_index].group_id = Some(group_id);
+        self.tabs[tab_index].pinned = false;
+        // The active tab follows the move.
+        self.move_tab_to_index(tab_index, target, ctx);
+        if let Some(previous_group_id) = previous_group_id {
+            self.prune_empty_tab_group(previous_group_id, ctx);
+        }
+        self.expand_tab_group(group_id, ctx);
+        ctx.dispatch_global_action("workspace:save_app", ());
+        ctx.notify();
+    }
+
     /// Clears the multi-selection on every tab.
     pub(super) fn clear_tab_multi_selection(&mut self, ctx: &mut ViewContext<Self>) {
         for tab in &mut self.tabs {

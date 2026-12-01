@@ -32,6 +32,9 @@ pub struct TabGroup {
     pub draggable_state: DraggableState,
     /// True when this whole group is pinned to the front of the tab list.
     pub pinned: bool,
+    /// The remote host whose tabs the group keeps together, for a group Ferry made. New
+    /// tabs opened from such a group do not join it.
+    pub remote_host: Option<String>,
 }
 
 impl TabGroup {
@@ -44,6 +47,7 @@ impl TabGroup {
             collapsed: false,
             draggable_state: Default::default(),
             pinned: false,
+            remote_host: None,
         }
     }
 }

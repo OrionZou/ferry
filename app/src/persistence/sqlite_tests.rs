@@ -515,6 +515,7 @@ fn test_sqlite_round_trips_tab_groups() {
                 color: SelectedTabColor::Color(AnsiColorIdentifier::Blue),
                 collapsed: true,
                 pinned: false,
+                remote_host: Some("box-1".to_string()),
             }],
         }],
         active_window_index: Some(0),
@@ -537,6 +538,7 @@ fn test_sqlite_round_trips_tab_groups() {
         SelectedTabColor::Color(AnsiColorIdentifier::Blue)
     );
     assert!(restored_group.collapsed);
+    assert_eq!(restored_group.remote_host.as_deref(), Some("box-1"));
 
     // The in-memory `TabGroupId` is minted fresh on restore, so we check that
     // the grouped tab points at the restored group, and the ungrouped tab
@@ -642,6 +644,7 @@ fn test_sqlite_round_trips_pinned_state() {
                     color: SelectedTabColor::default(),
                     collapsed: false,
                     pinned: true,
+                    remote_host: None,
                 },
                 TabGroupSnapshot {
                     id: unpinned_group_id,
@@ -649,6 +652,7 @@ fn test_sqlite_round_trips_pinned_state() {
                     color: SelectedTabColor::default(),
                     collapsed: false,
                     pinned: false,
+                    remote_host: None,
                 },
             ],
         }],

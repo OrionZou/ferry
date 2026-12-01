@@ -52,6 +52,8 @@ pub struct TabGroupSnapshot {
     pub color: SelectedTabColor,
     pub collapsed: bool,
     pub pinned: bool,
+    /// The remote host whose tabs the group keeps together, for a group Ferry made.
+    pub remote_host: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
