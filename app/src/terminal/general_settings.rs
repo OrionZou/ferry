@@ -89,9 +89,11 @@ impl DefaultSessionMode {
 }
 
 define_settings_group!(GeneralSettings, settings: [
+    // Ferry closes tabs, windows and the app straight away, without asking about
+    // running processes. Users can turn the warning back on in Settings.
     show_warning_before_quitting: ShowWarningBeforeQuitting {
         type: bool,
-        default: true,
+        default: false,
         supported_platforms: SupportedPlatforms::DESKTOP,
         sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
         private: false,
