@@ -102,6 +102,8 @@ pub enum RemoteHostsPanelEvent {
     /// `was_set_up_before` says the shell already existed and may carry an earlier setup, and
     /// `after_setup` is run in it once it is set up.
     RunInNewTab {
+        /// The remote host, whose tabs are kept together in a tab group named after it.
+        host: String,
         title: String,
         command: String,
         remote_shell: Option<ShellType>,
@@ -255,10 +257,13 @@ impl RemoteHostsPanel {
             after_setup.as_ref().map(|_| 0),
             Some(cwd.as_str()),
         );
-        let title = format!("{}: {session}", entry.name);
+        // The tab joins the host's tab group, which shows the host's name.
+        let host = entry.name.clone();
+        let title = session.to_owned();
         let was_set_up_before = existing.is_some();
         self.session_error = None;
         ctx.emit(RemoteHostsPanelEvent::RunInNewTab {
+            host,
             title,
             command,
             remote_shell,
@@ -282,8 +287,10 @@ impl RemoteHostsPanel {
             return;
         };
         let command = ssh_login_command(model.config_path(), &target);
-        let title = entry.name.clone();
+        let host = entry.name.clone();
+        let title = "ssh".to_owned();
         ctx.emit(RemoteHostsPanelEvent::RunInNewTab {
+            host,
             title,
             command,
             remote_shell: None,

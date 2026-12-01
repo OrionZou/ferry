@@ -501,6 +501,8 @@ default = [
     "configurable_toolbar",
     "vertical_tabs",
     "vertical_tabs_summary_mode",
+    # Ferry keeps a remote host's tabs together in a tab group named after the host.
+    "grouped_tabs",
     "tab_configs",
     "open_warp_new_settings_modes",
     "skip_firebase_anonymous_user",

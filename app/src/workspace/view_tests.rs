@@ -3751,3 +3751,79 @@ fn test_pin_tab_on_grouped_tab_extracts_then_pins() {
         });
     });
 }
+
+#[test]
+fn test_remote_host_tabs_are_kept_together_in_a_group_per_host() {
+    let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+
+        let workspace = mock_workspace(&mut app);
+        workspace.update(&mut app, |workspace, ctx| {
+            // A local tab, then a tab on host "a", a local tab, another on "a" and one on "b".
+            workspace.add_terminal_tab(false, ctx);
+            workspace.move_active_tab_to_host_group("a", ctx);
+            let first_a = workspace.tabs[workspace.active_tab_index()].pane_group.id();
+
+            workspace.add_terminal_tab(false, ctx);
+            // A new tab opened from a host's group stays out of it.
+            assert!(workspace.tabs[workspace.active_tab_index()]
+                .group_id
+                .is_none());
+            let local = workspace.tabs[workspace.active_tab_index()].pane_group.id();
+
+            workspace.add_terminal_tab(false, ctx);
+            workspace.move_active_tab_to_host_group("a", ctx);
+            let second_a = workspace.tabs[workspace.active_tab_index()].pane_group.id();
+
+            workspace.add_terminal_tab(false, ctx);
+            workspace.move_active_tab_to_host_group("b", ctx);
+
+            assert_eq!(workspace.tab_groups.len(), 2);
+            let group_a = workspace
+                .tab_groups
+                .values()
+                .find(|group| group.remote_host.as_deref() == Some("a"))
+                .expect("host a has a group");
+            assert_eq!(group_a.name.as_deref(), Some("a"));
+            assert_eq!(
+                group_a.color,
+                SelectedTabColor::Color(tab_grouping::host_group_color("a"))
+            );
+
+            // Host a's tabs are next to each other, in the order they were opened, and the
+            // local tab opened in between comes after them.
+            let ids: Vec<_> = workspace
+                .tabs
+                .iter()
+                .map(|tab| tab.pane_group.id())
+                .collect();
+            let a_members: Vec<_> = group_member_indices(&workspace.tabs, group_a.id).collect();
+            assert_eq!(a_members.len(), 2);
+            assert_eq!(a_members[1], a_members[0] + 1);
+            assert_eq!(ids[a_members[0]], first_a);
+            assert_eq!(ids[a_members[1]], second_a);
+            let local_index = ids.iter().position(|id| *id == local).unwrap();
+            assert!(local_index > a_members[1]);
+
+            // The tab just moved stays the active one.
+            let active = &workspace.tabs[workspace.active_tab_index()];
+            let group_b = active.group_id.expect("the last tab is in b's group");
+            assert_eq!(
+                workspace.tab_groups[&group_b].remote_host.as_deref(),
+                Some("b")
+            );
+        });
+    });
+}
+
+#[test]
+fn test_host_group_colors_are_tab_colors_and_fixed_per_host() {
+    use crate::ui_components::color_dot::TAB_COLOR_OPTIONS;
+    for host in ["orion-wp", "dgx-spark", "macmini-m6", "orion-win11", ""] {
+        let color = tab_grouping::host_group_color(host);
+        assert!(TAB_COLOR_OPTIONS.contains(&color));
+        assert_eq!(color, tab_grouping::host_group_color(host));
+    }
+}

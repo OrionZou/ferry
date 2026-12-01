@@ -350,6 +350,7 @@ pub struct TabGroup {
     pub color: Option<String>,
     pub collapsed: bool,
     pub pinned: bool,
+    pub remote_host: Option<String>,
 }
 
 #[derive(Insertable)]
@@ -360,6 +361,7 @@ pub struct NewTabGroup {
     pub color: Option<String>,
     pub collapsed: bool,
     pub pinned: bool,
+    pub remote_host: Option<String>,
 }
 
 /// The panes data model includes pane_nodes, pane_leaves and pane_branches.

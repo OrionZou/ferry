@@ -2552,6 +2552,7 @@ impl Workspace {
                                     // Pinned Tabs feature is enabled.
                                     pinned: FeatureFlag::PinnedTabs.is_enabled()
                                         && group_snapshot.pinned,
+                                    remote_host: group_snapshot.remote_host.clone(),
                                 },
                             )
                         })
@@ -6378,6 +6379,7 @@ impl Workspace {
         let panel = ctx.add_typed_action_view(RemoteHostsPanel::new);
         ctx.subscribe_to_view(&panel, |me, _, event, ctx| match event {
             RemoteHostsPanelEvent::RunInNewTab {
+                host,
                 title,
                 command,
                 remote_shell,
@@ -6385,6 +6387,7 @@ impl Workspace {
                 after_setup,
             } => {
                 me.run_in_new_terminal_tab(
+                    host,
                     title.clone(),
                     command,
                     *remote_shell,
@@ -6402,11 +6405,13 @@ impl Workspace {
         panel
     }
 
-    /// Opens a terminal tab titled `title` and runs `command` in it once its shell is ready.
-    /// With `remote_shell`, `command` opens that shell remotely, and it is set up for Ferry's
-    /// blocks as soon as it starts.
+    /// Opens a terminal tab titled `title` in the tab group of the remote host `host` and runs
+    /// `command` in it once its shell is ready. With `remote_shell`, `command` opens that
+    /// shell remotely, and it is set up for Ferry's blocks as soon as it starts.
+    #[allow(clippy::too_many_arguments)]
     fn run_in_new_terminal_tab(
         &mut self,
+        host: &str,
         title: String,
         command: &str,
         remote_shell: Option<ShellType>,
@@ -6444,6 +6449,7 @@ impl Workspace {
             }),
             None => log::error!("The new tab has no terminal to run the command in"),
         }
+        self.move_active_tab_to_host_group(host, ctx);
         ctx.notify();
     }
 
@@ -8483,6 +8489,7 @@ impl Workspace {
                     color: group.color,
                     collapsed: group.collapsed,
                     pinned: FeatureFlag::PinnedTabs.is_enabled() && group.pinned,
+                    remote_host: group.remote_host.clone(),
                 })
                 .collect()
         } else {
@@ -9267,10 +9274,16 @@ impl Workspace {
     /// contiguous) instead of splitting it. Honors the `NewTabPlacement`
     /// setting within the group's bounds.
     fn new_tab_index_and_group(&self, ctx: &AppContext) -> (usize, Option<TabGroupId>) {
+        // A remote host's group only takes that host's tabs, which Ferry puts there.
         let active_group_id = if FeatureFlag::GroupedTabs.is_enabled() {
             self.tabs
                 .get(self.active_tab_index)
                 .and_then(|tab| tab.group_id)
+                .filter(|group_id| {
+                    self.tab_groups
+                        .get(group_id)
+                        .is_none_or(|group| group.remote_host.is_none())
+                })
         } else {
             None
         };

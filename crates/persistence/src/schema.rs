@@ -362,6 +362,7 @@ diesel::table! {
         color -> Nullable<Text>,
         collapsed -> Bool,
         pinned -> Bool,
+        remote_host -> Nullable<Text>,
     }
 }
 
