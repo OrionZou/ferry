@@ -480,15 +480,15 @@ if [[ "$ARTIFACT" == "app" ]]; then
     plutil -replace NSHumanReadableCopyright -string \
       "Ferry: community build of the open-source Warp terminal (AGPL-3.0/MIT). Not an official Warp product." \
       "$OSS_PLIST"
-    # Without an official release tag, version the bundle as
-    # <crate version>.<commit count> and record the commit it was built from.
-    # (CFBundleVersion must be period-separated integers.)
+    # Version the bundle as <crate version>.<commit count> and record the commit it was
+    # built from. (CFBundleVersion must be period-separated integers.) Ferry's release tags
+    # (0.1.0+<commit count>.g<sha>, as on Linux and Windows) are not in Warp's format, which
+    # script/update_plist turns into bundle versions, so this applies with one too; the tag
+    # itself is in WarpVersion.
     OSS_BASE_VERSION="$(plutil -extract CFBundleShortVersionString raw "$OSS_PLIST")"
     OSS_GIT_SHA="$(git -C "$WORKSPACE_ROOT_DIR" rev-parse --short=8 HEAD 2>/dev/null || echo unknown)"
     OSS_GIT_COUNT="$(git -C "$WORKSPACE_ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo 0)"
-    if [[ -z "$GIT_RELEASE_TAG" ]]; then
-      plutil -replace CFBundleVersion -string "$OSS_BASE_VERSION.$OSS_GIT_COUNT" "$OSS_PLIST"
-    fi
+    plutil -replace CFBundleVersion -string "$OSS_BASE_VERSION.$OSS_GIT_COUNT" "$OSS_PLIST"
     plutil -replace GitCommit -string "$OSS_GIT_SHA" "$OSS_PLIST"
     # Programs run in the terminal are attributed to this app by TCC. Besides
     # the descriptions added by script/update_plist, describe the protected
