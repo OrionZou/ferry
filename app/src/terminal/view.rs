@@ -302,7 +302,7 @@ use crate::terminal::view::ssh_tmux_deprecation_banner::{
     SshTmuxDeprecationBanner, SshTmuxDeprecationBannerEvent,
 };
 use crate::terminal::warpify::render::render_subshell_separator;
-use crate::terminal::warpify::settings::WarpifySettings;
+use crate::terminal::warpify::settings::{is_ferry_ssh_worker_attach, WarpifySettings};
 use crate::terminal::warpify::SubshellSource;
 use crate::terminal::waterfall_gap_element::WaterfallGapElement;
 use crate::terminal::{
@@ -1920,6 +1920,10 @@ pub struct TerminalView {
     /// `None` when no such session reports its state.
     remote_link_state: Option<bool>,
 
+    /// The shell of a ferry-ssh-worker session that is set up for Ferry once the worker
+    /// reports that it is attached (see [`Self::schedule_auto_warpify`]).
+    bootstrap_on_link_up: Option<ShellType>,
+
     /// Footer shown at the bottom of the active long running block when a subshell command
     /// that can be warpified is detected.
     warpify_footer: ViewHandle<WarpifyFooterView>,
@@ -2659,6 +2663,7 @@ impl TerminalView {
             current_repo_path: None,
             terminal_title: Default::default(),
             remote_link_state: None,
+            bootstrap_on_link_up: None,
             warpify_footer,
             pty_recorder: ctx
                 .add_model(|ctx| PtyRecorder::new(inactive_pty_reads_rx, window_id, ctx)),
@@ -4313,6 +4318,20 @@ impl TerminalView {
     }
 
     /// Turns the active session into a bootstrapped subshell by writing the InitShell DCS hook
+    /// Sets up the subshell just started for Ferry after a delay that lets it start, unless
+    /// the command that started it ends first.
+    fn schedule_auto_warpify(&mut self, shell_type: ShellType, ctx: &mut ViewContext<Self>) {
+        let auto_warpify_abort_handle = ctx.spawn_abortable(
+            Timer::after(Duration::from_millis(AUTO_WARPIFY_DELAY)),
+            move |me, _, ctx| {
+                me.trigger_subshell_bootstrap(Some(shell_type), false, ctx);
+            },
+            |_, _| (),
+        );
+        self.warpify_state
+            .add_auto_warpify_abort_handle(auto_warpify_abort_handle);
+    }
+
     fn trigger_subshell_bootstrap(
         &mut self,
         shell_type: Option<ShellType>,
@@ -4411,7 +4430,7 @@ impl TerminalView {
 
         // A remote session opened with ferry-ssh-worker is set up for blocks on its own: the
         // success block and its advice to set that up in the rc file do not apply.
-        if crate::terminal::warpify::settings::is_ferry_ssh_worker_attach(&spawning_command) {
+        if is_ferry_ssh_worker_attach(&spawning_command) {
             self.clear_ssh_blocks(ctx);
             let active_session_id = self.active_block_session_id();
             self.warpify_state.on_warpify_start(active_session_id);
@@ -5248,6 +5267,11 @@ impl TerminalView {
                 self.update_pane_configuration(ctx);
             }
             ModelEvent::RemoteLinkState(is_up) => {
+                if *is_up == Some(true) {
+                    if let Some(shell_type) = self.bootstrap_on_link_up.take() {
+                        self.schedule_auto_warpify(shell_type, ctx);
+                    }
+                }
                 if self.remote_link_state != *is_up {
                     self.remote_link_state = *is_up;
                     self.update_pane_configuration(ctx);
@@ -5499,15 +5523,15 @@ impl TerminalView {
                     } else if let Some(shell_type) = self.pending_auto_bootstrap_shell_type.take() {
                         // If there is a subshell we're waiting to bootstrap until we receive
                         // the preexec hook, now we can bootstrap it.
-                        let auto_warpify_abort_handle = ctx.spawn_abortable(
-                            Timer::after(Duration::from_millis(AUTO_WARPIFY_DELAY)),
-                            move |me, _, ctx| {
-                                me.trigger_subshell_bootstrap(Some(shell_type), false, ctx);
-                            },
-                            |_, _| (),
-                        );
-                        self.warpify_state
-                            .add_auto_warpify_abort_handle(auto_warpify_abort_handle);
+                        if is_ferry_ssh_worker_attach(warpify_command) {
+                            // ferry-ssh-worker may take longer than the delay to reach the
+                            // host. Until it is attached, the setup would go to the local
+                            // terminal in line mode, which echoes it and cuts long lines
+                            // (at 1024 bytes on macOS). It says when it is attached.
+                            self.bootstrap_on_link_up = Some(shell_type);
+                        } else {
+                            self.schedule_auto_warpify(shell_type, ctx);
+                        }
                     } else {
                         // Wait 1 second before showing the banner, just to make sure the
                         // command stays running for a bit. If the command fails instantly,
@@ -5562,6 +5586,7 @@ impl TerminalView {
                 // future already resolved, abort has no effect. We handle this as early as possible
                 // because the abort is time sensitive.
                 self.warpify_state.abort_auto_warpify();
+                self.bootstrap_on_link_up = None;
 
                 let active_session = self
                     .active_block_session_id()
