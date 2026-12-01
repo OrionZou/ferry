@@ -618,17 +618,23 @@ EOF
       rm -rf "$WORKER_BINARIES_DIR"
       "$WORKSPACE_ROOT_DIR/script/build_ferry_ssh_worker_binaries" "$WORKER_BINARIES_DIR"
     fi
+    # Workers built elsewhere, such as Windows': $FERRY_SSH_WORKER_EXTRA_BINARIES/<platform>/.
+    if [[ -n "${FERRY_SSH_WORKER_EXTRA_BINARIES:-}" ]]; then
+      cp -R "$FERRY_SSH_WORKER_EXTRA_BINARIES"/. "$WORKER_BINARIES_DIR"/
+    fi
     case "$DEFAULT_TARGET" in
       x86_64-*) WORKER_PLATFORM="darwin-x86_64" ;;
       *) WORKER_PLATFORM="darwin-arm64" ;;
     esac
     cp "$WORKER_BINARIES_DIR/$WORKER_PLATFORM/ferry-ssh-worker" "$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/MacOS/ferry-ssh-worker"
     # The workers for other platforms, which Ferry installs on remote hosts.
-    for worker in "$WORKER_BINARIES_DIR"/*/ferry-ssh-worker; do
+    # (Windows' is ferry-ssh-worker.exe.)
+    for worker in "$WORKER_BINARIES_DIR"/*/ferry-ssh-worker "$WORKER_BINARIES_DIR"/*/ferry-ssh-worker.exe; do
+      [[ -f "$worker" ]] || continue
       platform="$(basename "$(dirname "$worker")")"
       [[ "$platform" == "$WORKER_PLATFORM" ]] && continue
       install -d "$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/Resources/ferry-ssh-worker-binaries/$platform"
-      install -m 755 "$worker" "$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/Resources/ferry-ssh-worker-binaries/$platform/ferry-ssh-worker"
+      install -m 755 "$worker" "$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/Resources/ferry-ssh-worker-binaries/$platform/$(basename "$worker")"
     done
     cat > "$BUNDLED_RESOURCES_DIR/bin/ferry-ssh-worker" << 'EOF'
 #!/bin/bash

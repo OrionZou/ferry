@@ -35,11 +35,12 @@ install -D "$EXECUTABLE_PATH" "${TARGET_DIR}${OPT_DIR}/$BINARY_NAME"
 if [[ -n "$WORKER_PATH" ]]; then
   install -D "$WORKER_PATH" "${TARGET_DIR}${OPT_DIR}/ferry-ssh-worker"
   # The workers for other platforms, which Ferry installs on remote hosts.
-  for worker in "$WORKER_BINARIES_DIR"/*/ferry-ssh-worker; do
+  # (Windows' is ferry-ssh-worker.exe.)
+  for worker in "$WORKER_BINARIES_DIR"/*/ferry-ssh-worker "$WORKER_BINARIES_DIR"/*/ferry-ssh-worker.exe; do
     [[ -f "$worker" ]] || continue
     [[ "$worker" -ef "$WORKER_PATH" ]] && continue
     platform="$(basename "$(dirname "$worker")")"
-    install -D -m 755 "$worker" "${TARGET_DIR}${OPT_DIR}/ferry-ssh-worker-binaries/$platform/ferry-ssh-worker"
+    install -D -m 755 "$worker" "${TARGET_DIR}${OPT_DIR}/ferry-ssh-worker-binaries/$platform/$(basename "$worker")"
   done
 fi
 # Only install desktop file and icons if the artifact is "app"
