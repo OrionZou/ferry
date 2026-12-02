@@ -98,6 +98,7 @@ fn messages_round_trip() {
             exited: false,
             exit_code: None,
             ended_unix: None,
+            integrated: false,
         }]),
         ServerMessage::History(b"earlier\r\n".to_vec()),
         ServerMessage::Info(DaemonInfo {

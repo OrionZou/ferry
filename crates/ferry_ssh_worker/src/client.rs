@@ -446,14 +446,25 @@ impl Client {
                 let mut stderr = BufReader::new(stderr);
                 let mut line = Vec::new();
                 let mut permanent = false;
+                // The bootstrap is a POSIX shell command; on Windows, cmd.exe says it has no
+                // `sh` (in two lines, in the system's language), and the client then goes the
+                // Windows way. That is not for the terminal.
+                let mut skip_lines = 0;
                 while matches!(stderr.read_until(b'\n', &mut line), Ok(n) if n > 0) {
                     let text = String::from_utf8_lossy(&line);
                     permanent |= PERMANENT_SSH_ERRORS
                         .iter()
                         .any(|error| text.contains(error));
-                    let mut out = io::stderr();
-                    let _ = out.write_all(&line);
-                    let _ = out.flush();
+                    if stage == Stage::Bootstrap && line.starts_with(b"'sh' ") {
+                        skip_lines = 2;
+                    }
+                    if skip_lines > 0 {
+                        skip_lines -= 1;
+                    } else {
+                        let mut out = io::stderr();
+                        let _ = out.write_all(&line);
+                        let _ = out.flush();
+                    }
                     line.clear();
                 }
                 permanent

@@ -184,3 +184,62 @@ fn drops_background_commands_redrawn_over_several_lines() {
     output.extend_from_slice(b"> ");
     assert_eq!(clean_text(&output), "echo first\r\nfirst\r\n> ");
 }
+
+#[test]
+fn drops_powershell_background_commands() {
+    fn osc(json: &str) -> Vec<u8> {
+        let mut sequence = b"\x1b]9278;d;".to_vec();
+        sequence.extend(
+            json.bytes()
+                .flat_map(|byte| format!("{byte:02X}").into_bytes()),
+        );
+        sequence.push(0x07);
+        sequence
+    }
+    let precmd = osc(r#"{"hook":"Precmd","value":{}}"#);
+    let mut output = precmd.clone();
+    output.extend_from_slice(b"PS> Warp-Run-GeneratorCommand 1 'Get-ChildItem'\r\n");
+    output.extend(osc(
+        r#"{"hook":"Preexec","value":{"command":"Warp-Run-GeneratorCommand 1 'Get-ChildItem'"}}"#,
+    ));
+    output.extend(precmd.clone());
+    output.extend_from_slice(b"Get-Date\r\n");
+    output.extend(osc(r#"{"hook":"Preexec","value":{"command":"Get-Date"}}"#));
+    output.extend_from_slice(b"Tuesday\r\n");
+    output.extend(precmd);
+    assert_eq!(clean_text(&output), "Get-Date\r\nTuesday\r\n");
+}
+
+#[test]
+fn drops_questions_to_the_terminal() {
+    assert_eq!(
+        clean_text(b"\x1b[c\x1b[>0c\x1b[6na\x1b[1mb\x1b[0m\r\n"),
+        "a\x1b[1mb\x1b[0m\r\n"
+    );
+}
+
+#[test]
+fn keeps_a_run_with_the_users_command_among_background_ones() {
+    let precmd = hook(r#"{"hook": "Precmd", "value": {}}"#);
+    let mut output = precmd.clone();
+    output.extend_from_slice(b"echo kept\r\n");
+    output.extend(hook(
+        r#"{"hook": "Preexec", "value": {"command": "echo kept"}}"#,
+    ));
+    output.extend_from_slice(b"kept\r\n");
+    output.extend(hook(
+        r#"{"hook": "Preexec", "value": {"command": "warp_run_generator_command 1 'ls'"}}"#,
+    ));
+    output.extend(precmd);
+    assert_eq!(clean_text(&output), "echo kept\r\nkept\r\n");
+}
+
+#[test]
+fn output_drawn_from_the_top_after_each_reset_is_put_together() {
+    let output =
+        b"\x1b[1;1Hfirst\r\nout one\r\n\x1b]9279\x07\x1b[1;1Hsecond\r\nout two\r\n\x1b]9279";
+    assert_eq!(
+        String::from_utf8(render_drawn(output, 40, 5)).unwrap(),
+        "first\r\nout one\r\nsecond\r\nout two\r\n"
+    );
+}

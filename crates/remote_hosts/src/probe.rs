@@ -50,6 +50,10 @@ pub struct WorkerSession {
     pub exited: bool,
     #[serde(default)]
     pub exit_code: Option<i32>,
+    /// The shell started with Ferry's integration loaded, so it is taken over as it is when
+    /// attached, rather than set up by typing into it.
+    #[serde(default)]
+    pub integrated: bool,
 }
 
 impl WorkerListing {

@@ -11,12 +11,14 @@ pub const END_MARKER: &[u8] = b"\x1b]7790;ferry-history-end\x07";
 
 /// Lines containing these are the setup and the background commands that Ferry and Warp type
 /// into a shell; they are not the user's work.
-const SETUP_LINE_MARKERS: [&str; 4] = [
+const SETUP_LINE_MARKERS: [&str; 5] = [
     "WARP_BOOTSTRAPPED",
     "WARP_SESSION_ID",
     "WARP_BOOTSTRAP_VAR",
     // Commands run in the shell behind the scenes, for completions and the like.
     "warp_run_generator_command",
+    // The same in PowerShell.
+    "Warp-Run-GeneratorCommand",
 ];
 
 /// Whether a line is the echo of a history command (`ferry-ssh-worker history`, perhaps with
@@ -31,11 +33,35 @@ pub fn clean(output: &[u8], max_bytes: usize) -> Vec<u8> {
     let without_history = remove_between(output, BEGIN_MARKER, END_MARKER);
     let without_generators = remove_generator_runs(&without_history);
     let without_screens = remove_alternate_screens(&without_generators);
-    let without_prompts = remove_prompts(&without_screens);
+    let without_queries = remove_terminal_queries(&without_screens);
+    let without_prompts = remove_prompts(&without_queries);
     let without_sequences = remove_integration_sequences(&without_prompts);
     let without_setup = remove_setup_lines(&without_sequences);
     let without_markers = remove_all(&without_setup, SETUP_DONE);
     keep_tail(&without_markers, max_bytes)
+}
+
+/// The text of output drawn on the screen by position, as a Windows pseudo console draws it,
+/// which printed again as it is would be garbled: each part is drawn on a model of a screen
+/// of the given size, and their text put together. The shell integration starts each part
+/// with a reset of the screen (`OSC 9279`), after which the pseudo console draws from the
+/// top again.
+pub fn render_drawn(output: &[u8], cols: u16, rows: u16) -> Vec<u8> {
+    const RESET: &[u8] = b"\x1b]9279";
+    let mut text = String::new();
+    let mut rest = output;
+    loop {
+        let (part, next) = match find(rest, RESET) {
+            Some(at) => (&rest[..at], Some(&rest[at + RESET.len()..])),
+            None => (rest, None),
+        };
+        text.push_str(&crate::screen::Screen::render_text(part, cols, rows));
+        match next {
+            Some(next) => rest = next.strip_prefix(b"\x07").unwrap_or(next),
+            None => break,
+        }
+    }
+    text.into_bytes()
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -72,48 +98,90 @@ fn remove_between(data: &[u8], begin: &[u8], end: &[u8]) -> Vec<u8> {
     result
 }
 
+/// Removes the questions programs asked the terminal (device attributes, `CSI c`, and status
+/// reports, `CSI n`), such as the one a Windows pseudo console asks as it starts: a terminal
+/// shown them again would answer, and the answer would be typed into the shell.
+fn remove_terminal_queries(data: &[u8]) -> Vec<u8> {
+    let mut result = Vec::with_capacity(data.len());
+    let mut index = 0;
+    while index < data.len() {
+        if data[index..].starts_with(b"\x1b[") {
+            let mut end = index + 2;
+            while end < data.len() && (0x30..=0x3f).contains(&data[end]) {
+                end += 1;
+            }
+            if matches!(data.get(end), Some(b'c' | b'n')) {
+                index = end + 1;
+                continue;
+            }
+        }
+        result.push(data[index]);
+        index += 1;
+    }
+    result
+}
+
 /// Removes the background commands Ferry runs in the shell (for completions and the like),
 /// from the prompt before each to the prompt after it: the shell integration says when such a
 /// command starts (its `Preexec` names it) and the next prompt (`Precmd`) ends it. Line editors
 /// may redraw such a long command over several lines, so its lines are not all recognisable.
 fn remove_generator_runs(data: &[u8]) -> Vec<u8> {
     let mut result = Vec::with_capacity(data.len());
-    // Where the current run, from the end of the last prompt message, starts.
+    // Where the current run, from the end of the last prompt message, starts, and whether it
+    // ran background commands and the user's. A run with any of the user's is kept.
     let mut run_start = 0;
-    let mut is_generator = false;
+    let mut ran_background = false;
+    let mut ran_users = false;
     let mut index = 0;
-    while let Some(found) = find(&data[index..], b"\x1bP$d") {
+    while let Some(found) = [&b"\x1bP$d"[..], b"\x1b]9278;d;"]
+        .iter()
+        .filter_map(|start| find(&data[index..], start))
+        .min()
+    {
         let start = index + found;
         let len = string_sequence_len(&data[start..]);
         let end = start + len;
         match hook_of(&data[start..end]) {
             Some((name, command)) if name == "Preexec" => {
-                is_generator = command
-                    .trim_start()
-                    .starts_with("warp_run_generator_command");
+                let command = command.trim_start();
+                if command.starts_with("warp_run_generator_command")
+                    || command
+                        .to_ascii_lowercase()
+                        .starts_with("warp-run-generatorcommand")
+                {
+                    ran_background = true;
+                } else {
+                    ran_users = true;
+                }
             }
             Some((name, _)) if name == "Precmd" => {
-                if !is_generator {
+                if ran_users || !ran_background {
                     result.extend_from_slice(&data[run_start..end]);
                 }
                 run_start = end;
-                is_generator = false;
+                ran_background = false;
+                ran_users = false;
             }
             _ => {}
         }
         index = end;
     }
-    if !is_generator {
+    if ran_users || !ran_background {
         result.extend_from_slice(&data[run_start..]);
     }
     result
 }
 
-/// The name of the shell integration hook a DCS string carries, with the command it names, if
+/// The name of the shell integration hook a DCS (or, from PowerShell, OSC) string carries, with the command it names, if
 /// any.
 fn hook_of(sequence: &[u8]) -> Option<(String, String)> {
-    let hex = sequence.strip_prefix(b"\x1bP$d")?;
-    let hex = hex.strip_suffix(b"\x1b\\").unwrap_or(hex);
+    let hex = sequence
+        .strip_prefix(b"\x1bP$d")
+        .or_else(|| sequence.strip_prefix(b"\x1b]9278;d;"))?;
+    let hex = hex
+        .strip_suffix(b"\x1b\\")
+        .or_else(|| hex.strip_suffix(b"\x07"))
+        .unwrap_or(hex);
     let bytes: Option<Vec<u8>> = hex
         .chunks(2)
         .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())

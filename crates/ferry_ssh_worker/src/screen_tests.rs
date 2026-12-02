@@ -98,3 +98,23 @@ fn line_drawing_is_not_plain() {
     screen.feed(b"\x1b(0");
     assert!(!screen.is_plain());
 }
+
+#[test]
+fn output_drawn_by_position_renders_as_text() {
+    // A line drawn, then partly redrawn by position, as a pseudo console does.
+    let output = b"\x1b[2J\x1b[Hping -n 60 127.0.0.1\x1b[1;1HGet-Date\x1b[2;1Hfirst\r\nsecond\r\n";
+    assert_eq!(
+        Screen::render_text(output, 40, 5),
+        "Get-Date60 127.0.0.1\r\nfirst\r\nsecond\r\n"
+    );
+    // Lines scrolled off the screen come first.
+    let mut long = Vec::new();
+    for line in 1..=8 {
+        long.extend_from_slice(format!("line {line}\r\n").as_bytes());
+    }
+    let text = Screen::render_text(&long, 20, 3);
+    assert_eq!(text.lines().count(), 8);
+    assert!(text.starts_with("line 1\r\n"));
+    assert!(text.ends_with("line 8\r\n"));
+    assert_eq!(Screen::render_text(b"", 20, 3), "");
+}

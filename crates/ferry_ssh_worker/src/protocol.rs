@@ -167,6 +167,10 @@ pub struct SessionInfo {
     pub exit_code: Option<i32>,
     #[serde(default)]
     pub ended_unix: Option<u64>,
+    /// The shell started with Ferry's integration loaded (see [`crate::integration`]), so a
+    /// Ferry attaching takes it over as it is.
+    #[serde(default)]
+    pub integrated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

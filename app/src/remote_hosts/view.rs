@@ -220,18 +220,24 @@ impl RemoteHostsPanel {
         // program, so only a shell waiting at its prompt is set up.
         let existing = listing.session(session);
         let is_busy = existing.is_some_and(|session| session.busy);
-        // PowerShell cannot be set up as a subshell yet, so sessions on Windows hosts run as a
-        // plain terminal, with their earlier output replayed on attach.
+        // PowerShell cannot be set up by typing into it, so on Windows hosts only a session
+        // whose shell started with Ferry's integration loaded is taken over as set up (one
+        // being started is too, once it says so); others run as a plain terminal, with their
+        // earlier output replayed on attach.
+        let is_integrated = existing.is_some_and(|session| session.integrated);
         let remote_shell = if is_busy {
             None
         } else {
             ShellType::from_name(listing.shell_of(session))
-                .filter(|shell| *shell != ShellType::PowerShell)
+                .filter(|shell| *shell != ShellType::PowerShell || is_integrated)
         };
         // Earlier output replayed on attach would end up in the block that the setup hides, so
         // an existing session set up again shows it with a history command afterwards instead.
         let after_setup = match (existing, remote_shell, &listing.worker) {
-            (Some(_), Some(_), Some(remote_worker)) => Some(remote_history_command(remote_worker)),
+            (Some(_), Some(shell), Some(remote_worker)) => Some(remote_history_command(
+                remote_worker,
+                shell == ShellType::PowerShell,
+            )),
             _ => None,
         };
         let command = worker_attach_command(

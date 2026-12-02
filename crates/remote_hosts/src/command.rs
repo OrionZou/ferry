@@ -138,13 +138,21 @@ pub fn worker_attach_command(
 }
 
 /// The command, run in a remote session, that prints the session's earlier output with the
-/// worker at `remote_worker` (a path on the remote host). It starts with a space so that
-/// shells set to ignore such commands keep it out of their history.
-pub fn remote_history_command(remote_worker: &str) -> String {
-    format!(
-        " {} history --before-attach",
-        quote(remote_worker, Shell::Posix)
-    )
+/// worker at `remote_worker` (a path on the remote host), in PowerShell's syntax when
+/// `powershell`. It starts with a space so that shells set to ignore such commands keep it out
+/// of their history.
+pub fn remote_history_command(remote_worker: &str, powershell: bool) -> String {
+    if powershell {
+        format!(
+            " & {} history --before-attach",
+            quote(remote_worker, Shell::PowerShell)
+        )
+    } else {
+        format!(
+            " {} history --before-attach",
+            quote(remote_worker, Shell::Posix)
+        )
+    }
 }
 
 /// The shell command that logs in to `target` with plain `ssh`, so that the user can confirm

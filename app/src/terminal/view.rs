@@ -4492,6 +4492,7 @@ impl TerminalView {
     fn add_bootstrap_success_block(
         &mut self,
         SessionBootstrappedEvent {
+            session_id,
             spawning_command,
             subshell_info,
             shell,
@@ -4516,7 +4517,7 @@ impl TerminalView {
             let active_session_id = self.active_block_session_id();
             self.warpify_state.on_warpify_start(active_session_id);
             self.refresh_warp_prompt(ctx);
-            self.run_command_after_subshell_setup(ctx);
+            self.run_command_after_subshell_setup(session_id, ctx);
             return;
         }
 
@@ -4557,17 +4558,32 @@ impl TerminalView {
         self.warpify_state.on_warpify_start(active_session_id);
         self.refresh_warp_prompt(ctx);
 
-        self.run_command_after_subshell_setup(ctx);
+        self.run_command_after_subshell_setup(session_id, ctx);
     }
 
-    /// Runs the command set to follow a subshell's setup, once the subshell's first prompt is
-    /// ready: on its next completed block, or after a short wait if that already happened.
-    fn run_command_after_subshell_setup(&mut self, ctx: &mut ViewContext<Self>) {
+    /// Runs the command set to follow a subshell's setup in the subshell `session_id`, after a
+    /// short wait for its first prompt (it is written once the shell takes input). It is run
+    /// in that session by name: a shell taken over as set up may still have the block that
+    /// started it as the active block, which belongs to the outer shell, and a command written
+    /// as for that shell (a local bash) does not run in another (PowerShell).
+    fn run_command_after_subshell_setup(
+        &mut self,
+        session_id: SessionId,
+        ctx: &mut ViewContext<Self>,
+    ) {
         if let Some(command) = self.command_after_subshell_setup.take() {
-            self.set_pending_command(&command, ctx);
             let _ = ctx.spawn(
                 warpui::r#async::Timer::after(Duration::from_millis(500)),
-                |me, _, ctx| me.execute_pending_command((), ctx),
+                move |_, _, ctx| {
+                    ctx.emit(Event::ExecuteCommand(ExecuteCommandEvent {
+                        command,
+                        session_id,
+                        workflow_id: None,
+                        workflow_command: None,
+                        should_add_command_to_history: false,
+                        source: CommandExecutionSource::User,
+                    }));
+                },
             );
         }
     }
@@ -5352,7 +5368,13 @@ impl TerminalView {
             }
             ModelEvent::RemoteLinkState { is_up, session } => {
                 if *is_up == Some(true) {
-                    if let Some(shell_type) = self.bootstrap_on_link_up.take() {
+                    // PowerShell is only taken over as its integration set it up: it cannot be
+                    // set up by typing into it.
+                    if let Some(shell_type) = self
+                        .bootstrap_on_link_up
+                        .take()
+                        .filter(|shell_type| *shell_type != ShellType::PowerShell)
+                    {
                         // A session attached again may have half a command left at its
                         // prompt, such as a setup cut short before: the shell would read the
                         // setup as the rest of it. Ctrl-C drops it (the session runs no

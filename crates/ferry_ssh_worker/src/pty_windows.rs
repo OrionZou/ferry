@@ -14,9 +14,7 @@ use std::sync::Mutex;
 
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
-use windows::Win32::System::Console::{
-    ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, COORD, HPCON,
-};
+use windows::Win32::System::Console::{COORD, HPCON};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
     JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
@@ -31,6 +29,9 @@ use windows::Win32::System::Threading::{
     EXTENDED_STARTUPINFO_PRESENT, INFINITE, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
     PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
+
+use crate::conpty;
+use crate::integration::{self, Shell};
 
 pub struct Pty {
     pub terminal: Terminal,
@@ -158,14 +159,15 @@ fn coord(cols: u16, rows: u16) -> COORD {
 /// Starts the shell on a new pseudo console of the given size. It starts in `cwd` when given
 /// and that directory exists, else in the home directory; the returned [`Pty::missing_cwd`]
 /// says when `cwd` did not exist.
-/// `integration` is not supported on Windows yet: PowerShell starts as before.
+/// With `integration` (a startup file and the session's integration id), PowerShell starts with
+/// Ferry's integration loaded (see [`crate::integration`]), which reads the user's profiles.
 pub fn spawn_login_shell(
     cols: u16,
     rows: u16,
     env: &[(String, String)],
     session: &str,
     cwd: Option<&str>,
-    _integration: Option<(&Path, u64)>,
+    integration: Option<(&Path, u64)>,
 ) -> io::Result<Pty> {
     let shell = login_shell();
     let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
@@ -175,8 +177,12 @@ pub fn spawn_login_shell(
     let missing_cwd = wanted.as_ref().is_some_and(|dir| !dir.is_dir());
     let directory = wanted.filter(|dir| dir.is_dir()).or(home);
 
+    let integration = integration.filter(|_| Shell::of(&shell) == Some(Shell::PowerShell));
     let mut variables = env.to_vec();
     variables.push(("FERRY_SSH_WORKER_SESSION".to_owned(), session.to_owned()));
+    if let Some((_, id)) = integration {
+        variables.push((integration::SESSION_ID_ENV.to_owned(), id.to_string()));
+    }
     let environment = environment_block(&variables);
 
     let program_name = Path::new(&shell)
@@ -186,6 +192,13 @@ pub fn spawn_login_shell(
     let mut command_line = quote_arg(&shell);
     if program_name.starts_with("powershell") || program_name.starts_with("pwsh") {
         command_line.push_str(" -NoLogo");
+    }
+    if let Some((startup, _)) = integration {
+        // The integration reads the profiles itself, after it is set up. Scripts may not run
+        // under the default execution policy; this one runs for this process only.
+        let path = startup.to_string_lossy().replace('\'', "''");
+        command_line.push_str(" -NoProfile -NoExit -ExecutionPolicy Bypass -Command ");
+        command_line.push_str(&quote_arg(&format!(". '{path}'")));
     }
     let mut command_line = wide(OsStr::new(&command_line));
     let directory = directory.map(|dir| wide(dir.as_os_str()));
@@ -202,7 +215,7 @@ pub fn spawn_login_shell(
         let output = file(output_read);
         let output_write = Handle(output_write);
 
-        let console = CreatePseudoConsole(coord(cols, rows), input_read.0, output_write.0, 0)?;
+        let console = conpty::create(coord(cols, rows), input_read.0, output_write.0)?;
         let console = PseudoConsole(Mutex::new(Some(console)));
         // The pseudo console holds its own references to these.
         drop(input_read);
@@ -322,7 +335,7 @@ impl Terminal {
         let console = self.console.0.lock().expect("console lock");
         if let Some(console) = *console {
             // SAFETY: the pseudo console is open while the lock is held.
-            if unsafe { ResizePseudoConsole(console, coord(cols, rows)) }.is_ok() {
+            if unsafe { conpty::resize(console, coord(cols, rows)) }.is_ok() {
                 *self.size.lock().expect("size lock") = (cols.max(1), rows.max(1));
             }
         }
@@ -359,7 +372,7 @@ impl Terminal {
     pub fn close(&self) {
         if let Some(console) = self.console.0.lock().expect("console lock").take() {
             // SAFETY: closed once; taken out of the lock so nothing uses it afterwards.
-            unsafe { ClosePseudoConsole(console) };
+            unsafe { conpty::close(console) };
         }
     }
 }

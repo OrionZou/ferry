@@ -3,9 +3,9 @@ use super::*;
 fn hook(name: &str) -> Vec<u8> {
     let json = format!("{{\"hook\": \"{name}\", \"value\": {{\"session_id\": 7}}}}");
     let hex: String = json.bytes().map(|byte| format!("{byte:02x}")).collect();
-    let mut message = HOOK_START.to_vec();
+    let mut message = HOOK_KINDS[0].0.to_vec();
     message.extend_from_slice(hex.as_bytes());
-    message.extend_from_slice(HOOK_END);
+    message.extend_from_slice(HOOK_KINDS[0].1);
     message
 }
 
@@ -102,8 +102,76 @@ fn bash_zsh_and_fish_are_supported() {
     assert_eq!(Shell::of("/usr/local/bin/bash"), Some(Shell::Bash));
     assert_eq!(Shell::of("/bin/zsh"), Some(Shell::Zsh));
     assert_eq!(Shell::of("/opt/homebrew/bin/fish"), Some(Shell::Fish));
+    assert_eq!(
+        Shell::of(r"C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe"),
+        Some(Shell::PowerShell)
+    );
+    assert_eq!(
+        Shell::of(r"C:\Program Files\PowerShell\7\pwsh.exe"),
+        Some(Shell::PowerShell)
+    );
     assert!(!supports("/bin/sh"));
-    assert!(!supports("/usr/bin/pwsh"));
+    assert!(!supports(r"C:\Windows\System32\cmd.exe"));
+    assert_eq!(Shell::PowerShell.is_supported_here(), cfg!(windows));
+    assert_eq!(Shell::Zsh.is_supported_here(), cfg!(unix));
+}
+
+#[test]
+fn the_powershell_startup_says_who_it_is_then_loads_the_integration() {
+    let startup = powershell_startup();
+    assert!(startup.starts_with('\u{feff}'));
+    let init = startup.find("hook = 'InitShell'").unwrap();
+    let body = startup.find("New-Module -Name Warp-Module").unwrap();
+    assert!(init < body);
+    assert!(startup.contains("shell = 'pwsh'"));
+    assert!(startup.contains("is_subshell = $true"));
+    // The script's own header, which may only come first in a file, is left out.
+    assert!(!startup.contains("\nparam()\n"));
+    assert!(!startup[..body].contains("SuppressMessageAttribute"));
+    // Functions keep theirs.
+    assert!(startup.contains("        param()"));
+}
+
+/// An integration message as PowerShell sends it.
+fn osc_hook(name: &str) -> Vec<u8> {
+    let json = format!("{{\"hook\":\"{name}\",\"value\":{{\"session_id\":7}}}}");
+    let hex: String = json.bytes().map(|byte| format!("{byte:02X}")).collect();
+    let mut message = b"\x1b]9278;d;".to_vec();
+    message.extend_from_slice(hex.as_bytes());
+    message.push(0x07);
+    message
+}
+
+#[test]
+fn powershell_messages_are_followed_too() {
+    let mut output = Vec::new();
+    for part in [
+        osc_hook("InitShell"),
+        b"PS> ".to_vec(),
+        osc_hook("CommandFinished"),
+        osc_hook("Precmd"),
+        osc_hook("Bootstrapped"),
+        osc_hook("CommandFinished"),
+        osc_hook("Precmd"),
+    ] {
+        output.extend(part);
+    }
+    let prompt_end = output.len() as u64;
+    output.extend_from_slice(b"ping localhost\r\n");
+    output.extend(osc_hook("Preexec"));
+    output.extend_from_slice(b"Pinging");
+    for cut in 0..output.len() {
+        let mut tracker = Tracker::default();
+        tracker.observe(0, &output[..cut]);
+        tracker.observe(cut as u64, &output[cut..]);
+        assert!(tracker.replay().is_some(), "cut at {cut}");
+        assert_eq!(tracker.running_from(), Some(prompt_end), "cut at {cut}");
+
+        let mut stripper = Stripper::default();
+        let mut shown = stripper.strip(&output[..cut]);
+        shown.extend(stripper.strip(&output[cut..]));
+        assert_eq!(shown, b"PS> ping localhost\r\nPinging", "cut at {cut}");
+    }
 }
 
 #[test]

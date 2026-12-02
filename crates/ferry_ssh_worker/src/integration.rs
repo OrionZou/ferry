@@ -10,7 +10,9 @@
 //! shell under the daemon's session id, and gets the running command's output so far.
 //!
 //! The script is Ferry's own (`app/assets/bundled/bootstrap`), put together the way Ferry does.
-//! bash, zsh and fish are supported.
+//! bash, zsh, fish and PowerShell are supported. bash, zsh and fish send their messages as DCS
+//! strings; PowerShell sends them as OSC strings, which a Windows pseudo console passes on (it
+//! drops DCS strings).
 
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -20,6 +22,7 @@ const BASH_BODY: &str = include_str!("../../../app/assets/bundled/bootstrap/bash
 const ZSH_WRAPPER: &str = include_str!("../../../app/assets/bundled/bootstrap/zsh.sh");
 const ZSH_BODY: &str = include_str!("../../../app/assets/bundled/bootstrap/zsh_body.sh");
 const FISH_SCRIPT: &str = include_str!("../../../app/assets/bundled/bootstrap/fish.sh");
+const POWERSHELL_SCRIPT: &str = include_str!("../../../app/assets/bundled/bootstrap/pwsh.ps1");
 
 /// A shell whose integration the daemon can load at startup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,16 +30,32 @@ pub enum Shell {
     Bash,
     Zsh,
     Fish,
+    /// Windows PowerShell or PowerShell 7.
+    PowerShell,
 }
 
 impl Shell {
     /// The shell at `path`, if its integration can be loaded at startup.
     pub fn of(path: &str) -> Option<Self> {
-        match Path::new(path).file_name()?.to_str()? {
+        // A Windows path, wherever this runs.
+        let name = path.rsplit(['/', '\\']).next()?.to_ascii_lowercase();
+        match name.strip_suffix(".exe").unwrap_or(&name) {
             "bash" => Some(Self::Bash),
             "zsh" => Some(Self::Zsh),
             "fish" => Some(Self::Fish),
+            "powershell" | "pwsh" => Some(Self::PowerShell),
             _ => None,
+        }
+    }
+}
+
+impl Shell {
+    /// Whether the daemon loads this shell's integration on this platform: PowerShell's on
+    /// Windows, the others elsewhere.
+    pub fn is_supported_here(self) -> bool {
+        match self {
+            Self::Bash | Self::Zsh | Self::Fish => cfg!(unix),
+            Self::PowerShell => cfg!(windows),
         }
     }
 }
@@ -179,8 +198,46 @@ set -e _hostname _user _msg
     format!("{init}{}{end}", fish_script())
 }
 
+/// The file PowerShell runs as it starts: it says who the shell is, then loads the integration,
+/// which reads the user's profiles. Written with a byte order mark, without which Windows
+/// PowerShell would read it in the system's code page.
+pub fn powershell_startup() -> String {
+    let init = r#"$global:_warpSessionId = [uint64]$env:FERRY_INTEGRATION_SESSION_ID
+Remove-Item -Path Env:FERRY_INTEGRATION_SESSION_ID -ErrorAction Ignore
+if (-not $env:WARP_HONOR_PS1) { $env:WARP_HONOR_PS1 = '0' }
+& {
+    $msg = ConvertTo-Json -Compress -InputObject @{ hook = 'InitShell'; value = @{ session_id = $global:_warpSessionId; shell = 'pwsh'; user = [Environment]::UserName; hostname = [System.Net.Dns]::GetHostName(); is_subshell = $true } }
+    $hex = [BitConverter]::ToString([System.Text.Encoding]::UTF8.GetBytes($msg)).Replace('-', '')
+    [Console]::Write("$([char]0x1b)]9278;d;$hex$([char]0x07)")
+}
+"#;
+    // The script's attribute and `param()` block may only come first in a file, and are not
+    // needed when it is part of another.
+    let mut lines = POWERSHELL_SCRIPT.trim_start_matches('\u{feff}').lines();
+    let mut body = Vec::new();
+    for line in lines.by_ref() {
+        let header = line.trim();
+        if header.starts_with("[Diagnostics.CodeAnalysis.SuppressMessageAttribute") {
+            continue;
+        }
+        if header != "param()" {
+            body.push(line);
+        }
+        break;
+    }
+    body.extend(lines);
+    // Ferry shows a prompt of its own unless the user asks for theirs. PowerShell's line
+    // editor draws the command line where the prompt ends, so the prompt it prints is left
+    // empty then, or the command would be shown after the prompt's width of spaces.
+    let end = r#"$global:_ferryUserPrompt = $global:_warpOriginalPrompt
+$global:_warpOriginalPrompt = { if ("$env:WARP_HONOR_PS1" -eq '1') { & $global:_ferryUserPrompt } else { '' } }
+"#;
+    format!("\u{feff}{init}{}\n{end}", body.join("\n"))
+}
+
 /// Writes the startup files of `shell` into `dir` (once per worker version) and returns the
-/// path the shell is started with: the startup file for bash and fish, the `ZDOTDIR` for zsh.
+/// path the shell is started with: the startup file for bash, fish and PowerShell, the
+/// `ZDOTDIR` for zsh.
 pub fn write_startup(shell: Shell, dir: &Path) -> io::Result<PathBuf> {
     let version = env!("CARGO_PKG_VERSION");
     match shell {
@@ -199,6 +256,11 @@ pub fn write_startup(shell: Shell, dir: &Path) -> io::Result<PathBuf> {
         Shell::Fish => {
             let path = dir.join(format!("integration-fish-{version}.fish"));
             write_if_changed(&path, &fish_init())?;
+            Ok(path)
+        }
+        Shell::PowerShell => {
+            let path = dir.join(format!("integration-pwsh-{version}.ps1"));
+            write_if_changed(&path, &powershell_startup())?;
             Ok(path)
         }
     }
@@ -232,9 +294,31 @@ pub fn new_session_id() -> u64 {
     }
 }
 
-/// The start of the integration's messages: `ESC P $ d`, then hex-encoded JSON, then `ESC \`.
-const HOOK_START: &[u8] = b"\x1bP$d";
-const HOOK_END: &[u8] = b"\x1b\\";
+/// How the integration's messages start and end, around hex-encoded JSON: as a DCS string
+/// (`ESC P $ d` ... `ESC \`), or as an OSC string (`ESC ] 9278 ; d ;` ... `BEL`).
+const HOOK_KINDS: [(&[u8], &[u8]); 2] = [(b"\x1bP$d", b"\x1b\\"), (b"\x1b]9278;d;", b"\x07")];
+
+/// Where the first message in `data` starts, and of which kind (an index into [`HOOK_KINDS`]).
+fn find_hook_start(data: &[u8]) -> Option<(usize, usize)> {
+    HOOK_KINDS
+        .iter()
+        .enumerate()
+        .filter_map(|(kind, (start, _))| find(data, start).map(|at| (at, kind)))
+        .min()
+}
+
+/// How many bytes at the end of `data` could be the beginning of a message.
+fn possible_hook_start_len(data: &[u8]) -> usize {
+    HOOK_KINDS
+        .iter()
+        .filter_map(|(start, _)| {
+            (1..start.len())
+                .rev()
+                .find(|&n| data.len() >= n && start.starts_with(&data[data.len() - n..]))
+        })
+        .max()
+        .unwrap_or(0)
+}
 /// A message longer than this is not the integration's.
 const MAX_HOOK_LEN: usize = 8 << 20;
 /// The marker zsh's integration puts at the end of the prompt (`OSC 133 ; B`).
@@ -259,9 +343,10 @@ pub struct Tracker {
     /// be ready for input only once it sees that marker after the prompt message.
     prompt: Vec<u8>,
     prompt_complete: bool,
-    /// A message cut off at the end of the output so far, and where it started.
-    partial: Option<(u64, Vec<u8>)>,
-    /// The end of what may be the start of a message, cut off between `ESC` and `$ d`.
+    /// A message cut off at the end of the output so far: where it started, its kind, and its
+    /// bytes so far.
+    partial: Option<(u64, usize, Vec<u8>)>,
+    /// The end of what may be the start of a message, cut off within its first bytes.
     tail: Vec<u8>,
 }
 
@@ -302,20 +387,21 @@ impl Tracker {
     fn find_hooks(&mut self, offset: u64, bytes: &[u8]) {
         let mut position = 0;
         // A message under way continues here.
-        if let Some((start, mut data)) = self.partial.take() {
-            // The end may have been cut off between its two bytes.
-            let searched = data.len().saturating_sub(HOOK_END.len() - 1);
+        if let Some((start, kind, mut data)) = self.partial.take() {
+            let end_marker = HOOK_KINDS[kind].1;
+            // The end may have been cut off between its bytes.
+            let searched = data.len().saturating_sub(end_marker.len() - 1);
             data.extend_from_slice(bytes);
-            match find(&data[searched..], HOOK_END) {
+            match find(&data[searched..], end_marker) {
                 Some(end) => {
-                    let message_len = searched + end + HOOK_END.len();
+                    let message_len = searched + end + end_marker.len();
                     position = message_len - (data.len() - bytes.len());
                     data.truncate(message_len);
                     self.hook(start, &data);
                 }
                 None => {
                     if data.len() <= MAX_HOOK_LEN {
-                        self.partial = Some((start, data));
+                        self.partial = Some((start, kind, data));
                     }
                     return;
                 }
@@ -332,27 +418,25 @@ impl Tracker {
             (&joined[..], start)
         };
         let mut at = 0;
-        while let Some(found) = find(&scan[at..], HOOK_START) {
+        while let Some((found, kind)) = find_hook_start(&scan[at..]) {
             let start = at + found;
-            match find(&scan[start..], HOOK_END) {
+            let (start_marker, end_marker) = HOOK_KINDS[kind];
+            let body = start + start_marker.len();
+            match find(&scan[body..], end_marker) {
                 Some(end) => {
-                    let message = &scan[start..start + end + HOOK_END.len()];
-                    self.hook(scan_offset + start as u64, message);
-                    at = start + end + HOOK_END.len();
+                    let message_end = body + end + end_marker.len();
+                    self.hook(scan_offset + start as u64, &scan[start..message_end]);
+                    at = message_end;
                 }
                 None => {
-                    self.partial = Some((scan_offset + start as u64, scan[start..].to_vec()));
+                    self.partial = Some((scan_offset + start as u64, kind, scan[start..].to_vec()));
                     return;
                 }
             }
         }
         // Keep what could be the beginning of a message.
         let rest = &scan[at..];
-        let keep = (1..HOOK_START.len())
-            .rev()
-            .find(|&n| rest.len() >= n && HOOK_START.starts_with(&rest[rest.len() - n..]))
-            .unwrap_or(0);
-        self.tail = rest[rest.len() - keep..].to_vec();
+        self.tail = rest[rest.len() - possible_hook_start_len(rest)..].to_vec();
     }
 
     fn hook(&mut self, offset: u64, message: &[u8]) {
@@ -412,14 +496,13 @@ impl Stripper {
         input.extend_from_slice(bytes);
         let mut output = Vec::with_capacity(input.len());
         let mut at = 0;
-        loop {
-            let Some(found) = find(&input[at..], HOOK_START) else {
-                break;
-            };
+        while let Some((found, kind)) = find_hook_start(&input[at..]) {
             let start = at + found;
             output.extend_from_slice(&input[at..start]);
-            match find(&input[start..], HOOK_END) {
-                Some(end) => at = start + end + HOOK_END.len(),
+            let (start_marker, end_marker) = HOOK_KINDS[kind];
+            let body = start + start_marker.len();
+            match find(&input[body..], end_marker) {
+                Some(end) => at = body + end + end_marker.len(),
                 None => {
                     // The rest of the message comes later; one too long is let through.
                     if input.len() - start <= MAX_HOOK_LEN {
@@ -433,10 +516,7 @@ impl Stripper {
         }
         // Hold what could be the start of a message.
         let rest = &input[at..];
-        let keep = (1..HOOK_START.len())
-            .rev()
-            .find(|&n| rest.len() >= n && HOOK_START.starts_with(&rest[rest.len() - n..]))
-            .unwrap_or(0);
+        let keep = possible_hook_start_len(rest);
         output.extend_from_slice(&rest[..rest.len() - keep]);
         self.held = rest[rest.len() - keep..].to_vec();
         output
@@ -445,7 +525,9 @@ impl Stripper {
 
 /// The `hook` of an integration message, if it is one.
 fn hook_name(message: &[u8]) -> Option<String> {
-    let hex = message.strip_prefix(HOOK_START)?.strip_suffix(HOOK_END)?;
+    let hex = HOOK_KINDS
+        .iter()
+        .find_map(|(start, end)| message.strip_prefix(*start)?.strip_suffix(*end))?;
     let bytes: Option<Vec<u8>> = hex
         .chunks(2)
         .map(|pair| {

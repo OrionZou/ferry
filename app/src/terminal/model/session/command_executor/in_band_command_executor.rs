@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::borrow::Cow;
 use std::cmp::min;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -318,10 +319,24 @@ impl InBandCommandExecutor {
                     full: ("Running in-band command {id}: {command}")
                 );
 
+                // Some PowerShell generators write their output straight to the process's
+                // standard output, for a local executor that reads it from a process of its
+                // own. In-band, that is the terminal, past the integration that captures and
+                // wraps the output; their output is returned to it instead.
+                let command = match shell.shell_type() {
+                    ShellType::PowerShell => Cow::Owned(command.replace(
+                        "[Console]::OpenStandardOutput().Write($bytes, 0, $bytes.Length)",
+                        "$text",
+                    )),
+                    ShellType::Bash | ShellType::Zsh | ShellType::Fish => {
+                        Cow::Borrowed(command.as_str())
+                    }
+                };
+
                 // Because we wrap the command in single quotes in the string sent to the pty,
                 // escape the single quotes in a valid way given the session's shell type.
                 let escaped_command =
-                    shared::shell_escape_single_quotes(command, shell.shell_type());
+                    shared::shell_escape_single_quotes(&command, shell.shell_type());
 
                 let in_band_command = match shell.shell_type() {
                     ShellType::PowerShell => {

@@ -133,6 +133,8 @@ struct State {
     last_char: Option<char>,
     /// The model may differ from what the terminal shows.
     unsure: bool,
+    /// The lines scrolled off the top of the main screen, when kept ([`Screen::render_text`]).
+    scrollback: Option<Vec<Vec<Cell>>>,
 }
 
 impl Screen {
@@ -163,8 +165,46 @@ impl Screen {
                 last_char: None,
                 // What the terminal showed before is not known.
                 unsure: true,
+                scrollback: None,
             },
         }
+    }
+
+    /// The text `output` shows on a terminal of the given size that starts empty: the lines
+    /// it scrolled off the screen, then the screen's, without trailing blanks. For output
+    /// that draws on the screen by position, as a Windows pseudo console's does, which would
+    /// be garbled if printed again as it is.
+    pub fn render_text(output: &[u8], cols: u16, rows: u16) -> String {
+        let mut screen = Self::new(cols, rows);
+        screen.state.scrollback = Some(Vec::new());
+        screen.feed(output);
+        let state = screen.state;
+        let grid = match state.saved_main {
+            Some((main, _)) => main,
+            None => state.grid,
+        };
+        let mut lines: Vec<String> = state
+            .scrollback
+            .unwrap_or_default()
+            .iter()
+            .chain(grid.iter())
+            .map(|row| {
+                let text: String = row
+                    .iter()
+                    .map(|cell| cell.ch)
+                    .filter(|&c| c != '\0')
+                    .collect();
+                text.trim_end().to_owned()
+            })
+            .collect();
+        while lines.last().is_some_and(|line| line.is_empty()) {
+            lines.pop();
+        }
+        let mut text = lines.join("\r\n");
+        if !text.is_empty() {
+            text.push_str("\r\n");
+        }
+        text
     }
 
     /// Takes output on its way to the terminal.
@@ -290,8 +330,14 @@ impl State {
 
     fn scroll_up(&mut self, top: usize, bottom: usize, count: usize) {
         let blank = self.blank();
+        let keep = top == 0 && self.saved_main.is_none();
         for _ in 0..count.min(bottom + 1 - top) {
-            self.grid.remove(top);
+            let line = self.grid.remove(top);
+            if keep {
+                if let Some(scrollback) = self.scrollback.as_mut() {
+                    scrollback.push(line);
+                }
+            }
             self.grid.insert(bottom, vec![blank; self.cols]);
         }
     }

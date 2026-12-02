@@ -412,11 +412,21 @@ fn serve_connection(daemon: &Arc<Daemon>, stream: Stream) -> Result<()> {
                     } else {
                         data.len()
                     };
-                    let max_bytes = usize::try_from(max_bytes).unwrap_or(usize::MAX);
-                    ServerMessage::History(history::clean(
-                        &data[..earlier.min(data.len())],
-                        max_bytes.min(MAX_DATA_CHUNK * 8),
-                    ))
+                    let max_bytes = usize::try_from(max_bytes)
+                        .unwrap_or(usize::MAX)
+                        .min(MAX_DATA_CHUNK * 8);
+                    let earlier = &data[..earlier.min(data.len())];
+                    if cfg!(windows) {
+                        // A Windows pseudo console draws on the screen by position, which
+                        // printed again would be garbled: it is drawn on a model of the
+                        // screen first, and its text shown.
+                        let (cols, rows) = session.terminal.size().unwrap_or((120, 30));
+                        let text =
+                            history::render_drawn(&history::clean(earlier, usize::MAX), cols, rows);
+                        ServerMessage::History(history::clean(&text, max_bytes))
+                    } else {
+                        ServerMessage::History(history::clean(earlier, max_bytes))
+                    }
                 }
                 None => ServerMessage::Error(format!("there is no session named {session:?}")),
             };
@@ -460,6 +470,7 @@ fn list_sessions(daemon: &Daemon) -> Vec<SessionInfo> {
                     exited: false,
                     exit_code: None,
                     ended_unix: None,
+                    integrated: state.integration.is_some(),
                 }
             })
             .collect()
@@ -476,6 +487,7 @@ fn list_sessions(daemon: &Daemon) -> Vec<SessionInfo> {
         exited: true,
         exit_code: Some(session.code),
         ended_unix: Some(unix_seconds(session.ended)),
+        integrated: false,
     }));
     list.sort_by(|a, b| a.name.cmp(&b.name));
     list
@@ -538,7 +550,8 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
         "too many sessions ({MAX_SESSIONS})"
     );
     // A Ferry gets a shell with its integration loaded from the start.
-    let shell = integration::Shell::of(&pty::login_shell());
+    let shell =
+        integration::Shell::of(&pty::login_shell()).filter(|shell| shell.is_supported_here());
     let integration = shell
         .filter(|_| {
             request

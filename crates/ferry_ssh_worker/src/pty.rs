@@ -129,8 +129,9 @@ pub fn spawn_login_shell(
             ));
             command.env(integration::SESSION_ID_ENV, id.to_string());
         }
-        // A leading dash makes it a login shell, as when logging in over SSH.
-        None => {
+        // A leading dash makes it a login shell, as when logging in over SSH. PowerShell's
+        // integration is only started on Windows.
+        Some((_, Shell::PowerShell)) | None => {
             command.arg0(OsString::from(format!("-{program_name}")));
         }
     }

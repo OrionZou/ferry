@@ -99,12 +99,19 @@ fn ssh_args_for_targets() {
 #[test]
 fn history_command() {
     assert_eq!(
-        remote_history_command("/opt/ferry/ferry-ssh-worker"),
+        remote_history_command("/opt/ferry/ferry-ssh-worker", false),
         " /opt/ferry/ferry-ssh-worker history --before-attach"
     );
     assert_eq!(
-        remote_history_command("/Users/me/My Apps/ferry-ssh-worker"),
+        remote_history_command("/Users/me/My Apps/ferry-ssh-worker", false),
         " '/Users/me/My Apps/ferry-ssh-worker' history --before-attach"
+    );
+    assert_eq!(
+        remote_history_command(
+            r"C:\Users\O'Neil\.ferry-ssh-worker\bin\ferry-ssh-worker.exe",
+            true
+        ),
+        r" & 'C:\Users\O''Neil\.ferry-ssh-worker\bin\ferry-ssh-worker.exe' history --before-attach"
     );
 }
 
