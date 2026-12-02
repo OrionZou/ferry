@@ -116,6 +116,9 @@ ARTIFACT="app"
 CODESIGN=true
 SELFSIGN=false
 ADHOC_SIGN=false
+# A local code-signing identity (certificate SHA-1) to sign with instead of ad hoc; see
+# --local-identity.
+LOCAL_IDENTITY=""
 OPEN_AFTER_BUNDLE=false
 READ_PASSWORDS_FROM_ENV=false
 
@@ -155,6 +158,21 @@ while (( "$#" )); do
       SELFSIGN=false
       ADHOC_SIGN=true
       shift
+      ;;
+    # Like --adhoc, but sign with a local, self-signed code-signing identity (its certificate's
+    # SHA-1) instead. The signature then stays the same from build to build, so macOS keeps
+    # treating new versions as the same app: what the user allowed it in the keychain stays
+    # allowed after an update. Ferry's identity lives in its own keychain,
+    # $FERRY_CODESIGN_KEYCHAIN (default ~/.ferry-signing/ferry-signing.keychain-db), unlocked
+    # with the password in $FERRY_CODESIGN_KEYCHAIN_PASSWORD_FILE (default
+    # ~/.ferry-signing/keychain-password).
+    --local-identity)
+      echo "Signing with a local identity; skipping Developer ID signing and notarization."
+      CODESIGN=false
+      SELFSIGN=false
+      ADHOC_SIGN=true
+      LOCAL_IDENTITY="$2"
+      shift 2
       ;;
     # Sign with a local Apple Development cert instead of the official Warp cert.
     # Useful for local debug builds when you don't have access to the company signing key.
@@ -796,13 +814,20 @@ fi
 ##############################
 
 if [[ $ADHOC_SIGN = true ]]; then
+  SIGN_ARGS=(-s -)
+  if [[ -n "$LOCAL_IDENTITY" ]]; then
+    LOCAL_KEYCHAIN="${FERRY_CODESIGN_KEYCHAIN:-$HOME/.ferry-signing/ferry-signing.keychain-db}"
+    LOCAL_KEYCHAIN_PASSWORD_FILE="${FERRY_CODESIGN_KEYCHAIN_PASSWORD_FILE:-$HOME/.ferry-signing/keychain-password}"
+    security unlock-keychain -p "$(cat "$LOCAL_KEYCHAIN_PASSWORD_FILE")" "$LOCAL_KEYCHAIN"
+    SIGN_ARGS=(--keychain "$LOCAL_KEYCHAIN" -s "$LOCAL_IDENTITY")
+  fi
   if [[ "$ARTIFACT" == app ]]; then
-    echo "Ad-hoc signing $BUNDLE_DIR/$WARP_APP_NAME.app..."
-    codesign --force --deep -s - "$BUNDLE_DIR/$WARP_APP_NAME.app"
+    echo "Signing $BUNDLE_DIR/$WARP_APP_NAME.app (${LOCAL_IDENTITY:-ad hoc})..."
+    codesign --force --deep "${SIGN_ARGS[@]}" "$BUNDLE_DIR/$WARP_APP_NAME.app"
     codesign --verify --deep --strict --verbose=2 "$BUNDLE_DIR/$WARP_APP_NAME.app"
   elif [[ "$ARTIFACT" == cli || "$ARTIFACT" == warpctrl ]]; then
-    echo "Ad-hoc signing $OUT_DIR/$WARP_BIN..."
-    codesign --force -s - "$OUT_DIR/$WARP_BIN"
+    echo "Signing $OUT_DIR/$WARP_BIN (${LOCAL_IDENTITY:-ad hoc})..."
+    codesign --force "${SIGN_ARGS[@]}" "$OUT_DIR/$WARP_BIN"
   fi
 elif [[ $SELFSIGN = true ]]; then
   SIGNING_CERT="$(security find-identity -p codesigning -v | grep "Apple Development" | awk '{print $2}' | head -1)"
