@@ -28,7 +28,7 @@ use crate::terminal::AltScreenTracker;
 use crate::{datagram, history, integration, pty, skip, udp_server};
 
 /// How much output each session keeps for clients that reconnect or attach later.
-const OUTPUT_LOG_CAPACITY: usize = 4 << 20;
+const OUTPUT_LOG_CAPACITY: usize = 10 << 20;
 
 /// How long the daemon stays without sessions and connections before it exits.
 const IDLE_EXIT_AFTER: Duration = Duration::from_secs(60);
