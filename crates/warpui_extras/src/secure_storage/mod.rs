@@ -33,9 +33,9 @@ use windows_only::*;
 ///
 /// App::test((), |mut app| async move {
 ///     app.update(|ctx| {
-///         #[cfg(not(windows))]
+///         #[cfg(not(any(windows, target_os = "macos")))]
 ///         secure_storage::register("service_name", ctx);
-///         #[cfg(windows)]
+///         #[cfg(any(windows, target_os = "macos"))]
 ///         secure_storage::register_with_dir("service_name", std::path::PathBuf::from(r"C:\some\path"), ctx);
 ///
 ///         let _ = secure_storage::Model::handle(ctx).as_ref(ctx).read_value("some_key");
@@ -51,7 +51,7 @@ pub type Model = Box<dyn SecureStorage>;
 /// The service name is used as a namespace for the application's secrets.  It
 /// is recommended that this be a unique identifier for the application; one
 /// common scheme is reverse-DNS notation (e.g.: "dev.warp.Warp").
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn register(service_name: &str, ctx: &mut warpui_core::AppContext) {
     ctx.add_singleton_model(|_| -> Model { Box::new(imp::SecureStorage::new(service_name)) });
 }
@@ -82,9 +82,9 @@ pub fn register_with_fallback(
     });
 }
 
-/// Registers a Windows-native Secure Storage provider
-/// that uses the provided directory to store data in encrypted files.
-#[cfg(target_os = "windows")]
+/// Registers a Secure Storage provider that keeps data in files in the provided directory:
+/// encrypted for the user on Windows, readable only by the user on macOS.
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 pub fn register_with_dir(
     service_name: &str,
     storage_dir: std::path::PathBuf,
@@ -175,9 +175,9 @@ impl From<FromUtf8Error> for Error {
 ///
 /// App::test((), |mut app| async move {
 ///     app.update(|ctx| {
-///         #[cfg(not(windows))]
+///         #[cfg(not(any(windows, target_os = "macos")))]
 ///         secure_storage::register("service_name", ctx);
-///         #[cfg(windows)]
+///         #[cfg(any(windows, target_os = "macos"))]
 ///         secure_storage::register_with_dir("service_name", std::path::PathBuf::from(r"C:\some\path"), ctx);
 ///
 ///         use secure_storage::AppContextExt;
