@@ -909,6 +909,17 @@ if [[ "$ARTIFACT" = app ]]; then
 
     args+=("$DMG_DIR/$DMG_NAME" "$source_folder")
 
+    if [[ $ADHOC_SIGN = true ]]; then
+      # Without the Finder step there is nothing create-dmg adds, and on recent macOS it
+      # misreads which device `hdiutil attach` mounted an APFS image on (the container shows
+      # up after the command prints), then fails to find its own interstitial image. Make
+      # the same disk image directly: the app and a link to /Applications.
+      ln -sfn /Applications "$source_folder/Applications"
+      hdiutil create -volname "$DMG_VOLNAME" -srcfolder "$source_folder" -fs APFS -format UDZO -ov "$DMG_DIR/$DMG_NAME"
+      rm -f "$source_folder/Applications"
+      return
+    fi
+
     create-dmg "${args[@]}"
   }
 
