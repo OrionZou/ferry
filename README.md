@@ -1,105 +1,69 @@
-<a href="https://www.warp.dev">
-    <img width="1024" alt="Warp Agentic Development Environment product preview" src="https://github.com/user-attachments/assets/9976b2da-2edd-4604-a36c-8fd53719c6d4" />
-</a>
-&nbsp;
-<p align="center">
-  <a href="https://www.warp.dev"><img height="20" alt="Built with Warp" src="https://raw.githubusercontent.com/warpdotdev/brand-assets/main/Github/Built-With-Warp-Export@2x.png" /></a>
-  &nbsp;
-  <a href="https://oz.warp.dev"><img height="20" alt="Powered by Oz" src="https://raw.githubusercontent.com/warpdotdev/brand-assets/main/Github/Powered-By-Oz-Export@2x.png" /></a>
-</p>
+# Ferry（渡）
 
-<p align="center">
-  <a href="https://www.warp.dev">Website</a>
-  ·
-  <a href="https://www.warp.dev/code">Code</a>
-  ·
-  <a href="https://www.warp.dev/agents">Agents</a>
-  ·
-  <a href="https://www.warp.dev/terminal">Terminal</a>
-  ·
-  <a href="https://www.warp.dev/drive">Drive</a>
-  ·
-  <a href="https://docs.warp.dev">Docs</a>
-  ·
-  <a href="https://www.warp.dev/blog/how-warp-works">How Warp Works</a>
-</p>
+Ferry 是一个跨平台终端，基于开源的 [Warp](https://github.com/warpdotdev/warp) 修改而来。它去掉了 AI 相关的功能，保留 Warp 的现代终端体验（命令块、输入编辑器、补全等），并加强了连接远程主机的体验：断线后能续上的远程会话、在弱网下也能用。
 
-> [!NOTE]
-> OpenAI is the founding sponsor of the new, open-source Warp repository, and the new agentic management workflows are powered by GPT models.
+支持 Linux、macOS（Apple 芯片）和 Windows，界面有简体中文和英文。
 
-<h1></h1>
+## 功能
 
-## About
+- **远程主机面板**：列出 `~/.ferry/ssh_config` 里的主机，以及同一账号下的其他设备，可以检查状态、一键连接。
+- **ferry-ssh-worker**：自研的远程终端会话，像 mosh 一样不怕断线，像 zellij 一样让会话一直留在远程。
+  - 断线或换网络后自动重连，并从断开的地方续上输出；关掉 Ferry 再打开，会话也还在。
+  - 在弱网下走加密的 UDP（端口 60001–61000），有输入预测和丢包重传。UDP 不通时自动退回 SSH，并可以一键放行远端防火墙。
+  - 远程主机可以是 Linux、macOS 或 Windows。第一次连接时会自动安装 worker，之后跟着 Ferry 的版本自动升级。
+  - 也能单独当命令行工具用：`ferry-ssh-worker <主机> <会话名>`。
+- **会话共享**：通过链接把正在运行的终端会话分享给别人查看。
+- **快捷命令**：用短命令代替常用的长命令，可以按主机区分，配置在 `~/.ferry/quick_commands.toml`。
+- **自动更新**：Ferry 会定期检查本仓库的稳定版。有新版就在后台下载，然后提示重启；不重启的话，退出时自动装上。
 
-[Warp](https://www.warp.dev) is an agentic development environment, born out of the terminal. Use Warp's built-in coding agent, or bring your own CLI agent (Claude Code, Codex, Gemini CLI, and others).
+## 下载安装
 
-## Installation
+在 [Releases](https://github.com/OrionZou/ferry/releases) 页面下载：
 
-You can [download Warp](https://www.warp.dev/download) and [read our docs](https://docs.warp.dev/) for platform-specific instructions.
+| 平台 | 安装包 |
+|---|---|
+| Linux x86_64 | `ferry_<版本>_amd64.deb`，或免安装的 `ferry-<版本>-x86_64.AppImage` |
+| macOS（Apple 芯片） | `Ferry-<版本>-arm64.dmg` |
+| Windows x64 | `Ferry-<版本>-x64-Setup.exe` |
 
-## Warp Contributions Overview Dashboard
+没有勾选 prerelease 的发布是稳定版，自动更新只会更新到稳定版。
 
-Explore [build.warp.dev](https://build.warp.dev) to:
-- Watch thousands of Oz agents triage issues, write specs, implement changes, and review PRs
-- View top contributors and in-flight features
-- Track your own issues with GitHub sign-in
-- Click into active agent sessions in a web-compiled Warp terminal
+macOS 的安装包只做了 ad-hoc 签名，第一次打开时如果系统拦截，请在"系统设置 → 隐私与安全性"里选择仍要打开。
 
-## Oz for OSS
+## 基于 Warp 修改
 
-Maintaining a popular open-source project? [Apply for Oz credits](https://tally.so/r/LZWxqG) to explore [Oz for OSS](https://github.com/warpdotdev/oz-for-oss).
+Ferry 由 [warpdotdev/warp](https://github.com/warpdotdev/warp) 的开源代码修改而来，保留了上游截至 2026-06-25（提交 `6d1ac1dd7`）的完整提交历史，之后的提交是 Ferry 自己的改动。主要改动：
 
-Oz for OSS is our partner program for bringing the same agentic open-source management workflows used in this repository to select partner repositories. We work directly with maintainers to implement workflows for issue triage, PR review, community management, and contributor coordination in a way that fits each project.
+- 删除了 AI 模块、Agent 相关功能和工具面板。
+- 账号改用自建的 Supabase（邮箱 + 密码），会话共享改走 Supabase Realtime。
+- 不再访问 Warp 的更新和遥测服务；更新改为从本仓库的 GitHub Releases 获取。
+- 新增远程主机面板、ferry-ssh-worker、快捷命令，界面翻译为简体中文。
+- 产品名、图标、包名和应用标识改为 Ferry（`dev.ferry.Ferry`）。
 
-## Licensing
+Ferry 不是 Warp 官方产品，与 Warp（Denver Technologies, Inc.）没有隶属关系。界面里提到 Warp 自家服务（如 Warp Drive、文档）的地方仍然保留了 Warp 的名字。
 
-Warp's UI framework (the `warpui_core` and `warpui` crates) are licensed under the [MIT license](LICENSE-MIT).
-
-The rest of the code in this repository is licensed under the [AGPL v3](LICENSE-AGPL).
-
-## Open Source & Contributing
-
-Warp's client codebase is open source and lives in this repository. We welcome community contributions and have designed a lightweight workflow to help new contributors get started. For the full contribution flow, read our [CONTRIBUTING.md](CONTRIBUTING.md) guide.
-
-> [!TIP]
-> **Chat with contributors and the Warp team** in the [`#oss-contributors`](https://warpcommunity.slack.com/archives/C0B0LM8N4DB) Slack channel — a good place for ad-hoc questions, design discussion, and pairing with maintainers. New here? [Join the Warp Slack community](https://go.warp.dev/join-preview) first, then jump into `#oss-contributors`.
-
-### Issue to PR
-
-Before filing, [search existing issues](https://github.com/warpdotdev/warp/issues?q=is%3Aissue+is%3Aopen+sort%3Areactions-%2B1-desc) for your bug or feature request. If nothing exists, [file an issue](https://github.com/warpdotdev/warp/issues/new/choose) using our templates. Security vulnerabilities should be reported privately as described in [CONTRIBUTING.md](CONTRIBUTING.md#reporting-security-issues).
-
-Once filed, a Warp maintainer reviews the issue and may apply a readiness label: [`ready-to-spec`](https://github.com/warpdotdev/warp/issues?q=is%3Aissue+is%3Aopen+label%3Aready-to-spec) signals the design is open for contributors to spec out, and [`ready-to-implement`](https://github.com/warpdotdev/warp/issues?q=is%3Aissue+is%3Aopen+label%3Aready-to-implement) signals the design is settled and code PRs are welcome. Anyone can pick up a labeled issue — mention **@oss-maintainers** on an issue if you'd like it considered for a readiness label.
-
-### Building the Repo Locally
-
-To build and run Warp from source:
+## 从源码构建
 
 ```bash
-./script/bootstrap   # platform-specific setup
-./script/run         # build and run Warp
-./script/presubmit   # fmt, clippy, and tests
+./script/bootstrap   # 安装各平台的依赖
+./script/run         # 编译并运行 Ferry
+./script/presubmit   # 格式检查、clippy 和测试
 ```
 
-See [AGENTS.md](AGENTS.md) for the full engineering guide, including coding style, testing, and platform-specific notes.
+各平台的打包方法、代码结构和开发中踩过的坑见 [FERRY_NOTES.md](FERRY_NOTES.md)；编码规范和测试说明见 [AGENTS.md](AGENTS.md)。
 
-## Joining the Team
+## 许可证
 
-Interested in joining the team? See our [open roles](https://www.warp.dev/careers).
+与上游 Warp 相同：
 
-## Support and Questions
+- UI 框架（`warpui_core` 和 `warpui` 两个 crate）使用 [MIT 许可证](LICENSE-MIT)。
+- 其余代码使用 [AGPL v3](LICENSE-AGPL)。Ferry 的改动同样以 AGPL v3 开源。
 
-1. See our [docs](https://docs.warp.dev/) for a comprehensive guide to Warp's features.
-2. Join our [Slack Community](https://go.warp.dev/join-preview) to connect with other users and get help from the Warp team — contributors hang out in [`#oss-contributors`](https://warpcommunity.slack.com/archives/C0B0LM8N4DB).
-3. Try our [Preview build](https://www.warp.dev/download-preview) to test the latest experimental features.
-4. Mention **@oss-maintainers** on any issue to escalate to the team — for example, if you encounter problems with the automated agents.
+原版权声明见各许可证文件。
 
-## Code of Conduct
+## 致谢
 
-We ask everyone to be respectful and empathetic. Warp follows the [Code of Conduct](CODE_OF_CONDUCT.md). To report violations, email warp-coc at warp.dev.
-
-## Open Source Dependencies
-
-We'd like to call out a few of the [open source dependencies](https://docs.warp.dev/help/licenses) that have helped Warp to get off the ground:
+感谢 Warp 团队开源了 Warp 的客户端代码。Warp 列出的一些开源依赖，Ferry 同样受益于它们：
 
 - [Tokio](https://github.com/tokio-rs/tokio)
 - [NuShell](https://github.com/nushell/nushell)
