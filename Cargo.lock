@@ -4087,7 +4087,7 @@ dependencies = [
 
 [[package]]
 name = "ferry_ssh_worker"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4098,6 +4098,7 @@ dependencies = [
  "rand 0.8.6",
  "serde",
  "serde_json",
+ "sha2",
  "unicode-width 0.1.14",
  "vte",
  "windows 0.62.2",

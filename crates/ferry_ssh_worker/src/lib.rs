@@ -15,6 +15,7 @@
 #![allow(clippy::disallowed_types)]
 
 pub mod client;
+pub mod clipboard;
 pub mod daemon;
 pub mod datagram;
 pub mod firewall;

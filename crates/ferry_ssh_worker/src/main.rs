@@ -22,7 +22,7 @@ mod cli {
     };
     use ferry_ssh_worker::remote::{self, SshTarget};
     use ferry_ssh_worker::terminal::text;
-    use ferry_ssh_worker::{daemon, firewall, history, proxy};
+    use ferry_ssh_worker::{clipboard, daemon, firewall, history, proxy};
 
     const USAGE: &str = "\
 Usage:
@@ -36,6 +36,7 @@ Usage:
 On the remote host:
   ferry-ssh-worker list [--json]                   sessions on this host
   ferry-ssh-worker kill SESSION                    end a running session
+  ferry-ssh-worker clipboard [--latest | --dir]    files pasted into this host's sessions
   ferry-ssh-worker history [--session NAME] [--max-bytes N] [--before-attach]
                                                    a session's output so far (or only from
                                                    before it was last attached)
@@ -88,6 +89,8 @@ Options:
                 }
                 history_local(session, max_bytes, before_attach)
             }
+            Some("clipboard") => clipboard::run_list(&args[1..]),
+            Some("clipboard-sync") => clipboard::run_sync_server(),
             Some("protocol-version") => {
                 println!("{PROTOCOL_VERSION} {}", env!("CARGO_PKG_VERSION"));
                 Ok(0)

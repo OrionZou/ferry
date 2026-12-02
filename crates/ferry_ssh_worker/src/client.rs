@@ -22,7 +22,6 @@ use anyhow::{bail, Context as _, Result};
 use base64::Engine as _;
 
 use crate::datagram::{ChannelKey, EchoAck, Segment, ServerPacket};
-use crate::firewall;
 use crate::predict::Predictor;
 use crate::protocol::{
     feature, write_frame, AttachRequest, ClientMessage, Hello, Request, ServerMessage, UdpOffer,
@@ -33,6 +32,7 @@ use crate::terminal::{
     self, report_link_state, text, AltScreenTracker, Input, LinkState, Output, RawMode,
 };
 use crate::udp_client::{ClientState, LinkEvent, Received, UdpLink};
+use crate::{clipboard, firewall};
 
 /// How often the client checks that the connection still works.
 const PING_INTERVAL: Duration = Duration::from_secs(3);
@@ -101,6 +101,20 @@ enum Event {
     BootstrapEnded(u64, String),
     Lost(u64),
     Link(LinkEvent),
+    /// A mirroring of the clipboard folder to the host finished.
+    ClipboardSynced(std::result::Result<(), String>),
+}
+
+/// The state of mirroring the clipboard folder to the host.
+#[derive(Default)]
+struct ClipboardMirror {
+    /// The folder on this computer, from Ferry; without it there is nothing to mirror.
+    local_dir: Option<std::path::PathBuf>,
+    running: bool,
+    /// Mirror again once the current mirroring is done.
+    again: bool,
+    /// Files to type the paths of once mirrored, one list per paste.
+    pastes: Vec<Vec<String>>,
 }
 
 struct Connection {
@@ -138,6 +152,10 @@ struct Client {
     /// The remote command that runs the worker's proxy, once known.
     proxy_command: Option<String>,
     remote_info: Option<RemoteInfo>,
+    /// The worker's path on the host, for commands besides the proxy.
+    worker_path: Option<String>,
+    /// Mirroring the clipboard folder to the host (see [`crate::clipboard`]).
+    clipboard: ClipboardMirror,
     /// Addresses of the host from the SSH configuration, looked up in the background.
     resolved_hosts: Arc<Mutex<Vec<IpAddr>>>,
     client_id: String,
@@ -211,6 +229,13 @@ pub fn attach(options: AttachOptions) -> Result<i32> {
         options,
         proxy_command: None,
         remote_info: None,
+        worker_path: None,
+        clipboard: ClipboardMirror {
+            local_dir: std::env::var_os(clipboard::DIR_ENV)
+                .filter(|dir| !dir.is_empty())
+                .map(std::path::PathBuf::from),
+            ..ClipboardMirror::default()
+        },
         resolved_hosts,
         client_id: random_id(),
         events,
@@ -253,6 +278,10 @@ pub fn attach(options: AttachOptions) -> Result<i32> {
     // The first connection may ask for a password, so the terminal is still in normal mode.
     client.open_first_connection()?;
     client.wait_for_first_attach(&receiver)?;
+    // The host gets the clipboard folder once attached (a newly pasted file waits for it).
+    if client.clipboard.local_dir.is_some() {
+        client.sync_clipboard();
+    }
 
     let raw_mode = RawMode::enter()?;
     terminal::watch_window_changes();
@@ -357,6 +386,7 @@ impl Client {
         };
         let worker = remote::ensure_worker(&self.options.target, &info, false)?;
         self.proxy_command = Some(info.worker_command(&worker, &["proxy"]));
+        self.worker_path = Some(worker);
         self.remote_info = Some(info);
         self.open_connection(false)
     }
@@ -535,6 +565,7 @@ impl Client {
                                 &worker,
                                 &["proxy"],
                             ));
+                            self.worker_path = Some(worker);
                             self.remote_info = Some(info);
                         }
                     }
@@ -588,7 +619,10 @@ impl Client {
                     let checked = remote::parse_probe(&printed);
                     self.connect_after_check(checked)?;
                 }
-                Event::Stdin(_) | Event::StdinClosed | Event::Link(_) => {}
+                Event::Stdin(_)
+                | Event::StdinClosed
+                | Event::Link(_)
+                | Event::ClipboardSynced(_) => {}
             }
         }
     }
@@ -662,6 +696,7 @@ impl Client {
                 from,
                 bytes,
             }) => self.handle_datagram(from, &bytes)?,
+            Event::ClipboardSynced(result) => self.clipboard_synced(result),
         }
         Ok(None)
     }
@@ -684,8 +719,21 @@ impl Client {
 
     /// Handles typed bytes. Returns whether the user asked to detach.
     fn handle_stdin(&mut self, bytes: &[u8]) -> bool {
+        // Ferry's requests come in the input too; they are not for the session.
+        let (requests, bytes) = clipboard::take_requests(bytes);
+        for request in requests {
+            match request {
+                clipboard::Request::Sync => self.sync_clipboard(),
+                clipboard::Request::Paste(names) => {
+                    if !names.is_empty() {
+                        self.clipboard.pastes.push(names);
+                        self.sync_clipboard();
+                    }
+                }
+            }
+        }
         let mut input = Vec::with_capacity(bytes.len());
-        for &byte in bytes {
+        for &byte in &bytes {
             if self.escape_pending {
                 self.escape_pending = false;
                 match byte {
@@ -1132,6 +1180,70 @@ impl Client {
             &format!("UDP does not get through, staying on SSH. Next time Ferry connects here it offers to let UDP through the host's firewall; or run: {command}"),
             &format!("UDP 不通，继续使用 SSH。下次连接这台主机时会询问是否在远端防火墙放行 UDP；也可以运行：{command}"),
         ));
+    }
+
+    /// Mirrors the clipboard folder to the host in the background, or again once the mirroring
+    /// under way is done (it may have missed what changed since it started).
+    fn sync_clipboard(&mut self) {
+        if self.clipboard.running {
+            self.clipboard.again = true;
+            return;
+        }
+        let (Some(local_dir), Some(worker), Some(info)) = (
+            self.clipboard.local_dir.clone(),
+            self.worker_path.as_ref(),
+            self.remote_info.as_ref(),
+        ) else {
+            self.clipboard.pastes.clear();
+            return;
+        };
+        let command = info.worker_command(worker, &["clipboard-sync"]);
+        let target = self.options.target.clone();
+        let events = self.events.clone();
+        self.clipboard.running = true;
+        self.clipboard.again = false;
+        thread::spawn(move || {
+            let result = clipboard::sync_to_host(&target, &command, &local_dir)
+                .map_err(|error| format!("{error:#}"));
+            let _ = events.send(Event::ClipboardSynced(result));
+        });
+    }
+
+    fn clipboard_synced(&mut self, result: std::result::Result<(), String>) {
+        self.clipboard.running = false;
+        crate::trace!("C clipboard synced: {result:?}");
+        if self.clipboard.again {
+            // Pastes asked for meanwhile wait for a mirroring that has their files.
+            self.sync_clipboard();
+            return;
+        }
+        let pastes = std::mem::take(&mut self.clipboard.pastes);
+        match result {
+            Ok(()) => {
+                let Some((home, is_windows)) = self
+                    .remote_info
+                    .as_ref()
+                    .map(|info| (info.home.clone(), info.is_windows()))
+                else {
+                    return;
+                };
+                for names in pastes {
+                    let paths = clipboard::host_paths(&home, is_windows, &names);
+                    self.send_input(paths.into_bytes(), false);
+                }
+            }
+            Err(error) => {
+                if !pastes.is_empty() && !self.alt_screen.is_active() {
+                    self.notice(&format!(
+                        "{}: {error}",
+                        text(
+                            "Could not copy the pasted files to the host",
+                            "未能把粘贴的文件复制到远程主机"
+                        )
+                    ));
+                }
+            }
+        }
     }
 
     fn reconnected_notice(&mut self) {

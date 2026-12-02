@@ -491,7 +491,16 @@ pub(crate) fn is_ferry_ssh_worker_attach(command: &str) -> bool {
         && !words.iter().skip(1).any(|word| {
             matches!(
                 word.as_str(),
-                "--list" | "--help" | "-h" | "--version" | "-V" | "install" | "list"
+                "--list"
+                    | "--help"
+                    | "-h"
+                    | "--version"
+                    | "-V"
+                    | "install"
+                    | "list"
+                    | "clipboard"
+                    | "history"
+                    | "open-udp"
             )
         })
 }
