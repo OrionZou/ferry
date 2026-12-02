@@ -70,3 +70,6 @@ __pycache__/
 # Project notes
 .note/
 .tmp/
+
+# Ferry development notes: kept locally, not in the repository
+FERRY_NOTES.md

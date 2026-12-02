@@ -50,7 +50,7 @@ Ferry 不是 Warp 官方产品，与 Warp（Denver Technologies, Inc.）没有�
 ./script/presubmit   # 格式检查、clippy 和测试
 ```
 
-各平台的打包方法、代码结构和开发中踩过的坑见 [FERRY_NOTES.md](FERRY_NOTES.md)；编码规范和测试说明见 [AGENTS.md](AGENTS.md)。
+编码规范、测试和各平台的说明见 [AGENTS.md](AGENTS.md)。
 
 ## 许可证
 
