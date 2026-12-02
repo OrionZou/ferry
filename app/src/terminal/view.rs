@@ -514,6 +514,15 @@ lazy_static! {
 /// Interval at which the live command duration counter repaints.
 const LIVE_COMMAND_DURATION_REPAINT_INTERVAL: Duration = Duration::from_secs(1);
 
+/// What the bar at the top of a pane says about a remote session's connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RemoteLinkNotice {
+    /// The connection is lost and ferry-ssh-worker is reconnecting.
+    Lost,
+    /// The connection is back; shown for a few seconds.
+    Back,
+}
+
 #[derive(Default)]
 pub struct ControlMasterErrorBannerState {
     /// Whether or not the control master error banner is currently visible to
@@ -1700,6 +1709,13 @@ pub struct TerminalView {
     pending_command_queue: VecDeque<String>,
     slow_bootstrap_banner: ViewHandle<Banner<TerminalAction>>,
     is_slow_bootstrap_banner_open: bool,
+    /// The bar at the top of the pane while the connection to a remote ferry-ssh-worker
+    /// session is lost, and briefly once it is back, instead of lines in its output.
+    remote_link_lost_banner: ViewHandle<Banner<TerminalAction>>,
+    remote_link_back_banner: ViewHandle<Banner<TerminalAction>>,
+    remote_link_notice: Option<RemoteLinkNotice>,
+    /// Counts the notices shown, so that hiding "back" after a while leaves a later one.
+    remote_link_notices_shown: u64,
 
     /// The handle to any currently hovered secret. Used to determine whether the
     /// secret gets a special hovered treatment.
@@ -2285,6 +2301,21 @@ impl TerminalView {
             me.handle_slow_bootstrap_banner_event(event, ctx);
         });
 
+        let remote_link_lost_banner = ctx.add_typed_action_view(|_| {
+            Banner::new_without_close(BannerTextContent::formatted_text(vec![
+                FormattedTextFragment::plain_text(i18n::tr(
+                    "Connection to the remote session lost, reconnecting… (press Ctrl-^ then . to detach)",
+                )),
+            ]))
+            .with_icon(icons::Icon::CloudOffline)
+        });
+        let remote_link_back_banner = ctx.add_typed_action_view(|_| {
+            Banner::new_without_close(BannerTextContent::formatted_text(vec![
+                FormattedTextFragment::plain_text(i18n::tr("Reconnected to the remote session")),
+            ]))
+            .with_icon(icons::Icon::Check)
+        });
+
         ctx.subscribe_to_model(&sessions, |me, _, event, ctx| {
             me.handle_sessions_event(event.clone(), ctx);
         });
@@ -2594,6 +2625,10 @@ impl TerminalView {
             pending_command_queue: Default::default(),
             slow_bootstrap_banner,
             is_slow_bootstrap_banner_open: false,
+            remote_link_lost_banner,
+            remote_link_back_banner,
+            remote_link_notice: None,
+            remote_link_notices_shown: 0,
             incompatible_configuration_banner,
             is_incompatible_configuration_banner_open: false,
             emacs_bindings_banner,
@@ -5289,6 +5324,7 @@ impl TerminalView {
                 } else {
                     None
                 };
+                self.update_remote_link_notice(self.remote_link_state, *is_up, ctx);
                 if self.remote_link_state != *is_up || self.remote_session_name != session {
                     self.remote_link_state = *is_up;
                     self.remote_session_name = session;
@@ -7185,6 +7221,41 @@ impl TerminalView {
         if had_pending && !self.input.read(ctx, |input, _| input.has_pending_command()) {
             self.awaiting_pending_command_completion = true;
         }
+    }
+
+    /// Shows the bar for a remote session's connection going down or coming back: `before` and
+    /// `after` are the link states reported by ferry-ssh-worker (`None` when it is done).
+    fn update_remote_link_notice(
+        &mut self,
+        before: Option<bool>,
+        after: Option<bool>,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        const BACK_SHOWN_FOR: Duration = Duration::from_secs(3);
+        let notice = match after {
+            Some(false) => Some(RemoteLinkNotice::Lost),
+            Some(true) if before == Some(false) => Some(RemoteLinkNotice::Back),
+            Some(true) => self.remote_link_notice,
+            None => None,
+        };
+        if notice == self.remote_link_notice {
+            return;
+        }
+        self.remote_link_notice = notice;
+        self.remote_link_notices_shown += 1;
+        if notice == Some(RemoteLinkNotice::Back) {
+            let shown = self.remote_link_notices_shown;
+            ctx.spawn(
+                async move { Timer::after(BACK_SHOWN_FOR).await },
+                move |me, _, ctx| {
+                    if me.remote_link_notices_shown == shown {
+                        me.remote_link_notice = None;
+                        ctx.notify();
+                    }
+                },
+            );
+        }
+        ctx.notify();
     }
 
     fn hide_slow_bootstrap_banner(&mut self, ctx: &mut ViewContext<Self>) {
@@ -14522,6 +14593,12 @@ impl View for TerminalView {
             .and_then(|s| s.reconnecting_banner())
         {
             stack.add_child(ChildView::new(reconnecting_banner).finish());
+        } else if let Some(notice) = self.remote_link_notice {
+            let banner = match notice {
+                RemoteLinkNotice::Lost => &self.remote_link_lost_banner,
+                RemoteLinkNotice::Back => &self.remote_link_back_banner,
+            };
+            stack.add_child(ChildView::new(banner).finish());
         } else if !model.shared_session_status().is_viewer() {
             // We don't care about these banners for shared session viewers.
 

@@ -1135,7 +1135,7 @@ impl Client {
     }
 
     fn reconnected_notice(&mut self) {
-        if self.notice_shown && !self.alt_screen.is_active() {
+        if self.notice_shown && !self.alt_screen.is_active() && !terminal_shows_link_state() {
             self.notice(text("Reconnected.", "已重新连接。"));
         }
         self.notice_shown = false;
@@ -1236,7 +1236,7 @@ impl Client {
             if self.disconnected_since.is_none() {
                 self.disconnected_since = Some(Instant::now());
             }
-            if !self.notice_shown && !self.alt_screen.is_active() {
+            if !self.notice_shown && !self.alt_screen.is_active() && !terminal_shows_link_state() {
                 self.notice(text(
                     "Connection lost, reconnecting… (Ctrl-^ . to detach)",
                     "连接中断，正在重连…（按 Ctrl-^ 再按 . 可断开）",
@@ -1283,6 +1283,13 @@ impl Client {
             report_link_state(state, &self.options.session);
         }
     }
+}
+
+/// Whether the terminal shows the link state itself (see [`report_link_state`]), as Ferry does
+/// in a bar at the top of the pane: then losing and regaining the connection is not written
+/// into the session's output. Ferry sets `FERRY_TERMINAL` in the shells it starts.
+fn terminal_shows_link_state() -> bool {
+    std::env::var_os("FERRY_TERMINAL").is_some_and(|value| !value.is_empty())
 }
 
 /// A byte count for people: `512 B`, `40 KB`, `6.2 MB`.

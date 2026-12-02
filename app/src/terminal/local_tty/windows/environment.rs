@@ -61,6 +61,16 @@ pub(super) fn get_shell_environment_variables(options: &PtyOptions) -> Vec<u16> 
         },
     );
 
+    // Lets programs such as ferry-ssh-worker know they run in Ferry, which shows the state of
+    // a remote session's connection at the top of the pane.
+    env.insert(
+        map_key("FERRY_TERMINAL".into()),
+        EnvEntry {
+            preferred_key: "FERRY_TERMINAL".into(),
+            value: "1".into(),
+        },
+    );
+
     // Gate the shell's per-prompt `node --version` detection on whether the
     // Node.js Version chip is enabled. The bootstrap treats any value other
     // than "0" as enabled.
