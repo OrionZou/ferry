@@ -250,6 +250,16 @@ pub(super) fn check_and_report_update_errors(ctx: &mut AppContext) {
 }
 
 pub(super) fn relaunch() -> Result<()> {
+    run_installer(true)
+}
+
+/// Installs the downloaded update as the app quits, without starting it again: the user quit
+/// without choosing to update and relaunch.
+pub(super) fn install_on_quit() -> Result<()> {
+    run_installer(false)
+}
+
+fn run_installer(relaunch: bool) -> Result<()> {
     let install_dir = install_dir()?;
     let Some(installer_path) = INSTALLER_PATH
         .lock()
@@ -289,6 +299,8 @@ pub(super) fn relaunch() -> Result<()> {
             "/NOCLOSEAPPLICATIONS",
             &format!("/DIR={}", install_dir.display()),
         ])
+        // Tells the installer not to start the app once it is done.
+        .args((!relaunch).then_some("/norelaunch=1"))
         .spawn()?;
 
     Ok(())

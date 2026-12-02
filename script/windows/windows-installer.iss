@@ -179,7 +179,7 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFile
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\icon.ico"; AppUserModelID: "{#AppUserModelId}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: postinstall runhidden nowait
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: postinstall runhidden nowait; Check: ShouldLaunchAfterInstall
 
 [Code]
 function IsNotStable(): Boolean;
@@ -198,6 +198,13 @@ end;
 function IsBackgroundUpdate(): Boolean;
 begin
   Result := ExpandConstant('{param:update|false}') <> 'false';
+end;
+
+{ The app passes /norelaunch=1 when it installs an update because the user quit: the app
+  should then stay closed. }
+function ShouldLaunchAfterInstall(): Boolean;
+begin
+  Result := ExpandConstant('{param:norelaunch|false}') = 'false';
 end;
 
 { For background updates, return an empty mutex name so that Inno Setup skips its

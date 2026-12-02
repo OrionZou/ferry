@@ -1049,6 +1049,20 @@ pub fn spawn_child_if_necessary(app: &mut AppContext) {
                 });
             }
         }
+    } else {
+        // On Windows, an update that was downloaded but not chosen is installed as the app
+        // quits (`apply_pending_update` marks it as updating). On macOS that happens before
+        // quitting, and an AppImage is replaced as soon as the update is downloaded.
+        #[cfg(windows)]
+        if matches!(
+            AutoupdateState::as_ref(app).stage,
+            AutoupdateStage::Updating { .. }
+        ) {
+            match windows::install_on_quit() {
+                Ok(()) => log::info!("Installing the downloaded update as the app quits"),
+                Err(e) => log::error!("Error installing the update as the app quits: {e:?}"),
+            }
+        }
     }
 }
 
