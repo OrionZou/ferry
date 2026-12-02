@@ -34,7 +34,7 @@ use crate::skip;
 use crate::terminal::AltScreenTracker;
 
 /// The ports tried by default, as mosh does.
-const DEFAULT_PORTS: (u16, u16) = (60001, 61000);
+pub const DEFAULT_PORTS: (u16, u16) = (60001, 61000);
 
 /// The most channels the daemon keeps; the one heard from least recently goes first.
 const MAX_CHANNELS: usize = 256;

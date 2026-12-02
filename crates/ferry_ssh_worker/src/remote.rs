@@ -305,7 +305,7 @@ if ($found) {{ & $found list }}
 }
 
 /// A command that runs the PowerShell `script` from cmd and PowerShell alike.
-fn powershell_command(script: &str) -> String {
+pub(crate) fn powershell_command(script: &str) -> String {
     let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     format!(
         "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {}",
@@ -339,7 +339,7 @@ pub fn run_to_completion(command: &mut Command) -> std::io::Result<Output> {
     result
 }
 
-fn single_quoted(script: &str) -> String {
+pub(crate) fn single_quoted(script: &str) -> String {
     debug_assert!(!script.contains('\''));
     format!("sh -c '{script}'")
 }
@@ -604,7 +604,10 @@ if (Test-Path -LiteralPath $worker) {
   Move-Item -LiteralPath $worker -Destination "$worker.$PID.old" -Force
 }
 Move-Item -LiteralPath $upload -Destination $worker -Force
+# An old worker still running (such as a daemon with sessions) cannot be deleted yet; the
+# next install tries again. That failure would still make PowerShell exit with 1.
 Get-ChildItem -LiteralPath $dir -Filter '*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
+exit 0
 "#;
 
 /// Quotes a path for the remote login shell (sh, bash, zsh and fish alike).

@@ -22,6 +22,7 @@ use anyhow::{bail, Context as _, Result};
 use base64::Engine as _;
 
 use crate::datagram::{ChannelKey, EchoAck, Segment, ServerPacket};
+use crate::firewall;
 use crate::predict::Predictor;
 use crate::protocol::{
     feature, write_frame, AttachRequest, ClientMessage, Hello, Request, ServerMessage, UdpOffer,
@@ -146,6 +147,10 @@ struct Client {
     link: Option<UdpLink>,
     /// UDP did not get through on this connection; stay on SSH until the next one.
     udp_failed: bool,
+    /// UDP got through at some point while attached.
+    udp_worked: bool,
+    /// The user was told that UDP does not get through.
+    udp_blocked_noted: bool,
     /// How long to wait before the next SSH attempt while UDP is silent.
     ssh_fallback_delay: Duration,
     /// The offset of the next output byte expected; `None` until first attached.
@@ -213,6 +218,8 @@ pub fn attach(options: AttachOptions) -> Result<i32> {
         next_generation: 1,
         link: None,
         udp_failed: false,
+        udp_worked: false,
+        udp_blocked_noted: false,
         ssh_fallback_delay: SSH_FALLBACK_AFTER,
         next_output: None,
         output_acked: 0,
@@ -240,6 +247,9 @@ pub fn attach(options: AttachOptions) -> Result<i32> {
         stdout: Output::stdout()?,
     };
 
+    if client.options.udp {
+        firewall::offer_to_open(&client.options.target);
+    }
     // The first connection may ask for a password, so the terminal is still in normal mode.
     client.open_first_connection()?;
     client.wait_for_first_attach(&receiver)?;
@@ -999,6 +1009,10 @@ impl Client {
             crate::trace!("C udp established");
             // UDP works: SSH is no longer needed.
             self.connection = None;
+            if !self.udp_worked {
+                self.udp_worked = true;
+                firewall::note_working(&self.options.target);
+            }
             self.report_link(LinkState::Up);
         }
         if self.disconnected_since.take().is_some() {
@@ -1102,6 +1116,24 @@ impl Client {
         self.reconnect_delay = (self.reconnect_delay * 2).min(MAX_RECONNECT_DELAY);
     }
 
+    /// UDP did not get through: remembers the host, to offer to let UDP through its firewall
+    /// the next time, and says so once.
+    fn udp_blocked_notice(&mut self) {
+        if self.udp_worked || self.udp_blocked_noted {
+            return;
+        }
+        self.udp_blocked_noted = true;
+        firewall::note_blocked(&self.options.target);
+        if self.alt_screen.is_active() {
+            return;
+        }
+        let command = firewall::open_udp_command(&self.options.target);
+        self.notice(text(
+            &format!("UDP does not get through, staying on SSH. Next time Ferry connects here it offers to let UDP through the host's firewall; or run: {command}"),
+            &format!("UDP 不通，继续使用 SSH。下次连接这台主机时会询问是否在远端防火墙放行 UDP；也可以运行：{command}"),
+        ));
+    }
+
     fn reconnected_notice(&mut self) {
         if self.notice_shown && !self.alt_screen.is_active() {
             self.notice(text("Reconnected.", "已重新连接。"));
@@ -1133,8 +1165,10 @@ impl Client {
                     .is_some_and(|connection| connection.attached)
         });
         if gave_up {
+            crate::trace!("C udp gave up");
             self.link = None;
             self.udp_failed = true;
+            self.udp_blocked_notice();
         }
 
         let udp_silence = self.udp_silence(now);

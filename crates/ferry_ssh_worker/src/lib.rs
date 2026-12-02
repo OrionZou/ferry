@@ -17,6 +17,7 @@
 pub mod client;
 pub mod daemon;
 pub mod datagram;
+pub mod firewall;
 pub mod history;
 pub mod ipc;
 pub mod output_log;

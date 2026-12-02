@@ -22,13 +22,15 @@ mod cli {
     };
     use ferry_ssh_worker::remote::{self, SshTarget};
     use ferry_ssh_worker::terminal::text;
-    use ferry_ssh_worker::{daemon, history, proxy};
+    use ferry_ssh_worker::{daemon, firewall, history, proxy};
 
     const USAGE: &str = "\
 Usage:
   ferry-ssh-worker [options] DESTINATION SESSION   attach to SESSION, creating it if needed
   ferry-ssh-worker --list [--json] [--install] [options] DESTINATION
   ferry-ssh-worker install [options] DESTINATION
+  ferry-ssh-worker open-udp [options] DESTINATION   let UDP 60001-61000 through the host's
+                                                   firewall (asks for sudo there)
   ferry-ssh-worker --kill SESSION [options] DESTINATION   end a running session
 
 On the remote host:
@@ -97,6 +99,14 @@ Options:
             Some("--help" | "-h") | None => {
                 print!("{USAGE}");
                 Ok(if args.is_empty() { 2 } else { 0 })
+            }
+            Some("open-udp") => {
+                let parsed = parse(&args[1..])?;
+                let target = parsed.target()?;
+                let outcome = firewall::open_udp(&target)?;
+                firewall::note_asked(&target);
+                println!("{}", outcome.describe());
+                Ok(0)
             }
             Some("install") => {
                 let parsed = parse(&args[1..])?;
