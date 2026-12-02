@@ -1551,6 +1551,10 @@ struct TerminalViewMouseStates {
     #[cfg_attr(not(feature = "local_fs"), allow(dead_code))]
     show_in_file_explorer_tooltip: MouseStateHandle,
     jump_to_bottom_of_block_button: MouseStateHandle,
+    /// The full-screen program's area and the buttons shown over it while it is hovered.
+    alt_screen_area: MouseStateHandle,
+    alt_screen_share_button: MouseStateHandle,
+    alt_screen_menu_button: MouseStateHandle,
 }
 
 /// An enum representing the different states that a terminal view can be in,
@@ -12235,7 +12239,7 @@ impl TerminalView {
             alt_screen_element,
         );
 
-        SavePosition::new(
+        let element = SavePosition::new(
             Container::new(
                 Align::new(
                     ConstrainedBox::new(
@@ -12255,6 +12259,109 @@ impl TerminalView {
             .finish(),
             &self.content_element_position_id,
         )
+        .finish();
+        self.with_alt_screen_buttons(element, model, app)
+    }
+
+    /// Shows buttons over a full-screen program while its area is hovered, as blocks show theirs:
+    /// one shares the session (or copies its link while it is shared), and one opens the menu
+    /// that right-clicking opens, which the program may take for itself.
+    fn with_alt_screen_buttons(
+        &self,
+        content: Box<dyn Element>,
+        model: &TerminalModel,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        let can_share = FeatureFlag::CreatingSharedSessions.is_enabled()
+            && ContextFlag::CreateSharedSession.is_enabled();
+        if model.shared_session_status().is_viewer() || !can_share {
+            return content;
+        }
+        let appearance = Appearance::as_ref(app);
+        let theme = appearance.theme();
+        let icon_color = theme.sub_text_color(theme.surface_2());
+        let is_sharing = model.shared_session_status().is_active_sharer();
+        let icon = |icon: icons::Icon, color| {
+            Container::new(
+                ConstrainedBox::new(icon.to_warpui_icon(color).finish())
+                    .with_height(26.)
+                    .with_width(26.)
+                    .finish(),
+            )
+        };
+        let share = render_hoverable_block_button(
+            icon(
+                icons::Icon::Share,
+                if is_sharing {
+                    theme.accent()
+                } else {
+                    icon_color
+                },
+            ),
+            Some(ToolbeltButtonTooltip {
+                label: if is_sharing {
+                    i18n::tr("Copy session sharing link").to_string()
+                } else {
+                    i18n::tr("Share session...").to_string()
+                },
+                tool_tip_below_button: true,
+            }),
+            false,
+            true,
+            self.mouse_states.alt_screen_share_button.clone(),
+            theme,
+            appearance.ui_builder(),
+            move |ctx, _, _| {
+                if is_sharing {
+                    ctx.dispatch_typed_action(TerminalAction::CopySharedSessionLink {
+                        source: SharedSessionActionSource::RightClickMenu,
+                    });
+                } else {
+                    ctx.dispatch_typed_action(TerminalAction::ContextMenu(
+                        ContextMenuAction::OpenShareSessionModal,
+                    ));
+                }
+            },
+        );
+        let menu = render_hoverable_block_button(
+            icon(icons::Icon::DotsVertical, icon_color),
+            None,
+            false,
+            true,
+            self.mouse_states.alt_screen_menu_button.clone(),
+            theme,
+            appearance.ui_builder(),
+            move |ctx, _, position| {
+                ctx.dispatch_typed_action(TerminalAction::AltScreenContextMenu { position });
+            },
+        );
+        let buttons = Container::new(
+            Flex::row()
+                .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                .with_child(share)
+                .with_child(menu)
+                .finish(),
+        )
+        .with_background(theme.surface_1())
+        .with_corner_radius(CornerRadius::with_all(Radius::Pixels(6.)))
+        .with_uniform_padding(2.)
+        .finish();
+        Hoverable::new(self.mouse_states.alt_screen_area.clone(), move |state| {
+            let mut stack = Stack::new();
+            stack.add_child(content);
+            if state.is_hovered() {
+                stack.add_positioned_child(
+                    buttons,
+                    OffsetPositioning::offset_from_parent(
+                        vec2f(-12., 8.),
+                        ParentOffsetBounds::ParentByPosition,
+                        ParentAnchor::TopRight,
+                        ChildAnchor::TopRight,
+                    ),
+                );
+            }
+            stack.finish()
+        })
         .finish()
     }
 
