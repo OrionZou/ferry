@@ -271,7 +271,6 @@ pub enum WorkspaceAction {
     ShowReferralSettingsPage,
     /// Opens the account settings with the form for changing the password.
     ChangePassword,
-    JoinSlack,
     ViewUserDocs,
     ViewLatestChangelog,
     ViewPrivacyPolicy,
@@ -675,7 +674,6 @@ impl WorkspaceAction {
             | ShowUpgrade
             | ShowReferralSettingsPage
             | ChangePassword
-            | JoinSlack
             | ViewUserDocs
             | ViewLatestChangelog
             | ViewPrivacyPolicy

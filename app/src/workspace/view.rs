@@ -4209,10 +4209,6 @@ impl Workspace {
         ctx.notify();
     }
 
-    fn join_slack(&mut self, ctx: &mut ViewContext<Self>) {
-        ctx.open_url(links::SLACK_URL);
-    }
-
     fn view_user_docs(&mut self, ctx: &mut ViewContext<Self>) {
         ctx.open_url(links::USER_DOCS_URL);
     }
@@ -6385,7 +6381,13 @@ impl Workspace {
                 remote_shell,
                 was_set_up_before,
                 after_setup,
+                session,
             } => {
+                if let Some(session) = session {
+                    if me.show_tab_attached_to(host, session, ctx) {
+                        return;
+                    }
+                }
                 me.run_in_new_terminal_tab(
                     host,
                     title.clone(),
@@ -6814,12 +6816,7 @@ impl Workspace {
                 .into_item(),
         );
 
-        items.extend([
-            MenuItemFields::new("Slack")
-                .with_on_select_action(WorkspaceAction::JoinSlack)
-                .into_item(),
-            MenuItem::Separator,
-        ]);
+        items.push(MenuItem::Separator);
 
         if self.auth_state.is_anonymous_or_logged_out() {
             items.extend([
@@ -16094,7 +16091,6 @@ impl TypedActionView for Workspace {
                     &SettingsAction::show_change_password_form(),
                 );
             }
-            JoinSlack => self.join_slack(ctx),
             ViewUserDocs => self.view_user_docs(ctx),
             ViewLatestChangelog => self.view_latest_changelog(ctx),
             ViewPrivacyPolicy => self.view_privacy_policy(ctx),

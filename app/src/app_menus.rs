@@ -877,14 +877,13 @@ fn make_new_help_menu() -> Menu {
         vec![
             feedback_menu_item(),
             link_menu_item(
-                i18n::tr("Warp Documentation..."),
+                i18n::tr("Ferry Documentation..."),
                 links::USER_DOCS_URL.into(),
             ),
             link_menu_item(
                 i18n::tr("GitHub Issues..."),
                 links::GITHUB_ISSUES_URL.into(),
             ),
-            link_menu_item(i18n::tr("Warp Slack Community..."), links::SLACK_URL.into()),
         ],
     )
 }

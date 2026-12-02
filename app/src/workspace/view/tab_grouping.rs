@@ -24,6 +24,49 @@ pub(crate) fn host_group_color(host: &str) -> warp_core::ui::theme::AnsiColorIde
 
 // TODO(johnturcoo) move tab grouping helpers here from workspace/view.rs.
 impl Workspace {
+    /// Shows the tab already attached to the ferry-ssh-worker session `session` of the remote
+    /// host `host`, focusing the pane attached to it. Returns whether there was one. A tab is
+    /// attached while its worker runs and reports the session; it is the host's when it is in
+    /// the host's tab group (or, without tab groups, any tab).
+    pub(super) fn show_tab_attached_to(
+        &mut self,
+        host: &str,
+        session: &str,
+        ctx: &mut ViewContext<Self>,
+    ) -> bool {
+        let grouped = FeatureFlag::GroupedTabs.is_enabled();
+        let found = self.tabs.iter().enumerate().find_map(|(index, tab)| {
+            let in_host_group = tab
+                .group_id
+                .and_then(|id| self.tab_groups.get(&id))
+                .and_then(|group| group.remote_host.as_deref())
+                == Some(host);
+            if grouped && !in_host_group {
+                return None;
+            }
+            let pane_group = tab.pane_group.clone();
+            pane_group
+                .as_ref(ctx)
+                .terminal_views(ctx)
+                .into_iter()
+                .find(|view| {
+                    let view = view.as_ref(ctx);
+                    view.remote_link_state().is_some()
+                        && view.remote_session_name() == Some(session)
+                })
+                .map(|view| (index, pane_group, view.id()))
+        });
+        let Some((index, pane_group, terminal_view_id)) = found else {
+            return false;
+        };
+        self.activate_tab(index, ctx);
+        pane_group.update(ctx, |pane_group, ctx| {
+            pane_group.focus_terminal_view(terminal_view_id, ctx)
+        });
+        ctx.notify();
+        true
+    }
+
     /// Moves the active tab into the tab group of the remote host `host`, after the group's
     /// other tabs, so that a host's tabs stay together. When there is none yet, the group is
     /// made, named after the host and in the host's color, at the end of the tabs.

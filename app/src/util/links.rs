@@ -1,18 +1,22 @@
 use crate::channel::ChannelState;
 
-pub const USER_DOCS_URL: &str = "https://docs.warp.dev/";
+/// Ferry's documentation: the README of its repository.
+pub const USER_DOCS_URL: &str = "https://github.com/OrionZou/ferry#readme";
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub const GITHUB_ISSUES_URL: &str = "https://github.com/warpdotdev/Warp/issues";
-pub const SLACK_URL: &str = "http://go.warp.dev/join-preview";
+pub const GITHUB_ISSUES_URL: &str = "https://github.com/OrionZou/ferry/issues";
 pub const PRIVACY_POLICY_URL: &str = "https://www.warp.dev/privacy";
 
+/// A new issue in Ferry's repository, with the version of Ferry and of the system filled in.
 pub fn feedback_form_url() -> String {
-    let mut url = url::Url::parse("https://github.com/warpdotdev/Warp/issues/new/choose")
+    let mut url = url::Url::parse("https://github.com/OrionZou/ferry/issues/new")
         .expect("Should not fail to parse");
-    if let Some(version) = ChannelState::app_version() {
-        url.query_pairs_mut().append_pair("warp-version", version);
-    }
-    url.query_pairs_mut()
-        .append_pair("os-version", &os_info::get().version().to_string());
+    let version = ChannelState::app_version().unwrap_or("unknown");
+    let os = os_info::get();
+    let body = format!(
+        "\n\n---\nFerry {version}\n{} {}\n",
+        os.os_type(),
+        os.version()
+    );
+    url.query_pairs_mut().append_pair("body", &body);
     url.to_string()
 }

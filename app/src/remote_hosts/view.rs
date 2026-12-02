@@ -110,6 +110,9 @@ pub enum RemoteHostsPanelEvent {
         remote_shell: Option<ShellType>,
         was_set_up_before: bool,
         after_setup: Option<String>,
+        /// The ferry-ssh-worker session the command attaches to: a tab already attached to it
+        /// is shown instead of opening another.
+        session: Option<String>,
     },
     OpenFile(PathBuf),
 }
@@ -250,6 +253,7 @@ impl RemoteHostsPanel {
             remote_shell,
             was_set_up_before,
             after_setup,
+            session: Some(session.to_owned()),
         });
         // The session list changes once the session has started (or started again).
         let key = key.clone();
@@ -277,6 +281,7 @@ impl RemoteHostsPanel {
             remote_shell: None,
             was_set_up_before: false,
             after_setup: None,
+            session: None,
         });
     }
 
