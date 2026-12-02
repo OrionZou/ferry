@@ -5,9 +5,12 @@
 //! commits it was built from and the commit. A later build has more commits, so versions are
 //! ordered by the semantic version and then by the commit count.
 
+use std::time::Duration;
+
 use anyhow::{Context as _, Result};
 use channel_versions::VersionInfo;
 use serde::Deserialize;
+use warpui::r#async::Timer;
 
 use crate::server::server_api::FETCH_CHANNEL_VERSIONS_TIMEOUT;
 
@@ -32,9 +35,31 @@ struct Release {
     prerelease: bool,
 }
 
+/// How many times to ask GitHub before giving up until the next check, and how long to wait
+/// in between: a flaky network or proxy often fails one request and passes the next.
+const ATTEMPTS: u32 = 3;
+const RETRY_DELAY: Duration = Duration::from_secs(5);
+
 /// The latest stable release: GitHub's "latest" release, which is never a draft or a
 /// prerelease.
 pub async fn fetch_latest_stable(client: &http_client::Client) -> Result<VersionInfo> {
+    let mut attempt = 1;
+    loop {
+        match fetch_latest_stable_once(client).await {
+            Ok(version) => return Ok(version),
+            Err(error) if attempt < ATTEMPTS => {
+                log::info!(
+                    "Asking GitHub for Ferry's latest release failed, trying again: {error:#}"
+                );
+                attempt += 1;
+                Timer::after(RETRY_DELAY).await;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+async fn fetch_latest_stable_once(client: &http_client::Client) -> Result<VersionInfo> {
     let release: Release = client
         .get(format!(
             "https://api.github.com/repos/{REPOSITORY}/releases/latest"
