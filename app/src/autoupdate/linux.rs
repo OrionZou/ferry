@@ -32,8 +32,75 @@ pub(super) async fn download_update_and_cleanup(
         }
         UpdateMethod::PackageManager(package_manager) => {
             log::info!("Detected that Warp was installed using {package_manager:?}");
+            if ChannelState::channel() == Channel::Oss {
+                return deb::download(&package_manager, version_info, client).await;
+            }
             Ok(DownloadReady::Yes)
         }
+    }
+}
+
+/// Ferry has no package repositories: an apt install is updated with the `.deb` of the new
+/// release, downloaded here and installed with `sudo apt install` in a new tab.
+mod deb {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    lazy_static::lazy_static! {
+        /// The `.deb` of the downloaded update.
+        static ref DOWNLOADED: Mutex<Option<PathBuf>> = Mutex::new(None);
+    }
+
+    pub(super) async fn download(
+        package_manager: &PackageManager,
+        version_info: &VersionInfo,
+        client: &http_client::Client,
+    ) -> Result<DownloadReady> {
+        const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+        if !matches!(package_manager, PackageManager::Apt { .. }) || !cfg!(target_arch = "x86_64") {
+            // Ferry only ships a .deb for x86_64.
+            return Ok(DownloadReady::NeedsAuthorization);
+        }
+        let file_name = format!("ferry_{}_amd64.deb", version_info.version);
+        let url = format!(
+            "{}/{file_name}",
+            release_assets_directory_url(ChannelState::channel(), &version_info.version)
+        );
+        let dir = warp_core::paths::cache_dir().join("updates");
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(&file_name);
+        if !path.is_file() {
+            log::info!("Downloading {url} to {}...", path.display());
+            let response = client
+                .get(&url)
+                .timeout(DOWNLOAD_TIMEOUT)
+                .send()
+                .await?
+                .error_for_status()?;
+            let partial = dir.join(format!("{file_name}.part"));
+            std::fs::write(&partial, response.bytes().await?)?;
+            std::fs::rename(&partial, &path)?;
+        }
+        // Older downloads are no longer needed.
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                if entry.path() != path {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+        *DOWNLOADED.lock().expect("lock") = Some(path);
+        Ok(DownloadReady::Yes)
+    }
+
+    /// The command that installs the downloaded `.deb`.
+    pub(super) fn install_command() -> Option<String> {
+        let path = DOWNLOADED.lock().expect("lock").clone()?;
+        Some(format!(
+            "sudo apt install -y '{}'",
+            path.display().to_string().replace('\'', r"'\''")
+        ))
     }
 }
 
@@ -83,8 +150,20 @@ mod appimage {
         const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
         // Compute the URL where we can download the new release.
-        let Some(appimage_name) = option_env!("APPIMAGE_NAME") else {
-            bail!("APPIMAGE_NAME environment variable was not set at compile time!");
+        let ferry_appimage_name;
+        let appimage_name = if ChannelState::channel() == Channel::Oss {
+            // Ferry's releases name their AppImages after the version.
+            ferry_appimage_name = format!(
+                "ferry-{}-{}.AppImage",
+                version_info.version,
+                std::env::consts::ARCH
+            );
+            ferry_appimage_name.as_str()
+        } else {
+            let Some(appimage_name) = option_env!("APPIMAGE_NAME") else {
+                bail!("APPIMAGE_NAME environment variable was not set at compile time!");
+            };
+            appimage_name
         };
 
         let url = format!(
@@ -355,7 +434,15 @@ impl PackageManager {
         let and = shell_type.and_combiner();
         let or = shell_type.or_combiner();
 
+        let ferry_install = if ChannelState::channel() == Channel::Oss {
+            deb::install_command()
+        } else {
+            None
+        };
         let base_command = match self {
+            PackageManager::Apt { .. } if ferry_install.is_some() => {
+                ferry_install.unwrap_or_default()
+            }
             PackageManager::Apt {
                 distribution_update_disabled_repository,
             } => {

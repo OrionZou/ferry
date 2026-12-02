@@ -32,7 +32,7 @@ pub(super) async fn download_update_and_cleanup(
 ) -> Result<DownloadReady> {
     const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
-    let installer_file_name = installer_file_name()?;
+    let installer_file_name = installer_file_name(&version_info.version)?;
     let url = format!(
         "{}/{}",
         release_assets_directory_url(ChannelState::channel(), &version_info.version),
@@ -294,8 +294,15 @@ pub(super) fn relaunch() -> Result<()> {
     Ok(())
 }
 
-fn installer_file_name() -> Result<String> {
+fn installer_file_name(version: &str) -> Result<String> {
     let app_name_prefix = app_name_prefix(ChannelState::channel());
+    if ChannelState::channel() == Channel::Oss {
+        // Ferry's releases name their installers after the version, and are x64 only.
+        if cfg!(target_arch = "x86_64") {
+            return Ok(format!("Ferry-{version}-x64-Setup.exe"));
+        }
+        return Err(anyhow!("Ferry is not released for this architecture"));
+    }
 
     // For example, on arm64 this is WarpSetup-arm64.exe and on x64 this is
     // WarpSetup.exe.

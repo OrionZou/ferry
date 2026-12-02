@@ -304,18 +304,19 @@ async fn is_directory_writable(directory: &Path) -> Result<bool> {
 }
 
 /// Verifies that the staged bundle path has a valid macOS code signature, and that its
-/// team identifier matches Warp's team identifier.
+/// team identifier matches Warp's team identifier. Ferry's bundles are signed ad hoc, without
+/// a team, so for them only the signature itself is checked.
 async fn verify_code_signature(component: &str, path: &Path) -> Result<()> {
     // Verify the signature of the staged update bundle with team identifier
-    let codesign_verify_output = Command::new("/usr/bin/codesign")
-        .arg("-v")
-        .arg(format!(
+    let mut codesign = Command::new("/usr/bin/codesign");
+    codesign.arg("-v");
+    if ChannelState::channel() != Channel::Oss {
+        codesign.arg(format!(
             "-R=certificate leaf[subject.OU] = \"{}\"",
             warp_core::macos::APPLE_TEAM_ID
-        ))
-        .arg(path)
-        .output()
-        .await?;
+        ));
+    }
+    let codesign_verify_output = codesign.arg(path).output().await?;
     ensure!(
         codesign_verify_output.status.success(),
         "Failed to verify code signature for {component} with team identifier: {codesign_verify_output:?}"
@@ -700,7 +701,7 @@ fn update_url(channel: Channel, version: &str) -> String {
     format!(
         "{}/{}",
         release_assets_directory_url(channel, version),
-        dmg_name(channel)
+        dmg_name(channel, version)
     )
 }
 
@@ -712,12 +713,16 @@ fn versioned_app_name(channel: Channel, version: &str) -> String {
     format!("{}({}).app", app_name_prefix(channel), version)
 }
 
-fn dmg_name(channel: Channel) -> String {
+fn dmg_name(channel: Channel, version: &str) -> String {
     // If the user is on an Apple Silicon Mac, download an arm64-only bundle.
     let is_arm64 = command::blocking::Command::new("uname")
         .arg("-m")
         .output()
         .is_ok_and(|output| output.stdout.starts_with(b"arm64"));
+    if channel == Channel::Oss {
+        // Ferry's releases name their disk images after the version, and are arm64 only.
+        return format!("Ferry-{version}-arm64.dmg");
+    }
     if is_arm64 {
         return format!("{}-arm64.dmg", app_name_prefix(channel));
     }

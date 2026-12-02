@@ -1,5 +1,6 @@
 mod changelog;
 mod channel_versions;
+pub mod ferry_releases;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "macos")]
@@ -379,6 +380,10 @@ impl AutoupdateState {
         new_version: &VersionInfo,
         current_version: &str,
     ) -> Result<bool> {
+        // Ferry versions (`0.1.0+<commits>.g<sha>`) are ordered by their commit count.
+        if let Some(newer) = ferry_releases::is_newer(&new_version.version, current_version) {
+            return Ok(!newer);
+        }
         let current_version = ParsedVersion::try_from(current_version)?;
         let new_version = ParsedVersion::try_from(new_version.version.as_str())?;
         Ok(current_version > new_version)
@@ -774,6 +779,10 @@ async fn fetch_version(
     update_id: &str,
     server_api: Arc<ServerApi>,
 ) -> Result<VersionInfo> {
+    if *channel == Channel::Oss {
+        // Ferry's stable versions are its GitHub releases.
+        return ferry_releases::fetch_latest_stable(server_api.http_client()).await;
+    }
     let versions = fetch_channel_versions(update_id, server_api.clone(), false, is_daily).await?;
 
     let channel_version = match channel {
@@ -781,7 +790,7 @@ async fn fetch_version(
         Channel::Preview => versions.preview,
         Channel::Dev => versions.dev,
         Channel::Integration | Channel::Local | Channel::Oss => {
-            // These channels don't ship release artifacts, so there's no
+            // These channels don't ship release artifacts (Ferry's are looked up above), so there's no
             // version to fetch. This branch is normally unreachable because
             // `AutoupdateState::register` gates the poll loop on the
             // `Autoupdate` feature flag, but builds (e.g. local wasm bundles)
@@ -1152,8 +1161,9 @@ fn release_assets_directory_url(channel: Channel, version: &str) -> String {
             format!("{releases_base_url}/preview/{version}")
         }
         Channel::Dev => format!("{releases_base_url}/dev/{version}"),
-        Channel::Local | Channel::Integration | Channel::Oss => {
-            unreachable!("local/integration/oss autoupdate not supported");
+        Channel::Oss => ferry_releases::assets_url(version),
+        Channel::Local | Channel::Integration => {
+            unreachable!("local/integration autoupdate not supported");
         }
     }
 }

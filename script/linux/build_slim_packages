@@ -65,6 +65,19 @@ PACKAGES_DIR="$WORKSPACE_ROOT_DIR/target/packages"
 # Read at compile time; keep identical to what script/linux/bundle exports so
 # cargo doesn't rebuild the app between steps.
 export APPIMAGE_NAME="Ferry-$(uname -m).AppImage"
+# The version Ferry compares with its GitHub releases to update itself; script/linux/bundle
+# names the packages after it. Exported before the first build so cargo builds the app once.
+if [[ -z "$GIT_RELEASE_TAG" ]]; then
+  if [[ -n "$PACKAGE_VERSION" ]]; then
+    GIT_RELEASE_TAG="$PACKAGE_VERSION"
+  else
+    GIT_RELEASE_TAG="0.1.0+$(git -C "$WORKSPACE_ROOT_DIR" rev-list --count HEAD).g$(git -C "$WORKSPACE_ROOT_DIR" rev-parse --short=8 HEAD)"
+    if [[ -n "$(git -C "$WORKSPACE_ROOT_DIR" status --porcelain 2>/dev/null)" ]]; then
+      GIT_RELEASE_TAG="$GIT_RELEASE_TAG.dirty"
+    fi
+  fi
+fi
+export GIT_RELEASE_TAG
 
 if [[ "$SKIP_BUILD" == false ]]; then
   # Generate the settings schema once, with the same features as the app, and

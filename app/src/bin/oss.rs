@@ -3,7 +3,9 @@
 #![cfg_attr(feature = "release_bundle", windows_subsystem = "windows")]
 
 use anyhow::Result;
-use warp_core::channel::{Channel, ChannelConfig, ChannelState, OzConfig, WarpServerConfig};
+use warp_core::channel::{
+    AutoupdateConfig, Channel, ChannelConfig, ChannelState, OzConfig, WarpServerConfig,
+};
 use warp_core::AppId;
 
 // Simple wrapper around warp::run() for Ferry, the slim build of Warp OSS.
@@ -17,7 +19,11 @@ fn main() -> Result<()> {
             oz_config: OzConfig::production(),
             telemetry_config: None,
             crash_reporting_config: None,
-            autoupdate_config: None,
+            // Updates come from Ferry's GitHub releases (see `autoupdate::ferry_releases`).
+            autoupdate_config: Some(AutoupdateConfig {
+                releases_base_url: "https://github.com/OrionZou/ferry/releases".into(),
+                show_autoupdate_menu_items: true,
+            }),
             mcp_static_config: None,
         },
     );

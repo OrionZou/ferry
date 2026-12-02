@@ -208,8 +208,8 @@ fi
 
 # Version used for package metadata. Official Warp builds pass --release-tag;
 # without one we derive a version from the checked-out commit instead of
-# inventing a Warp release tag. The tag is deliberately *not* exported as
-# GIT_RELEASE_TAG, so the binary itself behaves like an untagged build.
+# inventing a Warp release tag. Only Ferry (oss) builds export it as GIT_RELEASE_TAG
+# (below); other untagged builds behave like untagged builds.
 if [[ -z "$PACKAGE_VERSION" ]]; then
   if [[ -n "$GIT_RELEASE_TAG" ]]; then
     PACKAGE_VERSION="$(echo "$GIT_RELEASE_TAG" | sed -E "s/^v//; s/([a-z]+)_/\1./")"
@@ -222,6 +222,12 @@ if [[ -z "$PACKAGE_VERSION" ]]; then
       PACKAGE_VERSION="$PACKAGE_VERSION.dirty"
     fi
   fi
+fi
+
+# Ferry's update check compares this build's version with its GitHub releases, so a Ferry
+# build carries its version (official Warp builds get theirs from --release-tag).
+if [[ "$RELEASE_CHANNEL" == "oss" && -z "$GIT_RELEASE_TAG" ]]; then
+  export GIT_RELEASE_TAG="$PACKAGE_VERSION"
 fi
 
 # Artifact-specific binary naming
