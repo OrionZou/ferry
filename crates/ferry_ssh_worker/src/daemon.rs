@@ -33,7 +33,7 @@ const OUTPUT_LOG_CAPACITY: usize = 4 << 20;
 const IDLE_EXIT_AFTER: Duration = Duration::from_secs(60);
 
 /// The most sessions one daemon runs.
-const MAX_SESSIONS: usize = 64;
+const MAX_SESSIONS: usize = 16;
 
 /// How many ended sessions are remembered, and for how long.
 const MAX_ENDED_SESSIONS: usize = 32;
