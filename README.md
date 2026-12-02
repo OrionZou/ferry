@@ -1,8 +1,31 @@
-# Ferry（渡）
+<p align="center">
+  <img src="app/channels/oss/icon/source/ferry-icon.svg" width="128" alt="Ferry logo" />
+</p>
+
+<h1 align="center">Ferry（渡）</h1>
+
+<p align="center">
+  <a href="README.md"><img alt="简体中文" src="https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-%E5%BD%93%E5%89%8D-1B3A5C?style=for-the-badge" /></a>
+  <a href="README.en.md"><img alt="English" src="https://img.shields.io/badge/English-%E5%88%87%E6%8D%A2-3FD1C7?style=for-the-badge" /></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/OrionZou/ferry/releases/latest">下载</a>
+  ·
+  <a href="#功能">功能</a>
+  ·
+  <a href="#基于-warp-修改">基于 Warp 修改</a>
+  ·
+  <a href="#许可证">许可证</a>
+</p>
 
 Ferry 是一个跨平台终端，基于开源的 [Warp](https://github.com/warpdotdev/warp) 修改而来。它去掉了 AI 相关的功能，保留 Warp 的现代终端体验（命令块、输入编辑器、补全等），并加强了连接远程主机的体验：断线后能续上的远程会话、在弱网下也能用。
 
 支持 Linux、macOS（Apple 芯片）和 Windows，界面有简体中文和英文。
+
+<p align="center">
+  <img src="assets/readme/screenshot-zh.png" width="900" alt="Ferry 界面截图" />
+</p>
 
 ## 功能
 
