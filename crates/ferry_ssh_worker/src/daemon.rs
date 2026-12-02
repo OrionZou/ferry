@@ -776,6 +776,7 @@ fn serve_attach(
                     IntegrationReplay {
                         session_id: *id,
                         replay: base64::engine::general_purpose::STANDARD.encode(replay),
+                        running: tracker.running_from().is_some(),
                     },
                     start,
                 ))

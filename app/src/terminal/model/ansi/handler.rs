@@ -411,6 +411,6 @@ pub trait Handler {
 
     /// Callback for a ferry-ssh-worker session whose shell was started with the shell
     /// integration loaded (`OSC 6973 ; adopt=ID`): its integration messages, which follow,
-    /// carry `session_id`, and the shell is set up already.
-    fn adopt_integrated_shell(&mut self, _session_id: u64) {}
+    /// carry `session_id`, and the shell is set up already. `running`: a command runs in it.
+    fn adopt_integrated_shell(&mut self, _session_id: u64, _running: bool) {}
 }

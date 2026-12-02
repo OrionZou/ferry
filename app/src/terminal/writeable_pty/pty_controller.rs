@@ -491,7 +491,10 @@ impl<T: EventLoopSender> PtyController<T> {
     /// Handles the shell having finished bootstrapping.
     fn shell_bootstrapped(&mut self, is_subshell: bool) {
         if is_subshell {
-            self.is_user_command_executing = false;
+            // An adopted shell may be running a command Ferry did not start; nothing is typed
+            // into it (such as in-band commands) until that command finishes.
+            self.is_user_command_executing =
+                self.terminal_model.lock().take_adopted_command_running();
         }
 
         // Now that we have bootstrapped, we can be sure that the bootstrap

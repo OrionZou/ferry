@@ -109,6 +109,9 @@ pub struct IntegrationReplay {
     pub session_id: u64,
     /// The integration's messages to show before the output, in base64.
     pub replay: String,
+    /// A command runs in the shell: Ferry must not type into it until the shell's next prompt.
+    #[serde(default)]
+    pub running: bool,
 }
 
 /// A UDP channel the daemon opened for the attaching client (see [`crate::datagram`]).

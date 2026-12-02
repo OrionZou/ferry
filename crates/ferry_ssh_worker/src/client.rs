@@ -848,7 +848,11 @@ impl Client {
                     {
                         crate::trace!("C adopting integrated shell {}", integration.session_id);
                         let _ = self.predictor.lost_sync(&mut self.stdout);
-                        let adopt = format!("\x1b]6973;adopt={}\x07", integration.session_id);
+                        let adopt = format!(
+                            "\x1b]6973;adopt={}{}\x07",
+                            integration.session_id,
+                            if integration.running { ";running" } else { "" }
+                        );
                         let _ = self.stdout.write_all(adopt.as_bytes());
                         let _ = self.stdout.write_all(&replay);
                         let _ = self.stdout.flush();

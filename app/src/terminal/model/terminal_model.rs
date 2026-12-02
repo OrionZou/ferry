@@ -487,6 +487,9 @@ pub struct TerminalModel {
     /// Sessions whose shell came set up (see `adopt_integrated_shell`): Ferry does not send
     /// them the setup.
     adopted_session_ids: HashSet<SessionId>,
+    /// A command was running in the adopted shell, which Ferry did not start: nothing may be
+    /// typed into the shell until it finishes.
+    adopted_command_running: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1049,6 +1052,7 @@ impl TerminalModel {
             next_kitty_image_id: 2147483647,
             registered_session_ids: HashSet::new(),
             adopted_session_ids: HashSet::new(),
+            adopted_command_running: false,
         }
     }
 
@@ -1956,6 +1960,11 @@ impl TerminalModel {
     /// this ID will be accepted by the integrity check.
     pub fn register_session_id(&mut self, session_id: SessionId) {
         self.registered_session_ids.insert(session_id);
+    }
+
+    /// Whether a command was running in the shell just adopted; asking clears it.
+    pub fn take_adopted_command_running(&mut self) -> bool {
+        std::mem::take(&mut self.adopted_command_running)
     }
 
     /// Whether the shell of `session_id` came with the shell integration loaded, so that it
@@ -3077,10 +3086,11 @@ impl ansi::Handler for TerminalModel {
             .send_terminal_event(Event::RemoteLinkState { is_up, session });
     }
 
-    fn adopt_integrated_shell(&mut self, session_id: u64) {
+    fn adopt_integrated_shell(&mut self, session_id: u64, running: bool) {
         let session_id = SessionId::from(session_id);
         self.register_session_id(session_id);
         self.adopted_session_ids.insert(session_id);
+        self.adopted_command_running = running;
         // The command that attached, before the shell's messages finish its block.
         let attaching_block = self.block_list.active_block_id().clone();
         self.event_proxy

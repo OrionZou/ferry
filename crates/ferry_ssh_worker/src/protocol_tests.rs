@@ -78,6 +78,7 @@ fn messages_round_trip() {
             integration: Some(IntegrationReplay {
                 session_id: 42,
                 replay: "aG9va3M=".into(),
+                running: true,
             }),
         }),
         ServerMessage::Output {

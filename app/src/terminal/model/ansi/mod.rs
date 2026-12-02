@@ -992,14 +992,16 @@ where
                     Some(b"link=up") => self.handler.set_remote_link_state(Some(true), session),
                     Some(b"link=down") => self.handler.set_remote_link_state(Some(false), session),
                     Some(b"link=off") => self.handler.set_remote_link_state(None, None),
-                    // OSC 6973 ; adopt=ID ST: the session's shell was started with the shell
-                    // integration loaded and carries the id ID; its messages follow.
+                    // OSC 6973 ; adopt=ID [; running] ST: the session's shell was started with
+                    // the shell integration loaded and carries the id ID; its messages follow.
+                    // `running`: a command runs in it.
                     Some(param) if param.starts_with(b"adopt=") => {
+                        let running = params.get(2).is_some_and(|param| *param == b"running");
                         match std::str::from_utf8(&param[b"adopt=".len()..])
                             .ok()
                             .and_then(|id| id.parse::<u64>().ok())
                         {
-                            Some(id) => self.handler.adopt_integrated_shell(id),
+                            Some(id) => self.handler.adopt_integrated_shell(id, running),
                             None => unhandled(params),
                         }
                     }
