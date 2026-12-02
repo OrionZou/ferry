@@ -96,6 +96,19 @@ pub mod feature {
     pub const ECHO: &str = "echo";
     /// The daemon offers a UDP channel for the session ([`super::UdpOffer`]).
     pub const UDP: &str = "udp";
+    /// The client is Ferry: a session it starts runs its shell with Ferry's integration
+    /// loaded, and attaching to such a session hands the integration over
+    /// ([`super::Attached::integration`]; see [`crate::integration`]).
+    pub const INTEGRATION: &str = "integration";
+}
+
+/// What a Ferry needs to adopt a session's integrated shell (see [`crate::integration`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntegrationReplay {
+    /// The id the shell's integration messages carry.
+    pub session_id: u64,
+    /// The integration's messages to show before the output, in base64.
+    pub replay: String,
 }
 
 /// A UDP channel the daemon opened for the attaching client (see [`crate::datagram`]).
@@ -124,6 +137,10 @@ pub struct Attached {
     pub features: Vec<String>,
     #[serde(default)]
     pub udp: Option<UdpOffer>,
+    /// For a client attaching afresh to an integrated session: the shell to adopt. The output
+    /// that follows starts at the running command, or at the end.
+    #[serde(default)]
+    pub integration: Option<IntegrationReplay>,
 }
 
 impl Attached {

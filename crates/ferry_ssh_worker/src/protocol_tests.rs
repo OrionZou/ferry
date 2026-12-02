@@ -75,6 +75,10 @@ fn messages_round_trip() {
                 channel: 7,
                 key: "a2V5".into(),
             }),
+            integration: Some(IntegrationReplay {
+                session_id: 42,
+                replay: "aG9va3M=".into(),
+            }),
         }),
         ServerMessage::Output {
             offset: 3,

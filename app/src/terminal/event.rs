@@ -144,6 +144,11 @@ pub enum Event {
         /// The name of the client's session, when it reports one.
         session: Option<String>,
     },
+    /// A ferry-ssh-worker session's shell came with the shell integration loaded; Ferry takes
+    /// it over instead of setting it up. `attaching_block` ran the command that attached.
+    AdoptedIntegratedShell {
+        attaching_block: BlockId,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -481,6 +486,9 @@ impl Debug for Event {
             }
             Event::RemoteLinkState { is_up, session } => {
                 write!(f, "RemoteLinkState({is_up:?}, {session:?})")
+            }
+            Event::AdoptedIntegratedShell { attaching_block } => {
+                write!(f, "AdoptedIntegratedShell({attaching_block:?})")
             }
         }
     }

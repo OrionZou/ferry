@@ -16,15 +16,16 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
+use base64::Engine as _;
 
 use crate::ipc::{self, Stream};
 use crate::output_log::OutputLog;
 use crate::protocol::{
-    feature, write_frame, AttachRequest, Attached, ClientMessage, DaemonInfo, Request,
-    ServerMessage, SessionInfo, MAX_DATA_CHUNK, PROTOCOL_VERSION,
+    feature, write_frame, AttachRequest, Attached, ClientMessage, DaemonInfo, IntegrationReplay,
+    Request, ServerMessage, SessionInfo, MAX_DATA_CHUNK, PROTOCOL_VERSION,
 };
 use crate::terminal::AltScreenTracker;
-use crate::{datagram, history, pty, skip, udp_server};
+use crate::{datagram, history, integration, pty, skip, udp_server};
 
 /// How much output each session keeps for clients that reconnect or attach later.
 const OUTPUT_LOG_CAPACITY: usize = 4 << 20;
@@ -108,6 +109,8 @@ pub(crate) struct Session {
 
 pub(crate) struct SessionState {
     pub(crate) log: OutputLog,
+    /// For a shell started with Ferry's integration, its id and what is known of it.
+    integration: Option<(u64, integration::Tracker)>,
     last_output: SystemTime,
     /// Attached clients, woken when there is output.
     clients: HashMap<u64, Subscriber>,
@@ -534,12 +537,32 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
         sessions.len() < MAX_SESSIONS,
         "too many sessions ({MAX_SESSIONS})"
     );
+    // A Ferry gets a shell with its integration loaded from the start.
+    let integration = (request
+        .features
+        .iter()
+        .any(|name| name == feature::INTEGRATION)
+        && integration::supports(&pty::login_shell()))
+    .then(|| {
+        let rc = run_dir().and_then(|dir| {
+            integration::write_bash_rc(&dir).context("could not write the integration")
+        });
+        match rc {
+            Ok(rc) => Some((rc, integration::new_session_id())),
+            Err(error) => {
+                log(&format!("{error:#}"));
+                None
+            }
+        }
+    })
+    .flatten();
     let pty = pty::spawn_login_shell(
         request.cols,
         request.rows,
         &request.env,
         &request.session,
         request.cwd.as_deref(),
+        integration.as_ref().map(|(rc, id)| (rc.as_path(), *id)),
     )
     .context("could not start the shell")?;
     let reader = pty.output;
@@ -573,6 +596,7 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
         created: SystemTime::now(),
         state: Mutex::new(SessionState {
             log: log_start,
+            integration: integration.map(|(_, id)| (id, integration::Tracker::default())),
             last_output: SystemTime::now(),
             clients: HashMap::new(),
             fresh_attach_offset: 0,
@@ -624,6 +648,10 @@ fn pump_output(session: &Session, mut reader: File) {
             Ok(0) => break,
             Ok(n) => {
                 let mut state = session.state();
+                let offset = state.log.end();
+                if let Some((_, tracker)) = &mut state.integration {
+                    tracker.observe(offset, &buffer[..n]);
+                }
                 state.log.push(&buffer[..n]);
                 state.last_output = SystemTime::now();
                 state
@@ -690,7 +718,13 @@ enum StreamEvent {
 
 /// The optional parts of the protocol a client asked for that this daemon agrees to.
 fn agreed_features(request: &AttachRequest) -> Vec<String> {
-    let supported = [feature::FLOW, feature::SKIP, feature::ECHO, feature::UDP];
+    let supported = [
+        feature::FLOW,
+        feature::SKIP,
+        feature::ECHO,
+        feature::UDP,
+        feature::INTEGRATION,
+    ];
     request
         .features
         .iter()
@@ -725,12 +759,33 @@ fn serve_attach(
     let (sender, receiver) = mpsc::channel::<StreamEvent>();
 
     let busy = session.is_busy();
-    let (from, wanted) = {
+    let wants_integration = features.iter().any(|name| name == feature::INTEGRATION);
+    let (from, wanted, adopted) = {
         // Finding the start and subscribing under one lock, so no output falls in between.
         let mut state = session.state();
-        let wanted = match request.resume_output_offset {
-            Some(offset) => offset,
-            None => state.log.end().saturating_sub(request.history_bytes),
+        // A Ferry attaching afresh to an integrated shell adopts it: it gets the integration's
+        // messages, then the running command's output, or nothing earlier when none runs.
+        // A shell still starting says who it is in the output, from its start.
+        let adopted = match &state.integration {
+            Some((id, tracker)) if wants_integration && request.resume_output_offset.is_none() => {
+                let (replay, start) = match tracker.replay() {
+                    Some(replay) => (replay, tracker.running_from().unwrap_or(state.log.end())),
+                    None => (Vec::new(), 0),
+                };
+                Some((
+                    IntegrationReplay {
+                        session_id: *id,
+                        replay: base64::engine::general_purpose::STANDARD.encode(replay),
+                    },
+                    start,
+                ))
+            }
+            _ => None,
+        };
+        let wanted = match (&adopted, request.resume_output_offset) {
+            (_, Some(offset)) => offset,
+            (Some((_, start)), None) => *start,
+            (None, None) => state.log.end().saturating_sub(request.history_bytes),
         };
         let (from, _) = state.log.read_range(wanted, 0);
         acked.store(from, Ordering::Relaxed);
@@ -749,7 +804,7 @@ fn serve_attach(
         if let Some(code) = state.exit_code {
             let _ = sender.send(StreamEvent::Wake(Wake::Exited(code)));
         }
-        (from, wanted)
+        (from, wanted, adopted.map(|(replay, _)| replay))
     };
     let udp = if features.iter().any(|name| name == feature::UDP) {
         let offer = udp_server::get().and_then(|server| {
@@ -782,6 +837,7 @@ fn serve_attach(
         busy,
         features,
         udp,
+        integration: adopted,
     });
     if let Err(error) = write_frame(&mut writer, &attached.encode()) {
         session.unsubscribe(connection_id);

@@ -60,12 +60,15 @@ pub fn expand_home(cwd: &str, home: &Path) -> std::path::PathBuf {
 
 /// Starts the login shell. It starts in `cwd` when given and that directory exists, else
 /// in the home directory; the returned [`Pty::missing_cwd`] says when `cwd` did not exist.
+/// With `integration` (a startup file and the session's integration id), a shell that
+/// supports it starts with Ferry's integration loaded (see [`crate::integration`]).
 pub fn spawn_login_shell(
     cols: u16,
     rows: u16,
     env: &[(String, String)],
     session: &str,
     cwd: Option<&str>,
+    integration: Option<(&Path, u64)>,
 ) -> io::Result<Pty> {
     let shell = login_shell();
     let mut master: libc::c_int = 0;
@@ -94,8 +97,18 @@ pub fn spawn_login_shell(
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "sh".to_owned());
     let mut command = Command::new(&shell);
-    // A leading dash makes it a login shell, as when logging in over SSH.
-    command.arg0(OsString::from(format!("-{program_name}")));
+    match integration.filter(|_| crate::integration::supports(&shell)) {
+        // The startup file reads the user's startup files as a login shell would.
+        Some((rc, id)) => {
+            command.arg0(OsString::from(&program_name));
+            command.arg("--rcfile").arg(rc).arg("-i");
+            command.env(crate::integration::SESSION_ID_ENV, id.to_string());
+        }
+        // A leading dash makes it a login shell, as when logging in over SSH.
+        None => {
+            command.arg0(OsString::from(format!("-{program_name}")));
+        }
+    }
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let wanted = cwd
         .filter(|cwd| !cwd.trim().is_empty())

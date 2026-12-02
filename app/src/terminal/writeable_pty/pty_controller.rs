@@ -349,6 +349,15 @@ impl<T: EventLoopSender> PtyController<T> {
         pending_session_info: &SessionInfo,
         ctx: &mut ModelContext<Self>,
     ) {
+        // A shell that came with the integration loaded is set up already; typing the setup
+        // would go to it, or to a program running in it.
+        if self
+            .terminal_model
+            .lock()
+            .is_adopted_session(pending_session_info.session_id)
+        {
+            return;
+        }
         let shell_type = pending_session_info.shell.shell_type();
 
         #[cfg(feature = "local_fs")]

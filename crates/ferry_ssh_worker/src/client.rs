@@ -156,6 +156,9 @@ struct Client {
     worker_path: Option<String>,
     /// Mirroring the clipboard folder to the host (see [`crate::clipboard`]).
     clipboard: ClipboardMirror,
+    /// In a terminal other than Ferry, takes out the messages of a shell started with Ferry's
+    /// integration (see [`crate::integration`]).
+    integration_stripper: Option<crate::integration::Stripper>,
     /// Addresses of the host from the SSH configuration, looked up in the background.
     resolved_hosts: Arc<Mutex<Vec<IpAddr>>>,
     client_id: String,
@@ -230,6 +233,8 @@ pub fn attach(options: AttachOptions) -> Result<i32> {
         proxy_command: None,
         remote_info: None,
         worker_path: None,
+        integration_stripper: (!terminal_shows_link_state())
+            .then(crate::integration::Stripper::default),
         clipboard: ClipboardMirror {
             local_dir: std::env::var_os(clipboard::DIR_ENV)
                 .filter(|dir| !dir.is_empty())
@@ -514,6 +519,9 @@ impl Client {
         ];
         if self.options.udp {
             features.push(feature::UDP.to_owned());
+        }
+        if terminal_shows_link_state() {
+            features.push(feature::INTEGRATION.to_owned());
         }
         let hello = ClientMessage::Hello(Hello {
             version: PROTOCOL_VERSION,
@@ -832,6 +840,20 @@ impl Client {
         match message {
             ServerMessage::Attached(attached) => {
                 let udp = attached.udp.clone();
+                // Ferry adopts the session's integrated shell: it learns the shell's id, then
+                // gets the integration's messages, before the output.
+                if let Some(integration) = &attached.integration {
+                    if let Ok(replay) =
+                        base64::engine::general_purpose::STANDARD.decode(&integration.replay)
+                    {
+                        crate::trace!("C adopting integrated shell {}", integration.session_id);
+                        let _ = self.predictor.lost_sync(&mut self.stdout);
+                        let adopt = format!("\x1b]6973;adopt={}\x07", integration.session_id);
+                        let _ = self.stdout.write_all(adopt.as_bytes());
+                        let _ = self.stdout.write_all(&replay);
+                        let _ = self.stdout.flush();
+                    }
+                }
                 if let Some(connection) = &mut self.connection {
                     connection.attached = true;
                     connection.features = attached.features.clone();
@@ -903,6 +925,14 @@ impl Client {
         if end > next {
             let skip = next.saturating_sub(offset) as usize;
             let fresh = &data[skip.min(data.len())..];
+            let stripped;
+            let fresh = match &mut self.integration_stripper {
+                Some(stripper) => {
+                    stripped = stripper.strip(fresh);
+                    &stripped[..]
+                }
+                None => fresh,
+            };
             self.alt_screen.observe(fresh);
             self.predictor.output(&mut self.stdout, fresh)?;
             self.next_output = Some(end);

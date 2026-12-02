@@ -246,6 +246,9 @@ impl ModelEventDispatcher {
             Event::RemoteLinkState { is_up, session } => {
                 ModelEvent::RemoteLinkState { is_up, session }
             }
+            Event::AdoptedIntegratedShell { attaching_block } => {
+                ModelEvent::AdoptedIntegratedShell { attaching_block }
+            }
             _ => return,
         };
 
@@ -441,6 +444,10 @@ pub enum ModelEvent {
         is_up: Option<bool>,
         /// The name of the client's session, when it reports one.
         session: Option<String>,
+    },
+    /// See [`Event::AdoptedIntegratedShell`].
+    AdoptedIntegratedShell {
+        attaching_block: BlockId,
     },
 }
 

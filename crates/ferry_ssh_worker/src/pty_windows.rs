@@ -158,12 +158,14 @@ fn coord(cols: u16, rows: u16) -> COORD {
 /// Starts the shell on a new pseudo console of the given size. It starts in `cwd` when given
 /// and that directory exists, else in the home directory; the returned [`Pty::missing_cwd`]
 /// says when `cwd` did not exist.
+/// `integration` is not supported on Windows yet: PowerShell starts as before.
 pub fn spawn_login_shell(
     cols: u16,
     rows: u16,
     env: &[(String, String)],
     session: &str,
     cwd: Option<&str>,
+    _integration: Option<(&Path, u64)>,
 ) -> io::Result<Pty> {
     let shell = login_shell();
     let home = std::env::var_os("USERPROFILE").map(PathBuf::from);

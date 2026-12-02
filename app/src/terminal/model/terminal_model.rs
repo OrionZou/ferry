@@ -484,6 +484,9 @@ pub struct TerminalModel {
     /// bootstrap init scripts. Used to validate DCS hook integrity: hooks
     /// carrying an unrecognized session_id are rejected.
     registered_session_ids: HashSet<SessionId>,
+    /// Sessions whose shell came set up (see `adopt_integrated_shell`): Ferry does not send
+    /// them the setup.
+    adopted_session_ids: HashSet<SessionId>,
 }
 
 #[derive(Clone, Debug)]
@@ -1045,6 +1048,7 @@ impl TerminalModel {
             // Start mid-way through the u32 range to avoid collisions
             next_kitty_image_id: 2147483647,
             registered_session_ids: HashSet::new(),
+            adopted_session_ids: HashSet::new(),
         }
     }
 
@@ -1952,6 +1956,12 @@ impl TerminalModel {
     /// this ID will be accepted by the integrity check.
     pub fn register_session_id(&mut self, session_id: SessionId) {
         self.registered_session_ids.insert(session_id);
+    }
+
+    /// Whether the shell of `session_id` came with the shell integration loaded, so that it
+    /// must not be sent the setup.
+    pub fn is_adopted_session(&self, session_id: SessionId) -> bool {
+        self.adopted_session_ids.contains(&session_id)
     }
 
     pub fn needs_bracketed_paste(&mut self) -> bool {
@@ -3065,6 +3075,16 @@ impl ansi::Handler for TerminalModel {
     fn set_remote_link_state(&mut self, is_up: Option<bool>, session: Option<String>) {
         self.event_proxy
             .send_terminal_event(Event::RemoteLinkState { is_up, session });
+    }
+
+    fn adopt_integrated_shell(&mut self, session_id: u64) {
+        let session_id = SessionId::from(session_id);
+        self.register_session_id(session_id);
+        self.adopted_session_ids.insert(session_id);
+        // The command that attached, before the shell's messages finish its block.
+        let attaching_block = self.block_list.active_block_id().clone();
+        self.event_proxy
+            .send_terminal_event(Event::AdoptedIntegratedShell { attaching_block });
     }
 
     fn set_keyboard_enhancement_flags(

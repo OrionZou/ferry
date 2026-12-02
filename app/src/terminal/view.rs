@@ -4425,6 +4425,30 @@ impl TerminalView {
         );
     }
 
+    /// Takes over a remote session whose shell came with the shell integration loaded (see the
+    /// worker's `integration` module): nothing is typed into it, the setup planned for when it
+    /// is attached is dropped, and the block of the command that attached it is hidden once
+    /// the shell's messages arrive, as after a setup.
+    fn adopt_integrated_shell(&mut self, attaching_block: BlockId, ctx: &mut ViewContext<Self>) {
+        self.bootstrap_on_link_up = None;
+        self.pending_auto_bootstrap_shell_type = None;
+        self.reset_next_subshell_bootstrap = false;
+        if let Some(abort_handle) = self.warpify_state.take_subshell_banner_abort_handle() {
+            abort_handle.abort();
+        }
+        self.hide_warpify_footer_in_blocklist(ctx);
+        // The block of the command that attached is hidden now, as after a setup: the shell is
+        // set up already, and its messages may have been handled first.
+        self.warpify_state.set_block_id(attaching_block);
+        let show_debug_block = *BlockVisibilitySettings::as_ref(ctx)
+            .should_show_ssh_block
+            .value();
+        if !show_debug_block {
+            self.update_long_running_ssh_block_with_lock(|block| block.hide());
+        }
+        ctx.notify();
+    }
+
     /// Util method to update the ssh block, with a lock
     fn update_long_running_ssh_block_with_lock(&self, f: impl FnOnce(&mut Block)) -> bool {
         if let Some(block_id) = self.warpify_state.block_id() {
@@ -5318,6 +5342,9 @@ impl TerminalView {
             ModelEvent::Title(title) => {
                 self.terminal_title = title.to_owned();
                 self.update_pane_configuration(ctx);
+            }
+            ModelEvent::AdoptedIntegratedShell { attaching_block } => {
+                self.adopt_integrated_shell(attaching_block.clone(), ctx)
             }
             ModelEvent::RemoteLinkState { is_up, session } => {
                 if *is_up == Some(true) {
