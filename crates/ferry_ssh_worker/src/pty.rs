@@ -8,6 +8,8 @@ use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
+use crate::integration::{self, Shell};
+
 pub struct Pty {
     pub terminal: Terminal,
     pub process: ShellProcess,
@@ -16,6 +18,11 @@ pub struct Pty {
     pub shell: String,
     /// The directory asked for did not exist, so the shell started in the home directory.
     pub missing_cwd: bool,
+}
+
+/// `text` as one fish word.
+fn fish_quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 
 /// The user's login shell: `$SHELL`, else the password database, else `/bin/sh`.
@@ -97,12 +104,30 @@ pub fn spawn_login_shell(
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "sh".to_owned());
     let mut command = Command::new(&shell);
-    match integration.filter(|_| crate::integration::supports(&shell)) {
-        // The startup file reads the user's startup files as a login shell would.
-        Some((rc, id)) => {
+    match integration.zip(Shell::of(&shell)) {
+        // The integration reads the user's startup files as a login shell would.
+        Some(((startup, id), Shell::Bash)) => {
             command.arg0(OsString::from(&program_name));
-            command.arg("--rcfile").arg(rc).arg("-i");
-            command.env(crate::integration::SESSION_ID_ENV, id.to_string());
+            command.arg("--rcfile").arg(startup).arg("-i");
+            command.env(integration::SESSION_ID_ENV, id.to_string());
+        }
+        Some(((zdotdir, id), Shell::Zsh)) => {
+            command.arg0(OsString::from(&program_name));
+            command.arg("-i");
+            if let Some(original) = std::env::var_os("ZDOTDIR") {
+                command.env(integration::ZDOTDIR_ENV, original);
+            }
+            command.env("ZDOTDIR", zdotdir);
+            command.env(integration::SESSION_ID_ENV, id.to_string());
+        }
+        // fish reads its configuration itself, then the integration.
+        Some(((startup, id), Shell::Fish)) => {
+            command.arg0(OsString::from(format!("-{program_name}")));
+            command.arg("--init-command").arg(format!(
+                "source {}",
+                fish_quoted(&startup.to_string_lossy())
+            ));
+            command.env(integration::SESSION_ID_ENV, id.to_string());
         }
         // A leading dash makes it a login shell, as when logging in over SSH.
         None => {

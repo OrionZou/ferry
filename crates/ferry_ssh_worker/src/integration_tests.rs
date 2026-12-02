@@ -97,11 +97,65 @@ fn messages_split_across_reads_are_found() {
 }
 
 #[test]
-fn only_bash_is_supported_so_far() {
-    assert!(supports("/bin/bash"));
-    assert!(supports("/usr/local/bin/bash"));
-    assert!(!supports("/bin/zsh"));
-    assert!(!supports("/usr/bin/fish"));
+fn bash_zsh_and_fish_are_supported() {
+    assert_eq!(Shell::of("/bin/bash"), Some(Shell::Bash));
+    assert_eq!(Shell::of("/usr/local/bin/bash"), Some(Shell::Bash));
+    assert_eq!(Shell::of("/bin/zsh"), Some(Shell::Zsh));
+    assert_eq!(Shell::of("/opt/homebrew/bin/fish"), Some(Shell::Fish));
+    assert!(!supports("/bin/sh"));
+    assert!(!supports("/usr/bin/pwsh"));
+}
+
+#[test]
+fn the_zsh_and_fish_scripts_are_put_together_as_ferry_does() {
+    for (script, shell) in [(zsh_script(), "zsh"), (fish_script(), "fish")] {
+        assert!(!script.contains("#include"), "{shell}");
+        assert!(!script.contains("@@"), "{shell}");
+        assert!(
+            script
+                .lines()
+                .all(|line| !line.trim_start().starts_with('#')),
+            "{shell}"
+        );
+        assert!(script.ends_with('\n'), "{shell}");
+    }
+    assert!(zsh_script().contains("WARP_BOOTSTRAP_VAR"));
+    assert!(fish_script().contains("warp_bootstrapped"));
+    for (rc, shell) in [(zsh_rc(), "zsh"), (fish_init(), "fish")] {
+        assert!(
+            rc.contains(&format!("\\\"shell\\\": \\\"{shell}\\\"")),
+            "{shell}"
+        );
+        assert!(rc.contains("\\\"is_subshell\\\": true"), "{shell}");
+    }
+    // zsh gets its own ZDOTDIR back before the user's startup files are read.
+    let rc = zsh_rc();
+    assert!(rc.find("ZDOTDIR=$FERRY_INTEGRATION_ZDOTDIR").unwrap() < rc.find(".zshrc").unwrap());
+}
+
+#[test]
+fn startup_files_are_written_once_per_version() {
+    let dir = std::env::temp_dir().join(format!("fsw-integration-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let bash = write_startup(Shell::Bash, &dir).unwrap();
+    assert_eq!(std::fs::read_to_string(&bash).unwrap(), bash_rc());
+    let zdotdir = write_startup(Shell::Zsh, &dir).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(zdotdir.join(".zshenv")).unwrap(),
+        zsh_env()
+    );
+    assert_eq!(
+        std::fs::read_to_string(zdotdir.join(".zshrc")).unwrap(),
+        zsh_rc()
+    );
+    let fish = write_startup(Shell::Fish, &dir).unwrap();
+    assert_eq!(std::fs::read_to_string(&fish).unwrap(), fish_init());
+    // Written again unchanged, with nothing left over.
+    assert_eq!(write_startup(Shell::Zsh, &dir).unwrap(), zdotdir);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+    assert_eq!(std::fs::read_dir(&zdotdir).unwrap().count(), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
@@ -120,4 +174,49 @@ fn other_terminals_get_the_output_without_the_messages() {
     let mut shown = stripper.strip(b"x\x1b");
     shown.extend(stripper.strip(b"[A"));
     assert_eq!(shown, b"x\x1b[A");
+}
+
+#[test]
+fn an_idle_shell_is_replayed_with_its_prompt() {
+    let mut output = Vec::new();
+    for part in [
+        hook("InitShell"),
+        hook("CommandFinished"),
+        hook("Precmd"),
+        hook("Bootstrapped"),
+        hook("CommandFinished"),
+        hook("Precmd"),
+    ] {
+        output.extend(part);
+    }
+    let prompt = b"\r\x1b[K\x1b]133;A\x07zsh-user ~ % \x1b]133;B\x07".to_vec();
+    output.extend_from_slice(&prompt);
+    output.extend_from_slice(b"typed");
+    // Every way of cutting the output in two.
+    for cut in 0..output.len() {
+        let mut tracker = Tracker::default();
+        tracker.observe(0, &output[..cut]);
+        tracker.observe(cut as u64, &output[cut..]);
+        let replay = tracker.replay().unwrap();
+        assert!(replay.ends_with(&prompt), "cut at {cut}");
+        assert!(!replay.ends_with(b"typed"), "cut at {cut}");
+    }
+
+    // While a command runs, its output (which starts with the prompt) follows the replay.
+    let mut tracker = Tracker::default();
+    tracker.observe(0, &output);
+    let mut more = b"\r\n".to_vec();
+    more.extend(hook("Preexec"));
+    tracker.observe(output.len() as u64, &more);
+    assert!(!tracker.replay().unwrap().ends_with(&prompt));
+
+    // A new prompt replaces the old one.
+    let mut end = hook("CommandFinished");
+    end.extend(hook("Precmd"));
+    end.extend_from_slice(b"\x1b]133;A\x07second % \x1b]133;B\x07");
+    tracker.observe((output.len() + more.len()) as u64, &end);
+    assert!(tracker
+        .replay()
+        .unwrap()
+        .ends_with(b"\x1b]133;A\x07second % \x1b]133;B\x07"));
 }

@@ -538,24 +538,26 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
         "too many sessions ({MAX_SESSIONS})"
     );
     // A Ferry gets a shell with its integration loaded from the start.
-    let integration = (request
-        .features
-        .iter()
-        .any(|name| name == feature::INTEGRATION)
-        && integration::supports(&pty::login_shell()))
-    .then(|| {
-        let rc = run_dir().and_then(|dir| {
-            integration::write_bash_rc(&dir).context("could not write the integration")
-        });
-        match rc {
-            Ok(rc) => Some((rc, integration::new_session_id())),
-            Err(error) => {
-                log(&format!("{error:#}"));
-                None
+    let shell = integration::Shell::of(&pty::login_shell());
+    let integration = shell
+        .filter(|_| {
+            request
+                .features
+                .iter()
+                .any(|name| name == feature::INTEGRATION)
+        })
+        .and_then(|shell| {
+            let startup = run_dir().and_then(|dir| {
+                integration::write_startup(shell, &dir).context("could not write the integration")
+            });
+            match startup {
+                Ok(startup) => Some((startup, integration::new_session_id())),
+                Err(error) => {
+                    log(&format!("{error:#}"));
+                    None
+                }
             }
-        }
-    })
-    .flatten();
+        });
     let pty = pty::spawn_login_shell(
         request.cols,
         request.rows,

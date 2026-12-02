@@ -134,3 +134,53 @@ fn drops_background_generator_commands() {
     let output = b"a\r\nwarp_run_generator_command 1796033695439503 'git --no-optional-locks branch --no-color'\r\n\x1b[?2004lwarp_run_generator_command 17 ' cd /Users/me && find . -maxdepth 1 -type d -print0'\r\nb\r\n";
     assert_eq!(clean_text(output), "a\r\nb\r\n");
 }
+
+#[test]
+fn drops_generator_commands_zsh_redrew() {
+    // zsh echoes a pasted command, redraws its pasted part highlighted, then returns to the
+    // start of the line before moving on.
+    let output = b"a\r\nzsh-user ~ % warp_run_generator_command 17 'git branch'\x1b[12D\x1b[7mgit branch'\x1b[27m\r\r\nb\r\n";
+    assert_eq!(clean_text(output), "a\r\nb\r\n");
+}
+
+#[test]
+fn a_line_shows_what_overwrote_it() {
+    assert_eq!(visible_text(b"50%\r100%\r\n"), "100%\r\n");
+    assert_eq!(visible_text(b"abcdef\rxy\n"), "xycdef\n");
+    assert_eq!(visible_text(b"abcdef\rxy\x1b[K"), "xy");
+    assert_eq!(visible_text(b"abc\x08\x08X"), "aXc");
+    assert_eq!(visible_text(b"abc\x1b[2DY\x1b[3CZ"), "aYc  Z");
+}
+
+#[test]
+fn drops_marked_prompts() {
+    let output = b"a\r\n\x1b]133;A\x07zsh-user ~ % \x1b]133;B\x07\x1b]133;P;k=r\x07right\x1b]133;B\x07echo first\x1b[10Decho first\r\r\nfirst\r\n\x1b]133;A\x07zsh-user ~ % \x1b]133;B\x07";
+    assert_eq!(
+        clean_text(output),
+        "a\r\necho first\x1b[10Decho first\r\r\nfirst\r\n"
+    );
+    // A marker that is not followed by the end of a prompt only goes itself.
+    assert_eq!(clean_text(b"x\x1b]133;A\x07y\r\n"), "xy\r\n");
+}
+
+#[test]
+fn drops_background_commands_redrawn_over_several_lines() {
+    let precmd = hook(r#"{"hook": "Precmd", "value": {}}"#);
+    let generator = hook(
+        r#"{"hook": "Preexec", "value": {"command": "warp_run_generator_command 1 ' cd /home && find .'"}}"#,
+    );
+    let user = hook(r#"{"hook": "Preexec", "value": {"command": "echo first"}}"#);
+    let mut output = precmd.clone();
+    output.extend_from_slice(
+        b"> warp_run_generator_command 1 '\r\n && find . -maxdepth 1\r\n     \\'\r\n",
+    );
+    output.extend(generator);
+    output.extend_from_slice(b"\r\n");
+    output.extend(precmd.clone());
+    output.extend_from_slice(b"echo first\r\n");
+    output.extend(user);
+    output.extend_from_slice(b"first\r\n");
+    output.extend(precmd);
+    output.extend_from_slice(b"> ");
+    assert_eq!(clean_text(&output), "echo first\r\nfirst\r\n> ");
+}

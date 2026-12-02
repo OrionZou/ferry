@@ -10,24 +10,59 @@
 //! shell under the daemon's session id, and gets the running command's output so far.
 //!
 //! The script is Ferry's own (`app/assets/bundled/bootstrap`), put together the way Ferry does.
-//! Only bash is supported so far.
+//! bash, zsh and fish are supported.
 
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 const BASH_WRAPPER: &str = include_str!("../../../app/assets/bundled/bootstrap/bash.sh");
 const BASH_BODY: &str = include_str!("../../../app/assets/bundled/bootstrap/bash_body.sh");
+const ZSH_WRAPPER: &str = include_str!("../../../app/assets/bundled/bootstrap/zsh.sh");
+const ZSH_BODY: &str = include_str!("../../../app/assets/bundled/bootstrap/zsh_body.sh");
+const FISH_SCRIPT: &str = include_str!("../../../app/assets/bundled/bootstrap/fish.sh");
+
+/// A shell whose integration the daemon can load at startup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shell {
+    Bash,
+    Zsh,
+    Fish,
+}
+
+impl Shell {
+    /// The shell at `path`, if its integration can be loaded at startup.
+    pub fn of(path: &str) -> Option<Self> {
+        match Path::new(path).file_name()?.to_str()? {
+            "bash" => Some(Self::Bash),
+            "zsh" => Some(Self::Zsh),
+            "fish" => Some(Self::Fish),
+            _ => None,
+        }
+    }
+}
 
 /// Whether `shell` (a path) is one whose integration the daemon can load at startup.
 pub fn supports(shell: &str) -> bool {
-    Path::new(shell)
-        .file_name()
-        .is_some_and(|name| name == "bash")
+    Shell::of(shell).is_some()
 }
 
 /// Ferry's bash integration, as Ferry sends it: `#include` lines replaced by the file, empty
 /// and comment-only lines left out, lines trimmed to at most one leading space.
 pub fn bash_script() -> String {
+    assemble(BASH_WRAPPER, BASH_BODY)
+}
+
+/// Ferry's zsh integration, put together as [`bash_script`] is.
+pub fn zsh_script() -> String {
+    assemble(ZSH_WRAPPER, ZSH_BODY)
+}
+
+/// Ferry's fish integration, put together as [`bash_script`] is.
+pub fn fish_script() -> String {
+    assemble(FISH_SCRIPT, "")
+}
+
+fn assemble(wrapper: &str, body: &str) -> String {
     fn trim(line: &str) -> &str {
         let trimmed = line.trim_start();
         let line = if trimmed.len() < line.len() {
@@ -37,13 +72,10 @@ pub fn bash_script() -> String {
         };
         line.trim_end()
     }
-    let body = BASH_BODY.replace("@@USING_CON_PTY_BOOLEAN@@", "false");
+    let body = body.replace("@@USING_CON_PTY_BOOLEAN@@", "false");
+    let wrapper = wrapper.replace("@@USING_CON_PTY_BOOLEAN@@", "false");
     let mut lines = Vec::new();
-    for line in BASH_WRAPPER
-        .trim_start_matches('\u{feff}')
-        .split('\n')
-        .map(trim)
-    {
+    for line in wrapper.trim_start_matches('\u{feff}').split('\n').map(trim) {
         if line.strip_prefix("#include ").is_some() {
             lines.extend(body.split('\n').map(trim));
         } else {
@@ -64,6 +96,21 @@ pub fn bash_script() -> String {
 
 /// The environment variable that gives the startup file the session's integration id.
 pub const SESSION_ID_ENV: &str = "FERRY_INTEGRATION_SESSION_ID";
+/// The environment variable that gives zsh's startup file the `ZDOTDIR` the shell would have had:
+/// zsh is pointed at the integration's startup files with `ZDOTDIR`.
+pub const ZDOTDIR_ENV: &str = "FERRY_INTEGRATION_ZDOTDIR";
+
+/// The `InitShell` message a POSIX-like shell sends, telling Ferry who it is.
+fn posix_init_shell(shell: &str) -> String {
+    format!(
+        r#"_hostname=$(command -pv hostname >/dev/null 2>&1 && command -p hostname 2>/dev/null || command -p uname -n)
+_user=$(command -pv whoami >/dev/null 2>&1 && command -p whoami 2>/dev/null || echo $USER)
+_msg=$(printf "{{\"hook\": \"InitShell\", \"value\": {{\"session_id\": $WARP_SESSION_ID, \"shell\": \"{shell}\", \"user\": \"%s\", \"hostname\": \"%s\", \"is_subshell\": true}}}}" "$_user" "$_hostname" | command -p od -An -v -tx1 | command -p tr -d " \n")
+printf '\x1b\x50\x24\x64%s\x1b\x5c' "$_msg"
+unset _hostname _user _msg
+"#
+    )
+}
 
 /// The startup file of an integrated bash session: it says who the shell is, as Ferry's own
 /// setup would, then loads the integration, which also reads the user's startup files as a
@@ -76,25 +123,99 @@ unset FERRY_INTEGRATION_SESSION_ID
 WARP_HONOR_PS1=${WARP_HONOR_PS1:-0}
 WARP_IN_MSYS2=false
 WARP_USING_WINDOWS_CON_PTY=false
-_hostname=$(command -pv hostname >/dev/null 2>&1 && command -p hostname 2>/dev/null || command -p uname -n)
-_user=$(command -pv whoami >/dev/null 2>&1 && command -p whoami 2>/dev/null || echo $USER)
-_msg=$(printf "{\"hook\": \"InitShell\", \"value\": {\"session_id\": $WARP_SESSION_ID, \"shell\": \"bash\", \"user\": \"%s\", \"hostname\": \"%s\", \"is_subshell\": true}}" "$_user" "$_hostname" | command -p od -An -v -tx1 | command -p tr -d " \n")
-printf '\x1b\x50\x24\x64%s\x1b\x5c' "$_msg"
-unset _hostname _user _msg
 "#;
-    format!("{init}{}", bash_script())
+    format!("{init}{}{}", posix_init_shell("bash"), bash_script())
 }
 
-/// Writes the startup file into `dir` (once per worker version) and returns its path.
-pub fn write_bash_rc(dir: &Path) -> io::Result<PathBuf> {
-    let path = dir.join(format!("integration-bash-{}.rc", env!("CARGO_PKG_VERSION")));
-    let contents = bash_rc();
-    if fs::read_to_string(&path).ok().as_deref() != Some(contents.as_str()) {
-        let partial = dir.join(format!(".integration-bash.{}.part", std::process::id()));
-        fs::write(&partial, &contents)?;
-        fs::rename(&partial, &path)?;
+/// zsh's first startup file in the integration's `ZDOTDIR`. zsh reads it in place of the
+/// user's; it keeps zsh from reading the system's other startup files, which the integration
+/// reads itself, in a login shell's order.
+pub fn zsh_env() -> String {
+    "unsetopt GLOBAL_RCS\n".to_owned()
+}
+
+/// zsh's startup file in the integration's `ZDOTDIR`, read as an interactive shell starts: it
+/// gives the shell its own `ZDOTDIR` back, says who the shell is, then loads the integration,
+/// which reads the user's startup files.
+pub fn zsh_rc() -> String {
+    let init = format!(
+        r#"if (( ${{+{ZDOTDIR_ENV}}} )); then ZDOTDIR=${ZDOTDIR_ENV}; unset {ZDOTDIR_ENV}; else unset ZDOTDIR; fi
+setopt GLOBAL_RCS
+setopt hist_ignore_space
+WARP_SESSION_ID=$FERRY_INTEGRATION_SESSION_ID
+unset FERRY_INTEGRATION_SESSION_ID
+WARP_HONOR_PS1=${{WARP_HONOR_PS1:-0}}
+WARP_USING_WINDOWS_CON_PTY=false
+unsetopt ZLE
+"#
+    );
+    // In Ferry, zsh's line editor is not seen; pasted commands highlighted in it would only
+    // show in the session's output, read again by a history or another terminal.
+    format!(
+        "{init}{}{}zle_highlight+=(paste:none)\n",
+        posix_init_shell("zsh"),
+        zsh_script()
+    )
+}
+
+/// The file fish sources once it has read its configuration: it says who the shell is, then
+/// loads the integration.
+pub fn fish_init() -> String {
+    let init = r#"set -g WARP_SESSION_ID $FERRY_INTEGRATION_SESSION_ID
+set -e FERRY_INTEGRATION_SESSION_ID
+set -q WARP_HONOR_PS1; or set -g WARP_HONOR_PS1 0
+set -g WARP_IN_MSYS2 false
+set -g WARP_USING_WINDOWS_CON_PTY false
+set -g _hostname (command -v hostname >/dev/null 2>&1 && command hostname 2>/dev/null || uname -n)
+set -g _user (command -v whoami >/dev/null 2>&1 && command whoami 2>/dev/null || echo $USER)
+set -g _msg (printf "{\"hook\": \"InitShell\", \"value\": {\"session_id\": $WARP_SESSION_ID, \"shell\": \"fish\", \"user\": \"%s\", \"hostname\": \"%s\", \"is_subshell\": true}}" "$_user" "$_hostname" | command od -An -v -tx1 | command tr -d " \n")
+printf '\x1b\x50\x24\x64%s\x1b\x5c' "$_msg"
+set -e _hostname _user _msg
+"#;
+    // The integration turns private mode on while it runs and then sets `fish_private_mode` back
+    // to its earlier value, which leaves it set (to nothing) when it was not, and private mode
+    // on: fish would not keep the user's history.
+    let end = "if not string length -q -- $fish_private_mode; set -e fish_private_mode; end\n";
+    format!("{init}{}{end}", fish_script())
+}
+
+/// Writes the startup files of `shell` into `dir` (once per worker version) and returns the
+/// path the shell is started with: the startup file for bash and fish, the `ZDOTDIR` for zsh.
+pub fn write_startup(shell: Shell, dir: &Path) -> io::Result<PathBuf> {
+    let version = env!("CARGO_PKG_VERSION");
+    match shell {
+        Shell::Bash => {
+            let path = dir.join(format!("integration-bash-{version}.rc"));
+            write_if_changed(&path, &bash_rc())?;
+            Ok(path)
+        }
+        Shell::Zsh => {
+            let zdotdir = dir.join(format!("integration-zsh-{version}"));
+            fs::create_dir_all(&zdotdir)?;
+            write_if_changed(&zdotdir.join(".zshenv"), &zsh_env())?;
+            write_if_changed(&zdotdir.join(".zshrc"), &zsh_rc())?;
+            Ok(zdotdir)
+        }
+        Shell::Fish => {
+            let path = dir.join(format!("integration-fish-{version}.fish"));
+            write_if_changed(&path, &fish_init())?;
+            Ok(path)
+        }
     }
-    Ok(path)
+}
+
+/// Writes `contents` to `path` unless it holds them already, never leaving it half written.
+fn write_if_changed(path: &Path, contents: &str) -> io::Result<()> {
+    if fs::read_to_string(path).ok().as_deref() == Some(contents) {
+        return Ok(());
+    }
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let partial = path.with_file_name(format!(".{name}.{}.part", std::process::id()));
+    fs::write(&partial, contents)?;
+    fs::rename(&partial, path)
 }
 
 /// A random, non-zero id for an integrated session, as Ferry makes its own.
@@ -116,6 +237,10 @@ const HOOK_START: &[u8] = b"\x1bP$d";
 const HOOK_END: &[u8] = b"\x1b\\";
 /// A message longer than this is not the integration's.
 const MAX_HOOK_LEN: usize = 8 << 20;
+/// The marker zsh's integration puts at the end of the prompt (`OSC 133 ; B`).
+const PROMPT_END: &[u8] = b"\x1b]133;B\x07";
+/// A prompt longer than this is taken to have no marker.
+const MAX_PROMPT_LEN: usize = 64 << 10;
 
 /// Follows an integrated session's output for what a view adopting the shell needs.
 #[derive(Default)]
@@ -129,6 +254,11 @@ pub struct Tracker {
     running_from: Option<u64>,
     /// Where in the output the last prompt's message ends.
     after_precmd: Option<u64>,
+    /// The prompt the shell printed after its last prompt message, up to the end-of-prompt
+    /// marker once that has come ([`Self::prompt_complete`]). Ferry takes zsh's line editor to
+    /// be ready for input only once it sees that marker after the prompt message.
+    prompt: Vec<u8>,
+    prompt_complete: bool,
     /// A message cut off at the end of the output so far, and where it started.
     partial: Option<(u64, Vec<u8>)>,
     /// The end of what may be the start of a message, cut off between `ESC` and `$ d`.
@@ -138,6 +268,38 @@ pub struct Tracker {
 impl Tracker {
     /// Reads output that starts at offset `offset` of the session's output.
     pub fn observe(&mut self, offset: u64, bytes: &[u8]) {
+        self.find_hooks(offset, bytes);
+        self.follow_prompt(offset, bytes);
+    }
+
+    /// Keeps what the shell printed after its last prompt message until the prompt ends.
+    fn follow_prompt(&mut self, offset: u64, bytes: &[u8]) {
+        let Some(start) = self.after_precmd else {
+            return;
+        };
+        if self.prompt_complete || self.running_from.is_some() {
+            return;
+        }
+        let from = (start + self.prompt.len() as u64).max(offset);
+        let end = offset + bytes.len() as u64;
+        if from >= end {
+            return;
+        }
+        // The marker may have been cut off at the end of the previous output.
+        let searched = self.prompt.len().saturating_sub(PROMPT_END.len() - 1);
+        self.prompt
+            .extend_from_slice(&bytes[(from - offset) as usize..]);
+        if let Some(found) = find(&self.prompt[searched..], PROMPT_END) {
+            self.prompt.truncate(searched + found + PROMPT_END.len());
+            self.prompt_complete = true;
+        } else if self.prompt.len() > MAX_PROMPT_LEN {
+            // Not a prompt with the marker.
+            self.prompt_complete = true;
+            self.prompt.clear();
+        }
+    }
+
+    fn find_hooks(&mut self, offset: u64, bytes: &[u8]) {
         let mut position = 0;
         // A message under way continues here.
         if let Some((start, mut data)) = self.partial.take() {
@@ -205,6 +367,8 @@ impl Tracker {
                 self.precmd = Some(message.to_vec());
                 self.running_from = None;
                 self.after_precmd = Some(offset + message.len() as u64);
+                self.prompt.clear();
+                self.prompt_complete = false;
             }
             "Preexec" => self.running_from = Some(self.after_precmd.unwrap_or(offset)),
             _ => {}
@@ -212,8 +376,8 @@ impl Tracker {
     }
 
     /// What an adopting view gets before the output: the messages of a setup as Ferry would see
-    /// it, ending at the last prompt. Followed by the output from [`Self::running_from`] when a
-    /// command runs.
+    /// it, ending at the last prompt, with the prompt itself when no command runs. Followed by
+    /// the output from [`Self::running_from`] when a command runs.
     pub fn replay(&self) -> Option<Vec<u8>> {
         let init_shell = self.init_shell.as_ref()?;
         let bootstrapped = self.bootstrapped.as_ref()?;
@@ -222,6 +386,9 @@ impl Tracker {
         let mut replay = Vec::new();
         for part in [init_shell, finished, precmd, bootstrapped, finished, precmd] {
             replay.extend_from_slice(part);
+        }
+        if self.running_from.is_none() && self.prompt_complete {
+            replay.extend_from_slice(&self.prompt);
         }
         Some(replay)
     }

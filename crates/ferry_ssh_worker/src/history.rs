@@ -29,8 +29,10 @@ fn is_history_command(line: &str) -> bool {
 /// `max_bytes` (cut at a line start).
 pub fn clean(output: &[u8], max_bytes: usize) -> Vec<u8> {
     let without_history = remove_between(output, BEGIN_MARKER, END_MARKER);
-    let without_screens = remove_alternate_screens(&without_history);
-    let without_sequences = remove_integration_sequences(&without_screens);
+    let without_generators = remove_generator_runs(&without_history);
+    let without_screens = remove_alternate_screens(&without_generators);
+    let without_prompts = remove_prompts(&without_screens);
+    let without_sequences = remove_integration_sequences(&without_prompts);
     let without_setup = remove_setup_lines(&without_sequences);
     let without_markers = remove_all(&without_setup, SETUP_DONE);
     keep_tail(&without_markers, max_bytes)
@@ -67,6 +69,91 @@ fn remove_between(data: &[u8], begin: &[u8], end: &[u8]) -> Vec<u8> {
         }
     }
     result.extend_from_slice(rest);
+    result
+}
+
+/// Removes the background commands Ferry runs in the shell (for completions and the like),
+/// from the prompt before each to the prompt after it: the shell integration says when such a
+/// command starts (its `Preexec` names it) and the next prompt (`Precmd`) ends it. Line editors
+/// may redraw such a long command over several lines, so its lines are not all recognisable.
+fn remove_generator_runs(data: &[u8]) -> Vec<u8> {
+    let mut result = Vec::with_capacity(data.len());
+    // Where the current run, from the end of the last prompt message, starts.
+    let mut run_start = 0;
+    let mut is_generator = false;
+    let mut index = 0;
+    while let Some(found) = find(&data[index..], b"\x1bP$d") {
+        let start = index + found;
+        let len = string_sequence_len(&data[start..]);
+        let end = start + len;
+        match hook_of(&data[start..end]) {
+            Some((name, command)) if name == "Preexec" => {
+                is_generator = command
+                    .trim_start()
+                    .starts_with("warp_run_generator_command");
+            }
+            Some((name, _)) if name == "Precmd" => {
+                if !is_generator {
+                    result.extend_from_slice(&data[run_start..end]);
+                }
+                run_start = end;
+                is_generator = false;
+            }
+            _ => {}
+        }
+        index = end;
+    }
+    if !is_generator {
+        result.extend_from_slice(&data[run_start..]);
+    }
+    result
+}
+
+/// The name of the shell integration hook a DCS string carries, with the command it names, if
+/// any.
+fn hook_of(sequence: &[u8]) -> Option<(String, String)> {
+    let hex = sequence.strip_prefix(b"\x1bP$d")?;
+    let hex = hex.strip_suffix(b"\x1b\\").unwrap_or(hex);
+    let bytes: Option<Vec<u8>> = hex
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect();
+    let value: serde_json::Value = serde_json::from_slice(&bytes?).ok()?;
+    let name = value.get("hook")?.as_str()?.to_owned();
+    let command = value
+        .pointer("/value/command")
+        .and_then(|command| command.as_str())
+        .unwrap_or_default()
+        .to_owned();
+    Some((name, command))
+}
+
+/// The start of a prompt (`OSC 133 ; A`, or `OSC 133 ; P` for one on the right), as the shell
+/// integration marks it, and its end (`OSC 133 ; B`).
+const PROMPT_STARTS: [&[u8]; 2] = [b"\x1b]133;A", b"\x1b]133;P"];
+const PROMPT_END: &[u8] = b"\x1b]133;B";
+/// A prompt longer than this is not taken out.
+const MAX_PROMPT_LEN: usize = 4096;
+
+/// Removes the prompts the shell integration marks: a terminal using the integration shows them
+/// apart from the output (and zsh's line editor then redraws the command line relative to
+/// them), so in plain output they would garble the command lines, and they are not shown for
+/// shells whose integration leaves the prompt empty.
+fn remove_prompts(data: &[u8]) -> Vec<u8> {
+    let mut result = Vec::with_capacity(data.len());
+    let mut index = 0;
+    while index < data.len() {
+        let rest = &data[index..];
+        if PROMPT_STARTS.iter().any(|start| rest.starts_with(start)) {
+            let window = &rest[..rest.len().min(MAX_PROMPT_LEN)];
+            if let Some(end) = find(window, PROMPT_END) {
+                index += end + string_sequence_len(&rest[end..]);
+                continue;
+            }
+        }
+        result.push(data[index]);
+        index += 1;
+    }
     result
 }
 
@@ -115,7 +202,9 @@ fn remove_integration_sequences(data: &[u8]) -> Vec<u8> {
     while index < data.len() {
         let rest = &data[index..];
         let is_dcs = rest.starts_with(b"\x1bP");
-        let is_private_osc = rest.starts_with(b"\x1b]9278;") || rest.starts_with(b"\x1b]7790;");
+        let is_private_osc = rest.starts_with(b"\x1b]9278;")
+            || rest.starts_with(b"\x1b]7790;")
+            || rest.starts_with(b"\x1b]133;");
         if is_dcs || is_private_osc {
             let len = string_sequence_len(rest);
             if is_dcs && is_bootstrapped_hook(&rest[..len]) {
@@ -187,32 +276,70 @@ fn remove_setup_lines(data: &[u8]) -> Vec<u8> {
     result
 }
 
-/// What a line shows: without control sequences, and only what follows its last carriage
-/// return (which the terminal would overwrite).
+/// What a line shows on a terminal: its text without control sequences, where a carriage
+/// return, backspace or cursor movement makes later text overwrite earlier text and an erase
+/// cuts it, as line editors (zsh's in particular) redraw a line.
 fn visible_text(line: &[u8]) -> String {
-    let mut visible = Vec::with_capacity(line.len());
+    // The line's ending is kept as it is.
+    let ending_len = if line.ends_with(b"\r\n") {
+        2
+    } else if line.ends_with(b"\n") {
+        1
+    } else {
+        0
+    };
+    let (line, ending) = line.split_at(line.len() - ending_len);
+    let mut visible: Vec<u8> = Vec::with_capacity(line.len());
+    let mut cursor = 0;
     let mut index = 0;
     while index < line.len() {
         match (line[index], line.get(index + 1)) {
             (0x1b, Some(b'[')) => {
-                index += 2;
+                let params_start = index + 2;
+                index = params_start;
                 while index < line.len() && !(0x40..=0x7e).contains(&line[index]) {
                     index += 1;
+                }
+                let params = &line[params_start..index.min(line.len())];
+                let count = std::str::from_utf8(params)
+                    .ok()
+                    .and_then(|params| params.parse::<usize>().ok())
+                    .unwrap_or(1)
+                    .max(1);
+                match line.get(index) {
+                    // Erase in line: from the cursor, or all of it.
+                    Some(b'K') if params.is_empty() || params == b"0" => visible.truncate(cursor),
+                    Some(b'K') if params == b"2" => visible.clear(),
+                    Some(b'C') => cursor += count,
+                    Some(b'D') => cursor = cursor.saturating_sub(count),
+                    Some(b'G') => cursor = count - 1,
+                    _ => {}
                 }
                 index += 1;
             }
             (0x1b, Some(b']')) => index += string_sequence_len(&line[index..]),
             (0x1b, _) => index += 2,
-            (b'\r', _) if index + 1 < line.len() && line[index + 1] != b'\n' => {
-                visible.clear();
+            (b'\r', _) => {
+                cursor = 0;
+                index += 1;
+            }
+            (0x08, _) => {
+                cursor = cursor.saturating_sub(1);
                 index += 1;
             }
             (byte, _) => {
-                visible.push(byte);
+                if cursor < visible.len() {
+                    visible[cursor] = byte;
+                } else {
+                    visible.resize(cursor, b' ');
+                    visible.push(byte);
+                }
+                cursor += 1;
                 index += 1;
             }
         }
     }
+    visible.extend_from_slice(ending);
     String::from_utf8_lossy(&visible).into_owned()
 }
 
