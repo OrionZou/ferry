@@ -266,6 +266,11 @@ fn build_host_shell_command(
     // Lets programs such as ferry-ssh-worker know they run in Ferry, which shows the state of
     // a remote session's connection at the top of the pane.
     builder.env("FERRY_TERMINAL", "1");
+    // Where pasted files wait to be copied to remote hosts (see `remote_clipboard`).
+    builder.env(
+        crate::terminal::remote_clipboard::DIR_ENV,
+        crate::terminal::remote_clipboard::dir(),
+    );
     // Advertise 24-bit color support.
     builder.env("COLORTERM", "truecolor");
 
@@ -790,6 +795,11 @@ fn build_docker_sandbox_command(
     // Lets programs such as ferry-ssh-worker know they run in Ferry, which shows the state of
     // a remote session's connection at the top of the pane.
     builder.env("FERRY_TERMINAL", "1");
+    // Where pasted files wait to be copied to remote hosts (see `remote_clipboard`).
+    builder.env(
+        crate::terminal::remote_clipboard::DIR_ENV,
+        crate::terminal::remote_clipboard::dir(),
+    );
     builder.env("COLORTERM", "truecolor");
     builder.env_remove("DESKTOP_STARTUP_ID");
     if let Some(version) = ChannelState::app_version() {

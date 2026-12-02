@@ -582,6 +582,9 @@ impl HistoryUpMode {
 
 pub enum Event {
     AutosuggestionAccepted,
+    /// A paste into a pane attached to a remote session, which the terminal view handles: it
+    /// may hold images or files for the host.
+    PasteIntoRemoteSession(ClipboardContent),
     ClearSelectedBlock,
     PageUp,
     PageDown,
@@ -977,6 +980,9 @@ impl CanExecuteCommand {
 }
 
 pub struct Input {
+    /// Whether the pane is attached to a remote ferry-ssh-worker session, where pasted images
+    /// and files are pasted as their paths on the host (see `remote_clipboard`).
+    attached_to_remote_session: bool,
     model: Arc<FairMutex<TerminalModel>>,
     menu_positioning_provider: Arc<dyn MenuPositioningProvider>,
     tips_completed: ModelHandle<TipsCompleted>,
@@ -1678,6 +1684,7 @@ impl Input {
             sessions,
             focus_handle: None,
             active_block_metadata: None,
+            attached_to_remote_session: false,
             view_id,
             input_render_state_model_handle,
             workflows_state,
@@ -4710,11 +4717,19 @@ impl Input {
     fn process_paste_event(&mut self, ctx: &mut ViewContext<Self>) {
         // Read from app clipboard
         let content = ctx.clipboard().read();
+        if self.attached_to_remote_session {
+            ctx.emit(Event::PasteIntoRemoteSession(content));
+            return;
+        }
         self.insert_clipboard_text_content(ctx, content);
     }
 
+    pub fn set_attached_to_remote_session(&mut self, attached: bool) {
+        self.attached_to_remote_session = attached;
+    }
+
     /// Insert clipboard text content (paths / plaintext)
-    fn insert_clipboard_text_content(
+    pub(crate) fn insert_clipboard_text_content(
         &self,
         ctx: &mut ViewContext<Self>,
         content: ClipboardContent,

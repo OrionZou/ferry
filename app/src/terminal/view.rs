@@ -316,9 +316,9 @@ use crate::terminal::{
 };
 use crate::terminal::{
     color, element_size_at_last_frame, height_in_range_approx, heights_approx_eq,
-    heights_approx_gt, prompt, AudibleBell, BlockListSettings, BlockListSettingsChangedEvent,
-    CellSizeAndWindowPadding, History, HistoryEntry, ShellHost, ShellLaunchData, SizeInfo,
-    SizeUpdate, SizeUpdateReason,
+    heights_approx_gt, prompt, remote_clipboard, AudibleBell, BlockListSettings,
+    BlockListSettingsChangedEvent, CellSizeAndWindowPadding, History, HistoryEntry, ShellHost,
+    ShellLaunchData, SizeInfo, SizeUpdate, SizeUpdateReason,
 };
 use crate::themes::theme::WarpTheme;
 use crate::throttle::throttle;
@@ -5325,6 +5325,10 @@ impl TerminalView {
                     None
                 };
                 self.update_remote_link_notice(self.remote_link_state, *is_up, ctx);
+                let attached = is_up.is_some();
+                self.input.update(ctx, |input, _| {
+                    input.set_attached_to_remote_session(attached)
+                });
                 if self.remote_link_state != *is_up || self.remote_session_name != session {
                     self.remote_link_state = *is_up;
                     self.remote_session_name = session;
@@ -7228,6 +7232,49 @@ impl TerminalView {
         }
     }
 
+    /// Pastes the clipboard's images or copied files into a remote ferry-ssh-worker session as
+    /// their paths on the host (see [`remote_clipboard`]): the attached worker copies them there
+    /// first. `in_input` is for a paste into the input box, where the shell expands `~`. Returns
+    /// whether the paste was handled; otherwise the clipboard pastes as usual.
+    fn paste_files_into_remote_session(
+        &mut self,
+        content: &ClipboardContent,
+        in_input: bool,
+        ctx: &mut ViewContext<Self>,
+    ) -> bool {
+        if self.remote_link_state.is_none() {
+            return false;
+        }
+        let error = match remote_clipboard::store(content) {
+            remote_clipboard::Paste::Text => return false,
+            remote_clipboard::Paste::Files(names) => {
+                if in_input {
+                    let paths = remote_clipboard::shell_paths(&names);
+                    self.input.update(ctx, |input, ctx| {
+                        input.system_insert(&paths, ctx);
+                    });
+                    self.write_to_pty(remote_clipboard::sync_request(), ctx);
+                } else {
+                    self.write_to_pty(remote_clipboard::paste_request(&names), ctx);
+                }
+                return true;
+            }
+            remote_clipboard::Paste::TooLarge(name) => format!(
+                "{}{name}",
+                i18n::tr("Files over 20 MB cannot be pasted into a remote session: ")
+            ),
+            remote_clipboard::Paste::Failed(error) => format!(
+                "{}{error}",
+                i18n::tr("Could not keep the pasted files for the remote session: ")
+            ),
+        };
+        let window_id = ctx.window_id();
+        ToastStack::handle(ctx).update(ctx, |toast_stack, ctx| {
+            toast_stack.add_ephemeral_toast(DismissibleToast::error(error), window_id, ctx);
+        });
+        true
+    }
+
     /// Shows the bar for a remote session's connection going down or coming back: `before` and
     /// `after` are the link states reported by ferry-ssh-worker (`None` when it is done).
     fn update_remote_link_notice(
@@ -7680,6 +7727,10 @@ impl TerminalView {
             TerminalView::middle_click_paste_content(shell_family, ctx)
         } else {
             let clipboard_content = ctx.clipboard().read();
+            if self.paste_files_into_remote_session(&clipboard_content, should_paste_in_input, ctx)
+            {
+                return;
+            }
 
             clipboard_content_with_escaped_paths(clipboard_content, shell_family, false)
         };
@@ -10481,6 +10532,14 @@ impl TerminalView {
 
     fn handle_input_event(&mut self, event: &InputEvent, ctx: &mut ViewContext<Self>) {
         match event {
+            InputEvent::PasteIntoRemoteSession(content) => {
+                if !self.paste_files_into_remote_session(content, true, ctx) {
+                    let content = content.clone();
+                    self.input.update(ctx, |input, ctx| {
+                        input.insert_clipboard_text_content(ctx, content)
+                    });
+                }
+            }
             InputEvent::PageUp => self.page_up(ctx),
             InputEvent::PageDown => self.page_down(ctx),
             InputEvent::ExecuteCommand(event) => {

@@ -70,6 +70,14 @@ pub(super) fn get_shell_environment_variables(options: &PtyOptions) -> Vec<u16> 
             value: "1".into(),
         },
     );
+    // Where pasted files wait to be copied to remote hosts (see `remote_clipboard`).
+    env.insert(
+        map_key(crate::terminal::remote_clipboard::DIR_ENV.into()),
+        EnvEntry {
+            preferred_key: crate::terminal::remote_clipboard::DIR_ENV.into(),
+            value: crate::terminal::remote_clipboard::dir().into_os_string(),
+        },
+    );
 
     // Gate the shell's per-prompt `node --version` detection on whether the
     // Node.js Version chip is enabled. The bootstrap treats any value other
