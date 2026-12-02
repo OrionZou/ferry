@@ -300,7 +300,7 @@ impl Backend {
 
     /// Makes a request, repeating it a few times when it did not get through: proxies and
     /// flaky networks fail requests now and then before they reach the service.
-    async fn request(
+    pub(crate) async fn request(
         &self,
         method: Method,
         path: &str,
@@ -334,10 +334,11 @@ impl Backend {
             Method::Get => self.client.get(url),
             Method::Post | Method::Upsert => self.client.post(url),
             Method::Patch => self.client.patch(url),
+            Method::Delete => self.client.delete(url),
         };
         let prefer = match method {
             Method::Upsert => "return=representation,resolution=merge-duplicates",
-            Method::Get | Method::Post | Method::Patch => "return=representation",
+            Method::Get | Method::Post | Method::Patch | Method::Delete => "return=representation",
         };
         let mut request = request
             .header("apikey", self.api_key.as_str())
@@ -422,12 +423,13 @@ fn parse_join_outcome(rows: &Value) -> anyhow::Result<JoinOutcome> {
 }
 
 #[derive(Clone, Copy)]
-enum Method {
+pub(crate) enum Method {
     Get,
     Post,
     /// A POST that updates rows that already exist.
     Upsert,
     Patch,
+    Delete,
 }
 
 fn first_row(rows: &Value) -> Option<&Value> {

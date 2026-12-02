@@ -5,6 +5,7 @@
 //! project's row level security policies.
 
 pub mod backend;
+pub mod clipboard;
 pub mod host;
 pub mod realtime;
 pub mod transport;

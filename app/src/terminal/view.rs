@@ -271,6 +271,7 @@ use crate::terminal::model::terminal_model::{
 use crate::terminal::model::{ObfuscateSecrets, RespectObfuscatedSecrets, SecretHandle};
 use crate::terminal::model_events::{AnsiHandlerEvent, ModelEvent, ModelEventDispatcher};
 use crate::terminal::recorder::PtyRecorder;
+use crate::terminal::remote_clipboard_sync::{ClipboardSync, ClipboardSyncEvent};
 use crate::terminal::safe_mode_settings::get_secret_obfuscation_mode;
 use crate::terminal::session_settings::{
     NotificationsMode, NotificationsSettings, SessionSettings, SessionSettingsChangedEvent,
@@ -2300,6 +2301,19 @@ impl TerminalView {
         ctx.subscribe_to_view(&slow_bootstrap_banner, |me, _, event, ctx| {
             me.handle_slow_bootstrap_banner_event(event, ctx);
         });
+
+        // Files another installation pasted arrive in the clipboard folder: the attached
+        // ferry-ssh-worker copies them to the host.
+        ctx.subscribe_to_model(
+            &ClipboardSync::handle(ctx),
+            |me, _, event, ctx| match event {
+                ClipboardSyncEvent::FolderChanged => {
+                    if me.remote_link_state.is_some() {
+                        me.write_to_pty(remote_clipboard::sync_request(), ctx);
+                    }
+                }
+            },
+        );
 
         let remote_link_lost_banner = ctx.add_typed_action_view(|_| {
             Banner::new_without_close(BannerTextContent::formatted_text(vec![
@@ -7248,6 +7262,8 @@ impl TerminalView {
         let error = match remote_clipboard::store(content) {
             remote_clipboard::Paste::Text => return false,
             remote_clipboard::Paste::Files(names) => {
+                // The account's other installations get the files too.
+                ClipboardSync::handle(ctx).update(ctx, |sync, ctx| sync.sync(ctx));
                 if in_input {
                     let paths = remote_clipboard::shell_paths(&names);
                     self.input.update(ctx, |input, ctx| {
