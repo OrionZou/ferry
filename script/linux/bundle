@@ -226,7 +226,7 @@ fi
 
 # Ferry's update check compares this build's version with its GitHub releases, so a Ferry
 # build carries its version (official Warp builds get theirs from --release-tag).
-if [[ "$RELEASE_CHANNEL" == "oss" && -z "$GIT_RELEASE_TAG" ]]; then
+if [[ "$RELEASE_CHANNEL" == "oss" && -z "${GIT_RELEASE_TAG:-}" ]]; then
   export GIT_RELEASE_TAG="$PACKAGE_VERSION"
 fi
 
