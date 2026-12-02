@@ -5586,6 +5586,11 @@ impl TerminalView {
                         } else {
                             self.schedule_auto_warpify(shell_type, ctx);
                         }
+                    } else if is_ferry_ssh_worker_attach(warpify_command) {
+                        // A remote session attached without being set up is meant to stay a
+                        // plain terminal: a program runs in it, which the setup would be typed
+                        // into, or its shell is PowerShell. Offering to set it up anyway would
+                        // come up every time such a session is attached.
                     } else {
                         // Wait 1 second before showing the banner, just to make sure the
                         // command stays running for a bit. If the command fails instantly,
