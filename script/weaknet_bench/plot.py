@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Draws the charts of a weak-network benchmark run into OUT_DIR/figures.
 
-    plot.py RUN_DIR [OUT_DIR]
+    plot.py RUN_DIR [OUT_DIR [RERUN_DIR...]]
+
+Jobs in a RERUN_DIR take the place of the run's jobs with the same id (as in analyze.py).
 
 Needs matplotlib and a CJK font (Noto Sans CJK); labels are in Chinese, for the write-up in
 docs/ferry-remote-weaknet.md.
@@ -37,13 +39,14 @@ def setup_font():
     plt.rcParams["figure.dpi"] = 110
 
 
-def load(run):
-    jobs = []
-    for path in sorted((run / "jobs").glob("*.json")):
-        job = json.loads(path.read_text())
-        if "trials" in job and not job.get("calibration"):
-            jobs.append(job)
-    return jobs
+def load(run, reruns):
+    jobs = {}
+    for directory in [run, *reruns]:
+        for path in sorted((directory / "jobs").glob("*.json")):
+            job = json.loads(path.read_text())
+            if "trials" in job and not job.get("calibration"):
+                jobs[job["id"]] = job
+    return list(jobs.values())
 
 
 def values(jobs, test, metric, profile, group, outage=None):
@@ -108,7 +111,7 @@ def main():
     out = Path(sys.argv[2]) if len(sys.argv) > 2 else run / "figures"
     out.mkdir(parents=True, exist_ok=True)
     setup_font()
-    jobs = load(run)
+    jobs = load(run, [Path(arg) for arg in sys.argv[3:]])
 
     # 1. Typing: key echo shown, and confirmed by the server.
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.2))
@@ -117,7 +120,7 @@ def main():
     axes[0].set_ylabel("毫秒（中位数，须线为 p10–p90，对数轴）")
     bar_panel(axes[1], jobs, "T1", "confirmed_s", 1000, GROUPS, log=True)
     axes[1].set_title("T1 按键被服务端确认")
-    axes[0].legend(fontsize=8, loc="upper left")
+    axes[0].legend(fontsize=8, loc="best")
     save(fig, out, "t1-key-echo.png")
 
     # 2. CDF of key echo on the worst network.
@@ -146,7 +149,7 @@ def main():
     bar_panel(axes[1], jobs, "T0", "connect_s", 1, GROUPS[:3])
     axes[1].set_title("T0 建立连接到出现 shell 提示符")
     axes[1].set_ylabel("秒（中位数）")
-    axes[0].legend(fontsize=8, loc="upper left")
+    axes[0].legend(fontsize=8, loc="best")
     save(fig, out, "t0-t2-connect-rtt.png")
 
     # 4. Recovery after outages of 5, 30 and 120 s.
@@ -155,7 +158,7 @@ def main():
         bar_panel(ax, jobs, "T3", "recovery_s", 1, GROUPS[:3], outage=seconds, log=True)
         ax.set_title(f"T3 断网 {seconds} 秒后恢复")
     axes[0].set_ylabel("秒（中位数，对数轴）")
-    axes[0].legend(fontsize=8, loc="upper left")
+    axes[0].legend(fontsize=8, loc="best")
     save(fig, out, "t3-outage-recovery.png")
 
     # 5. Roaming and Ctrl-C.
@@ -166,7 +169,7 @@ def main():
     bar_panel(axes[1], jobs, "T5", "interrupt_s", 1000, GROUPS[:3], log=True)
     axes[1].set_title("T5 大量输出时按 Ctrl-C，到看见程序停下")
     axes[1].set_ylabel("毫秒（中位数，对数轴）")
-    axes[0].legend(fontsize=8, loc="upper left")
+    axes[0].legend(fontsize=8, loc="best")
     save(fig, out, "t4-t5-roaming-interrupt.png")
 
     # 6. Bytes on the wire.
@@ -190,7 +193,7 @@ def main():
         ax.set_title(title)
         ax.set_ylabel("KiB（中位数）")
         ax.grid(axis="y", alpha=0.25)
-    axes[0].legend(fontsize=8, loc="upper left")
+    axes[0].legend(fontsize=8, loc="best")
     save(fig, out, "t6-bandwidth.png")
 
 

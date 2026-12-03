@@ -35,7 +35,8 @@ It runs on Linux, macOS (Apple silicon) and Windows, in Simplified Chinese or En
   - Uses encrypted UDP on weak networks (ports 60001–61000), with input prediction and retransmission. When UDP does not get through it falls back to SSH and offers to open the remote firewall.
   - Remote hosts can run Linux, macOS or Windows. The worker installs itself on first connect and is upgraded along with Ferry.
   - Also works on its own from the command line: `ferry-remote <host> <session>`.
-- **Session sharing**: share a running terminal session with others through a link.
+  - How it compares with mosh on weak networks (in Chinese): [docs/ferry-remote-weaknet.md](docs/ferry-remote-weaknet.md).
+- **Session sharing**: share a running terminal session with others through a link. They can watch it live in the browser, read-only, after signing in with a Ferry account, without installing Ferry.
 - **Quick commands**: short names for long commands you use often, per host, configured in `~/.ferry/quick_commands.toml`.
 - **Automatic updates**: Ferry checks this repository for new stable versions, downloads them in the background and offers to relaunch; otherwise the update is installed when you quit.
 

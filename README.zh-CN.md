@@ -35,7 +35,8 @@ Ferry 是一个跨平台终端，基于开源的 [Warp](https://github.com/warpd
   - 在弱网下走加密的 UDP（端口 60001–61000），有输入预测和丢包重传。UDP 不通时自动退回 SSH，并可以一键放行远端防火墙。
   - 远程主机可以是 Linux、macOS 或 Windows。第一次连接时会自动安装 worker，之后跟着 Ferry 的版本自动升级。
   - 也能单独当命令行工具用：`ferry-remote <主机> <会话名>`。
-- **会话共享**：通过链接把正在运行的终端会话分享给别人查看。
+  - 与 mosh 的弱网对比实验见 [docs/ferry-remote-weaknet.md](docs/ferry-remote-weaknet.md)。
+- **会话共享**：通过链接把正在运行的终端会话分享给别人查看。对方不装 Ferry 也行，用 Ferry 账号登录后直接在浏览器里实时观看（只读）。
 - **快捷命令**：用短命令代替常用的长命令，可以按主机区分，配置在 `~/.ferry/quick_commands.toml`。
 - **自动更新**：Ferry 会定期检查本仓库的稳定版。有新版就在后台下载，然后提示重启；不重启的话，退出时自动装上。
 
