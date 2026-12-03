@@ -189,6 +189,11 @@ impl RemoteHosts {
         &self.config_path
     }
 
+    /// This installation's id in the account's device list.
+    pub fn device_id(&self) -> &str {
+        &self.device_id
+    }
+
     pub fn entries(&self) -> &[HostEntry] {
         &self.entries
     }
@@ -542,6 +547,112 @@ impl RemoteHosts {
         });
     }
 
+    /// The account's device that a host from the SSH configuration is, going by the name the
+    /// host gave for itself: only when exactly one device has that name.
+    fn device_named(&self, hostname: &str) -> Option<&DeviceRecord> {
+        let short = |name: &str| name.split('.').next().unwrap_or(name).to_lowercase();
+        let wanted = short(hostname);
+        if wanted.is_empty() {
+            return None;
+        }
+        let mut matches = self.entries.iter().filter_map(|entry| match &entry.kind {
+            EntryKind::Device(device) if short(&device.name) == wanted => Some(device),
+            EntryKind::Device(_) | EntryKind::Alias(_) => None,
+        });
+        let device = matches.next()?;
+        matches.next().is_none().then_some(device)
+    }
+
+    /// What this installation knows of the hosts it can reach, as rows of `device_links`: the
+    /// checked ones, and the keys of every host it lists (checked or not), which keep their
+    /// rows.
+    fn device_link_rows(&self) -> (Vec<serde_json::Value>, Vec<serde_json::Value>, Vec<String>) {
+        let now = chrono::Utc::now().to_rfc3339();
+        let mut reachable = Vec::new();
+        let mut unreachable = Vec::new();
+        let mut keys = Vec::new();
+        for entry in &self.entries {
+            let target_key = match &entry.key {
+                HostKey::Device(id) => format!("device:{id}"),
+                HostKey::Alias(alias) => format!("host:{alias}"),
+            };
+            keys.push(target_key.clone());
+            let Some(status) = self.statuses.get(&entry.key) else {
+                continue;
+            };
+            let listing = match status {
+                HostStatus::Checking => continue,
+                HostStatus::Online { listing, .. } => Some(listing),
+                HostStatus::Offline(_) => None,
+            };
+            let hostname = listing
+                .map(|listing| listing.hostname.clone())
+                .unwrap_or_default();
+            let (target_device, username, os) = match &entry.kind {
+                EntryKind::Device(device) => (
+                    Some(device.id.clone()),
+                    device.username.clone(),
+                    device.os.clone(),
+                ),
+                EntryKind::Alias(_) => {
+                    let device = self.device_named(&hostname);
+                    (
+                        device.map(|device| device.id.clone()),
+                        device
+                            .map(|device| device.username.clone())
+                            .unwrap_or_default(),
+                        listing
+                            .map(|listing| listing.os.clone())
+                            .unwrap_or_default(),
+                    )
+                }
+            };
+            let mut row = serde_json::json!({
+                "from_device": self.device_id,
+                "target_key": target_key,
+                "target_device": target_device,
+                "name": entry.name,
+                "hostname": hostname,
+                "username": username,
+                "address": entry.address,
+                "os": os,
+                "reachable": listing.is_some(),
+            });
+            if listing.is_some() {
+                row["last_ok"] = serde_json::Value::String(now.clone());
+                reachable.push(row);
+            } else {
+                unreachable.push(row);
+            }
+        }
+        (reachable, unreachable, keys)
+    }
+
+    /// Tells the account which hosts this installation can reach (see [`Self::device_link_rows`]).
+    fn report_device_links(&mut self, ctx: &mut ModelContext<Self>) {
+        let Some(access) = relay_access(ctx) else {
+            return;
+        };
+        let (reachable, unreachable, keys) = self.device_link_rows();
+        let device_id = self.device_id.clone();
+        ctx.spawn(
+            async move {
+                // Rows that could log in carry `last_ok`; the others keep theirs.
+                access.backend.report_device_links(reachable).await?;
+                access.backend.report_device_links(unreachable).await?;
+                access
+                    .backend
+                    .remove_other_device_links(&device_id, &keys)
+                    .await
+            },
+            |_, result, _| {
+                if let Err(error) = result {
+                    log::warn!("Could not report this device's links to the account: {error:#}");
+                }
+            },
+        );
+    }
+
     /// Tells the account's device list how to reach this installation.
     fn report_device(&mut self, ctx: &mut ModelContext<Self>) {
         let Some(access) = relay_access(ctx) else {
@@ -554,10 +665,13 @@ impl RemoteHosts {
                 let record = serde_json::to_value(record)?;
                 access.backend.report_device(record).await
             },
-            |_, result, _| {
+            |me, result, ctx| {
                 if let Err(error) = result {
                     log::warn!("Could not report this device to the account: {error:#}");
+                    return;
                 }
+                // Its links refer to its row, which exists now.
+                me.report_device_links(ctx);
             },
         );
     }

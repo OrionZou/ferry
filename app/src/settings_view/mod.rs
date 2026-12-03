@@ -65,6 +65,7 @@ mod about_page;
 mod admin_actions;
 mod appearance_page;
 mod code_page;
+mod device_graph;
 mod directory_color_add_picker;
 mod features;
 mod features_page;

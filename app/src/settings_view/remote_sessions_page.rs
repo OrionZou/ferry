@@ -2,9 +2,18 @@
 //! connect to it, which its daemon applies (`~/.ferry-remote/config.toml`, read and written
 //! through the bundled `ferry-remote`), and how Ferry connects to remote hosts.
 
+use pathfinder_color::ColorU;
+use pathfinder_geometry::vector::vec2f;
 use serde::Deserialize;
 use settings::{Setting as _, ToggleableSetting as _};
-use warpui::elements::{Container, CrossAxisAlignment, Flex, MouseStateHandle, ParentElement};
+use warpui::assets::asset_cache::{AssetCache, AssetSource};
+use warpui::elements::{
+    Border, CacheOption, ChildAnchor, ConstrainedBox, Container, CornerRadius, CrossAxisAlignment,
+    Empty, Flex, Image, MouseStateHandle, OffsetPositioning, ParentAnchor, ParentElement,
+    ParentOffsetBounds, Radius, Shrinkable, Stack, Text,
+};
+use warpui::fonts::{Properties, Weight};
+use warpui::image_cache::ImageType;
 use warpui::keymap::ContextPredicate;
 use warpui::ui_components::button::ButtonVariant;
 use warpui::ui_components::components::{UiComponent, UiComponentStyles};
@@ -14,6 +23,10 @@ use warpui::{
     ViewHandle,
 };
 
+use super::device_graph::{
+    edges_svg, DeviceRow, Graph, Group, Layout, LinkRow, Node, GROUP_TITLE_HEIGHT, NODE_HEIGHT,
+    NODE_WIDTH,
+};
 use super::settings_page::{
     render_body_item, render_dropdown_item, render_page_title, Category, LocalOnlyIconState,
     MatchData, PageType, SettingsPageEvent, SettingsPageMeta, SettingsPageViewHandle,
@@ -23,6 +36,7 @@ use super::{flags, SettingsAction, SettingsSection, ToggleSettingActionPair};
 use crate::appearance::Appearance;
 use crate::report_if_error;
 use crate::settings::{RemoteSessionSettings, RemoteTransport, REATTACH_WAIT_CHOICES};
+use crate::terminal::shared_session::relay::relay_access;
 use crate::ui_components::blended_colors;
 use crate::view_components::{Dropdown, DropdownItem};
 
@@ -130,6 +144,20 @@ pub struct RemoteSessionsPageView {
     reclaim_dropdown: ViewHandle<Dropdown<RemoteSessionsPageAction>>,
     transport_dropdown: ViewHandle<Dropdown<RemoteSessionsPageAction>>,
     reattach_wait_dropdown: ViewHandle<Dropdown<RemoteSessionsPageAction>>,
+    /// The account's devices and what they reach, once read.
+    graph: GraphState,
+}
+
+enum GraphState {
+    SignedOut,
+    Loading,
+    Failed(String),
+    Ready {
+        graph: Graph,
+        layout: Layout,
+        /// The arrows, as an SVG in the asset cache.
+        edges_image: AssetSource,
+    },
 }
 
 fn sessions_label(count: usize) -> String {
@@ -223,6 +251,7 @@ impl RemoteSessionsPageView {
             reclaim_dropdown,
             transport_dropdown,
             reattach_wait_dropdown,
+            graph: GraphState::Loading,
         };
         page.refresh_daemon_dropdowns(ctx);
         page.refresh(ctx);
@@ -246,6 +275,10 @@ impl RemoteSessionsPageView {
                     "Applies when other devices connect to this computer. Changes take effect \
                      the next time this computer's ferry-remote daemon starts.",
                 ),
+                Category::new("Devices", vec![Box::new(DeviceGraphWidget)]).with_subtitle(
+                    "Which devices can control which: an arrow from A to B means A can open \
+                     remote sessions on B. Dashed: not reachable at the last check.",
+                ),
                 Category::new(
                     "Connecting to remote hosts",
                     vec![
@@ -259,11 +292,96 @@ impl RemoteSessionsPageView {
         )
     }
 
+    /// Reads the account's devices and their links, and draws the graph of them.
+    fn refresh_graph(&mut self, ctx: &mut ViewContext<Self>) {
+        // Debug builds can show a sample graph without an account, to work on how it looks:
+        // `{"this_device": ID, "devices": [...], "links": [...]}` in the rows' shapes.
+        #[cfg(debug_assertions)]
+        if let Ok(path) = std::env::var("FERRY_DEVICE_GRAPH_SAMPLE") {
+            let sample = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+            if let Some(sample) = sample {
+                let rows = |key: &str| sample[key].as_array().cloned().unwrap_or_default();
+                let this_device = sample["this_device"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                self.show_graph(rows("devices"), rows("links"), &this_device, ctx);
+                return;
+            }
+        }
+        let Some(access) = relay_access(ctx) else {
+            self.graph = GraphState::SignedOut;
+            return;
+        };
+        #[cfg(not(target_family = "wasm"))]
+        let this_device = crate::remote_hosts::RemoteHosts::as_ref(ctx)
+            .device_id()
+            .to_owned();
+        #[cfg(target_family = "wasm")]
+        let this_device = String::new();
+        ctx.spawn(
+            async move {
+                let devices = access.backend.devices().await?;
+                let links = access.backend.device_links().await?;
+                anyhow::Ok((devices, links))
+            },
+            move |me, result, ctx| match result {
+                Ok((devices, links)) => me.show_graph(devices, links, &this_device, ctx),
+                Err(error) => {
+                    log::warn!("Could not read the account's devices: {error:#}");
+                    me.graph = GraphState::Failed(format!("{error:#}"));
+                    ctx.notify();
+                }
+            },
+        );
+    }
+
+    /// Builds the graph from rows of `devices` and `device_links`, and puts its arrows in the
+    /// asset cache.
+    fn show_graph(
+        &mut self,
+        devices: Vec<serde_json::Value>,
+        links: Vec<serde_json::Value>,
+        this_device: &str,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let devices: Vec<DeviceRow> = devices
+            .into_iter()
+            .filter_map(|row| serde_json::from_value(row).ok())
+            .collect();
+        let links: Vec<LinkRow> = links
+            .into_iter()
+            .filter_map(|row| serde_json::from_value(row).ok())
+            .collect();
+        let graph = Graph::build(&devices, &links, this_device, chrono::Utc::now());
+        let layout = Layout::of(&graph);
+        let theme = Appearance::as_ref(ctx).theme();
+        let svg = edges_svg(
+            &graph,
+            &layout,
+            &hex(theme.accent().into_solid()),
+            &hex(theme.sub_text_color(theme.background()).into_solid()),
+        );
+        let id = format!("device-graph-{:x}", fxhash(&svg));
+        AssetCache::handle(ctx).update(ctx, |cache, ctx| {
+            cache.insert_raw_asset_bytes::<ImageType>(id.clone(), svg.as_bytes(), ctx);
+        });
+        self.graph = GraphState::Ready {
+            graph,
+            layout,
+            edges_image: AssetSource::Raw { id },
+        };
+        ctx.notify();
+    }
+
     /// Reads this host's version, settings, daemon and sessions with `ferry-remote status`.
     fn refresh(&mut self, ctx: &mut ViewContext<Self>) {
         if self.is_loading {
             return;
         }
+        self.refresh_graph(ctx);
         self.is_loading = true;
         ctx.notify();
         ctx.spawn(run_worker(vec!["status".to_owned()]), |me, result, ctx| {
@@ -403,6 +521,18 @@ impl RemoteSessionsPageView {
             })
         })
     }
+}
+
+/// `#rrggbb`, for the SVG.
+fn hex(color: ColorU) -> String {
+    format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b)
+}
+
+/// A cheap content hash, so that a changed graph gets a new image in the asset cache.
+fn fxhash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf29ce484222325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    })
 }
 
 /// Runs the bundled `ferry-remote` with `args` and returns what it printed.
@@ -957,5 +1087,185 @@ impl SettingsWidget for ReattachWidget {
             )));
         }
         column.finish()
+    }
+}
+
+struct DeviceGraphWidget;
+
+impl DeviceGraphWidget {
+    fn render_node(node: &Node, appearance: &Appearance) -> Box<dyn Element> {
+        let theme = appearance.theme();
+        let title = if node.is_this_device {
+            i18n::tr!("{name} (this computer)", name = node.title)
+        } else {
+            node.title.clone()
+        };
+        let dot_color = if node.online {
+            theme.ui_green_color()
+        } else {
+            theme.sub_text_color(theme.surface_2()).into_solid()
+        };
+        let dot = ConstrainedBox::new(
+            Container::new(Empty::new().finish())
+                .with_background_color(dot_color)
+                .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)))
+                .finish(),
+        )
+        .with_width(8.)
+        .with_height(8.)
+        .finish();
+        let title_row = Flex::row()
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_spacing(6.)
+            .with_child(dot)
+            .with_child(
+                Shrinkable::new(
+                    1.,
+                    Text::new_inline(title, appearance.ui_font_family(), 12.)
+                        .with_color(theme.main_text_color(theme.surface_2()).into_solid())
+                        .with_style(Properties::default().weight(Weight::Semibold))
+                        .finish(),
+                )
+                .finish(),
+            )
+            .finish();
+        let subtitle = Text::new_inline(node.subtitle.clone(), appearance.ui_font_family(), 11.)
+            .with_color(theme.sub_text_color(theme.surface_2()).into_solid())
+            .finish();
+        ConstrainedBox::new(
+            Container::new(
+                Flex::column()
+                    .with_child(title_row)
+                    .with_child(Container::new(subtitle).with_margin_top(3.).finish())
+                    .finish(),
+            )
+            .with_background(theme.surface_2())
+            .with_border(Border::all(1.).with_border_fill(if node.is_this_device {
+                theme.accent()
+            } else {
+                theme.outline()
+            }))
+            .with_corner_radius(CornerRadius::with_all(Radius::Pixels(8.)))
+            .with_horizontal_padding(10.)
+            .with_vertical_padding(7.)
+            .finish(),
+        )
+        .with_width(NODE_WIDTH)
+        .with_height(NODE_HEIGHT)
+        .finish()
+    }
+}
+
+impl SettingsWidget for DeviceGraphWidget {
+    type View = RemoteSessionsPageView;
+
+    fn search_terms(&self) -> &str {
+        "devices graph hosts account control connect map"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        _app: &AppContext,
+    ) -> Box<dyn Element> {
+        let (graph, layout, edges_image) = match &view.graph {
+            GraphState::SignedOut => {
+                return spaced(paragraph(
+                    i18n::tr("Sign in to see your account's devices.").to_owned(),
+                    appearance,
+                ))
+            }
+            GraphState::Loading => {
+                return spaced(paragraph(i18n::tr("Reading…").to_owned(), appearance))
+            }
+            GraphState::Failed(error) => {
+                return spaced(paragraph(
+                    i18n::tr!(
+                        "Could not read the account's devices: {error}",
+                        error = error
+                    ),
+                    appearance,
+                ))
+            }
+            GraphState::Ready {
+                graph,
+                layout,
+                edges_image,
+            } => (graph, layout, edges_image),
+        };
+        let theme = appearance.theme();
+        let mut stack = Stack::new().with_child(
+            ConstrainedBox::new(Image::new(edges_image.clone(), CacheOption::Original).finish())
+                .with_width(layout.width)
+                .with_height(layout.height)
+                .finish(),
+        );
+        let place = |stack: &mut Stack, element: Box<dyn Element>, x: f32, y: f32| {
+            stack.add_positioned_child(
+                element,
+                OffsetPositioning::offset_from_parent(
+                    vec2f(x, y),
+                    ParentOffsetBounds::Unbounded,
+                    ParentAnchor::TopLeft,
+                    ChildAnchor::TopLeft,
+                ),
+            );
+        };
+        let group_titles = [
+            i18n::tr("Outside devices that control yours"),
+            i18n::tr("Your account's devices"),
+            i18n::tr("Outside hosts yours control"),
+        ];
+        for (column, title) in group_titles.into_iter().enumerate() {
+            place(
+                &mut stack,
+                ConstrainedBox::new(
+                    Text::new_inline(title.to_owned(), appearance.ui_font_family(), 11.)
+                        .with_color(theme.sub_text_color(theme.background()).into_solid())
+                        .finish(),
+                )
+                .with_width(NODE_WIDTH)
+                .finish(),
+                layout.columns[column],
+                6.,
+            );
+        }
+        if !graph.nodes.iter().any(|node| node.group == Group::Left) {
+            place(
+                &mut stack,
+                ConstrainedBox::new(
+                    Text::new(
+                        i18n::tr("Shown once devices record who connects to them (next version).")
+                            .to_owned(),
+                        appearance.ui_font_family(),
+                        11.,
+                    )
+                    .with_color(theme.sub_text_color(theme.background()).into_solid())
+                    .finish(),
+                )
+                .with_width(NODE_WIDTH)
+                .finish(),
+                layout.columns[0],
+                GROUP_TITLE_HEIGHT + 14.,
+            );
+        }
+        for (node, (x, y)) in graph.nodes.iter().zip(&layout.positions) {
+            place(&mut stack, Self::render_node(node, appearance), *x, *y);
+        }
+        let mut column = Flex::column().with_child(
+            ConstrainedBox::new(stack.finish())
+                .with_width(layout.width)
+                .with_height(layout.height)
+                .finish(),
+        );
+        if !graph.has_links() {
+            column.add_child(paragraph(
+                i18n::tr("No links yet: each device reports the hosts it reaches a few minutes after it checks them.")
+                    .to_owned(),
+                appearance,
+            ));
+        }
+        spaced(column.finish())
     }
 }

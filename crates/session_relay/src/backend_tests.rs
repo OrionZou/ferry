@@ -64,3 +64,16 @@ fn an_unknown_role_grants_nothing() {
     }]);
     assert_eq!(parse_join_outcome(&rows).unwrap(), JoinOutcome::NoAccess);
 }
+
+#[test]
+fn quotes_values_of_in_lists() {
+    assert_eq!(super::postgrest_quoted("host:mac"), "\"host:mac\"");
+    assert_eq!(
+        super::postgrest_quoted(r#"host:a"b\c"#),
+        r#""host:a\"b\\c""#
+    );
+    assert_eq!(
+        super::percent_encode("\"host:my mac\",\"device:1\""),
+        "%22host:my%20mac%22,%22device:1%22"
+    );
+}

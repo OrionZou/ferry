@@ -2143,5 +2143,15 @@
   "Disable Installing the Remote Worker on Remote Hosts": "停用自动在远程主机上安装 ferry-remote",
   "Enable Attaching Restored Tabs to Their Remote Sessions": "启用重启后自动连回远程会话",
   "Disable Attaching Restored Tabs to Their Remote Sessions": "停用重启后自动连回远程会话",
-  "Automatic (UDP first)": "自动（优先 UDP）"
+  "Automatic (UDP first)": "自动（优先 UDP）",
+  "Devices": "设备关系",
+  "Which devices can control which: an arrow from A to B means A can open remote sessions on B. Dashed: not reachable at the last check.": "设备之间的控制关系：A 指向 B 表示 A 可以在 B 上打开远程会话。虚线表示最近一次检查时连不上。",
+  "Outside devices that control yours": "控制本账号设备的外部设备",
+  "Your account's devices": "本账号的设备",
+  "Outside hosts yours control": "被本账号设备控制的外部主机",
+  "Shown once devices record who connects to them (next version).": "下个版本：设备会记录谁连过它，届时显示在这里。",
+  "No links yet: each device reports the hosts it reaches a few minutes after it checks them.": "还没有关系数据：每台设备检查主机后几分钟内会上报它能连到哪些主机。",
+  "Sign in to see your account's devices.": "登录后显示本账号的设备。",
+  "Could not read the account's devices: {error}": "无法读取本账号的设备：{error}",
+  "{name} (this computer)": "{name}（本机）"
 }
