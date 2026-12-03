@@ -304,8 +304,11 @@ if ($found) {{ & $found list }}
     )
 }
 
-/// A command that runs the PowerShell `script` from cmd and PowerShell alike.
+/// A command that runs the PowerShell `script` from cmd and PowerShell alike. Progress is not
+/// shown: with its output going to a pipe, PowerShell would print progress records as CLIXML,
+/// such as the one it writes while loading a module for the first time.
 pub(crate) fn powershell_command(script: &str) -> String {
+    let script = format!("$ProgressPreference = 'SilentlyContinue'\n{script}");
     let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     format!(
         "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {}",

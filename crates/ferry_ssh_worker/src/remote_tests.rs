@@ -183,3 +183,19 @@ fn worker_commands_for_each_remote_shell() {
         r"& 'C:\Users\o''n\w.exe' kill 工作"
     );
 }
+
+#[test]
+fn powershell_commands_show_no_progress() {
+    let command = powershell_command("Get-Date");
+    let encoded = command.rsplit(' ').next().unwrap();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .unwrap();
+    let utf16: Vec<u16> = bytes
+        .chunks(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    let script = String::from_utf16(&utf16).unwrap();
+    assert_eq!(script, "$ProgressPreference = 'SilentlyContinue'\nGet-Date");
+    assert!(command.starts_with("powershell -NoProfile -NonInteractive"));
+}
