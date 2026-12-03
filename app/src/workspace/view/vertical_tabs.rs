@@ -3965,7 +3965,7 @@ fn render_title_override(
         })
 }
 
-/// Whether a terminal pane's ferry-ssh-worker session reaches its remote host.
+/// Whether a terminal pane's ferry-remote session reaches its remote host.
 fn remote_link_state(pane: &TypedPane<'_>, app: &AppContext) -> Option<bool> {
     match pane {
         TypedPane::Terminal(terminal_pane) => terminal_pane
@@ -3982,7 +3982,7 @@ fn remote_link_state(pane: &TypedPane<'_>, app: &AppContext) -> Option<bool> {
     }
 }
 
-/// The name of a terminal pane's ferry-ssh-worker session, while it reports its state.
+/// The name of a terminal pane's ferry-remote session, while it reports its state.
 fn remote_session_name(pane: &TypedPane<'_>, app: &AppContext) -> Option<String> {
     match pane {
         TypedPane::Terminal(terminal_pane) => terminal_pane
@@ -4012,7 +4012,7 @@ fn render_pane_title_slot(
     let session_name =
         remote_session_name(&props.typed, app).filter(|_| !props.shows_inline_tab_rename_editor());
     let title = match session_name {
-        // A ferry-ssh-worker session shows its name, then what runs in it. A tab renamed by
+        // A ferry-remote session shows its name, then what runs in it. A tab renamed by
         // the user shows that name instead of the session's.
         Some(session_name) => {
             let name = props

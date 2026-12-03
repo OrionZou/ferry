@@ -4086,7 +4086,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferry_ssh_worker"
+name = "ferry_remote"
 version = "0.5.6"
 dependencies = [
  "anyhow",

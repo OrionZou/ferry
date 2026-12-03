@@ -1,7 +1,7 @@
 //! The earlier output of a session, cleaned up for showing it again as plain text.
 //!
 //! When a terminal attaches to a session again, the session's earlier output can be printed
-//! as an ordinary command's output (`ferry-ssh-worker history`). Raw output is not suitable
+//! as an ordinary command's output (`ferry-remote history`). Raw output is not suitable
 //! for that: it carries shell integration sequences meant for the terminal that saw it first,
 //! the screens of full-screen programs, and the output of earlier history commands.
 
@@ -21,10 +21,10 @@ const SETUP_LINE_MARKERS: [&str; 5] = [
     "Warp-Run-GeneratorCommand",
 ];
 
-/// Whether a line is the echo of a history command (`ferry-ssh-worker history`, perhaps with
+/// Whether a line is the echo of a history command (`ferry-remote history`, perhaps with
 /// a quoted path), which is not the user's work either.
 fn is_history_command(line: &str) -> bool {
-    line.contains("ferry-ssh-worker") && line.split_whitespace().any(|word| word == "history")
+    line.contains("ferry-remote") && line.split_whitespace().any(|word| word == "history")
 }
 
 /// Returns `output` with what should not be shown again removed, keeping at most the last

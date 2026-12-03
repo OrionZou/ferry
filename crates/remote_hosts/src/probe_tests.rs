@@ -1,6 +1,6 @@
 use super::*;
 
-const LISTING: &str = r#"{"os":"Darwin","arch":"arm64","home":"/Users/me","login_shell":"/bin/zsh","worker":"/Users/me/.ferry-ssh-worker/bin/ferry-ssh-worker","can_install":false,"sessions":[{"name":"work","shell":"/bin/bash","created_unix":1,"last_output_unix":2,"attached_clients":1,"busy":true},{"name":"old","shell":"/bin/sh","exited":true,"exit_code":129}]}"#;
+const LISTING: &str = r#"{"os":"Darwin","arch":"arm64","home":"/Users/me","login_shell":"/bin/zsh","worker":"/Users/me/.ferry-remote/bin/ferry-remote","can_install":false,"sessions":[{"name":"work","shell":"/bin/bash","created_unix":1,"last_output_unix":2,"attached_clients":1,"busy":true},{"name":"old","shell":"/bin/sh","exited":true,"exit_code":129}]}"#;
 
 #[test]
 fn reads_a_listing() {
@@ -31,7 +31,7 @@ fn a_host_without_a_usable_worker_cannot_connect() {
 #[test]
 fn ssh_errors_are_classified() {
     let cases = [
-        ("ferry-ssh-worker: ssh: Could not resolve hostname nope: Name or service not known", ProbeFailure::UnknownHost),
+        ("ferry-remote: ssh: Could not resolve hostname nope: Name or service not known", ProbeFailure::UnknownHost),
         ("ssh: connect to host 10.0.0.9 port 22: Connection refused", ProbeFailure::Refused),
         ("ssh: connect to host 10.0.0.9 port 22: Connection timed out", ProbeFailure::TimedOut),
         ("ssh: connect to host 10.0.0.9 port 22: No route to host", ProbeFailure::Unreachable),

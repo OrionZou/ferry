@@ -61,7 +61,7 @@ pub(super) fn get_shell_environment_variables(options: &PtyOptions) -> Vec<u16> 
         },
     );
 
-    // Lets programs such as ferry-ssh-worker know they run in Ferry, which shows the state of
+    // Lets programs such as ferry-remote know they run in Ferry, which shows the state of
     // a remote session's connection at the top of the pane.
     env.insert(
         map_key("FERRY_TERMINAL".into()),

@@ -3601,7 +3601,7 @@ impl PaneGroup {
             })
     }
 
-    /// Whether the focused terminal's ferry-ssh-worker session reaches its remote host.
+    /// Whether the focused terminal's ferry-remote session reaches its remote host.
     pub fn focused_remote_link_state(&self, ctx: &AppContext) -> Option<bool> {
         self.pane_contents
             .get(&self.focused_pane_id(ctx))

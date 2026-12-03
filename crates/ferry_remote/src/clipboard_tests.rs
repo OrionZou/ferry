@@ -139,10 +139,10 @@ fn takes_ferry_requests_out_of_the_input() {
 fn types_the_paths_on_the_host() {
     assert_eq!(
         host_paths("/home/me", false, &["a.png".to_owned(), "b.txt".to_owned()]),
-        "/home/me/.ferry-ssh-worker/clipboard/a.png /home/me/.ferry-ssh-worker/clipboard/b.txt"
+        "/home/me/.ferry-remote/clipboard/a.png /home/me/.ferry-remote/clipboard/b.txt"
     );
     assert_eq!(
         host_paths(r"C:\Users\me", true, &["a.png".to_owned()]),
-        r"C:\Users\me\.ferry-ssh-worker\clipboard\a.png"
+        r"C:\Users\me\.ferry-remote\clipboard\a.png"
     );
 }

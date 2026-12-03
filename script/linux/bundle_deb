@@ -90,7 +90,7 @@ if [ "$ARTIFACT" = "app" ]; then
   mkdir -p "$PKGDIR/usr/bin"
   ln -s "$OPT_DIR/$BINARY_NAME" "$PKGDIR/usr/bin/$LAUNCHER_NAME"
   if [ -n "$WORKER_PATH" ]; then
-    ln -s "$OPT_DIR/ferry-ssh-worker" "$PKGDIR/usr/bin/ferry-ssh-worker"
+    ln -s "$OPT_DIR/ferry-remote" "$PKGDIR/usr/bin/ferry-remote"
   fi
 fi
 

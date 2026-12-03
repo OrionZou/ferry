@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from scipy.stats import mannwhitneyu
 
-GROUP_NAMES = {"F": "ferry-ssh-worker", "M": "mosh", "M0": "mosh --predict=never"}
+GROUP_NAMES = {"F": "ferry-remote", "M": "mosh", "M0": "mosh --predict=never"}
 
 # (test, metric, title, unit scale, unit)
 LATENCY_METRICS = [
@@ -94,9 +94,9 @@ def main():
     meta = json.loads((out / "meta.json").read_text())
     jobs, replaced = load(out, [Path(arg) for arg in sys.argv[2:]])
     rng = np.random.default_rng(1)
-    report = ["# Weak-network benchmark: ferry-ssh-worker vs mosh", ""]
+    report = ["# Weak-network benchmark: ferry-remote vs mosh", ""]
     report.append(f"- plan: {meta.get('plan')}, commit {meta.get('commit')}")
-    report.append(f"- {meta['ferry-ssh-worker']}; {meta['mosh']}")
+    report.append(f"- {meta['ferry-remote']}; {meta['mosh']}")
     report.append(f"- kernel {meta['kernel']}, TCP congestion control {meta['tcp_congestion']}")
     report.append("- network profiles (netem on each direction):")
     for name, profile in meta["profiles"].items():

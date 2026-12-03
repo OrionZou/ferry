@@ -1,7 +1,7 @@
-//! Pasting files into remote ferry-ssh-worker sessions.
+//! Pasting files into remote ferry-remote sessions.
 //!
 //! Images and copied files pasted into a pane attached to a remote session go into the
-//! clipboard folder (`~/.ferry/clipboard`), which the attached ferry-ssh-worker mirrors to the
+//! clipboard folder (`~/.ferry/clipboard`), which the attached ferry-remote mirrors to the
 //! host (see the worker's `clipboard` module), and their paths on the host are pasted instead,
 //! so that programs there, such as an AI agent, can read them. Text pastes as before.
 //!
@@ -20,7 +20,7 @@ use warpui::clipboard::ClipboardContent;
 pub const MAX_FILE_BYTES: u64 = 20 << 20;
 pub const MAX_TOTAL_BYTES: u64 = 50 << 20;
 
-/// The environment variable that names the folder to ferry-ssh-worker.
+/// The environment variable that names the folder to ferry-remote.
 pub const DIR_ENV: &str = "FERRY_CLIPBOARD_DIR";
 
 /// The clipboard folder on this computer.
@@ -259,13 +259,13 @@ fn with_suffix(name: &str, n: u32) -> String {
     }
 }
 
-/// The request that has the attached ferry-ssh-worker mirror the folder and type the files'
+/// The request that has the attached ferry-remote mirror the folder and type the files'
 /// paths on the host into the session.
 pub fn paste_request(names: &[String]) -> Vec<u8> {
     format!("\x1b]6974;paste;{}\x07", names.join(";")).into_bytes()
 }
 
-/// The request that has the attached ferry-ssh-worker mirror the folder.
+/// The request that has the attached ferry-remote mirror the folder.
 pub fn sync_request() -> Vec<u8> {
     b"\x1b]6974;sync\x07".to_vec()
 }
@@ -274,7 +274,7 @@ pub fn sync_request() -> Vec<u8> {
 pub fn shell_paths(names: &[String]) -> String {
     names
         .iter()
-        .map(|name| format!("~/.ferry-ssh-worker/clipboard/{name}"))
+        .map(|name| format!("~/.ferry-remote/clipboard/{name}"))
         .collect::<Vec<_>>()
         .join(" ")
 }

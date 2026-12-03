@@ -64,10 +64,10 @@ fn file(handle: HANDLE) -> File {
     File::from(unsafe { OwnedHandle::from_raw_handle(handle.0 as RawHandle) })
 }
 
-/// The shell sessions run: `$FERRY_SSH_WORKER_SHELL`, else PowerShell 7 when installed, else
+/// The shell sessions run: `$FERRY_REMOTE_SHELL`, else PowerShell 7 when installed, else
 /// Windows PowerShell.
 pub fn login_shell() -> String {
-    if let Some(shell) = std::env::var_os("FERRY_SSH_WORKER_SHELL").filter(|s| !s.is_empty()) {
+    if let Some(shell) = std::env::var_os("FERRY_REMOTE_SHELL").filter(|s| !s.is_empty()) {
         return shell.to_string_lossy().into_owned();
     }
     if let Some(pwsh) = find_on_path("pwsh.exe") {
@@ -179,7 +179,7 @@ pub fn spawn_login_shell(
 
     let integration = integration.filter(|_| Shell::of(&shell) == Some(Shell::PowerShell));
     let mut variables = env.to_vec();
-    variables.push(("FERRY_SSH_WORKER_SESSION".to_owned(), session.to_owned()));
+    variables.push(("FERRY_REMOTE_SESSION".to_owned(), session.to_owned()));
     if let Some((_, id)) = integration {
         variables.push((integration::SESSION_ID_ENV.to_owned(), id.to_string()));
     }

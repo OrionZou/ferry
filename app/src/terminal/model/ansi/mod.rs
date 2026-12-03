@@ -979,7 +979,7 @@ where
             // Reset text cursor color.
             b"112" => self.handler.reset_color(color_index::CURSOR),
 
-            // Ferry's private sequence: the state of a ferry-ssh-worker client's link to its
+            // Ferry's private sequence: the state of a ferry-remote client's link to its
             // remote host, and the session's name.
             // Format: OSC 6973 ; link=up|down [; session=NAME] ST, or OSC 6973 ; link=off ST
             b"6973" => {

@@ -165,7 +165,7 @@ use crate::terminal::input::suggestions_mode_model::{
 use crate::terminal::model::session::active_session::ActiveSession;
 use crate::terminal::model::session::shell_quote_arg;
 use crate::terminal::prompt_render_helper::should_render_ps1_prompt;
-use crate::terminal::warpify::settings::is_ferry_ssh_worker_attach;
+use crate::terminal::warpify::settings::is_ferry_remote_attach;
 use crate::user_config::WarpConfig;
 use crate::util::bindings::{self, keybinding_name_to_normalized_string, CustomAction};
 #[cfg(feature = "local_fs")]
@@ -980,7 +980,7 @@ impl CanExecuteCommand {
 }
 
 pub struct Input {
-    /// Whether the pane is attached to a remote ferry-ssh-worker session, where pasted images
+    /// Whether the pane is attached to a remote ferry-remote session, where pasted images
     /// and files are pasted as their paths on the host (see `remote_clipboard`).
     attached_to_remote_session: bool,
     model: Arc<FairMutex<TerminalModel>>,
@@ -6579,12 +6579,12 @@ impl Input {
             .as_ref(app)
             .get(session_id)
             .and_then(|session| {
-                // Remote sessions opened with ferry-ssh-worker get no flag (see
+                // Remote sessions opened with ferry-remote get no flag (see
                 // `Sessions::spawning_command_for_subshell_sessions`).
                 session
                     .subshell_info()
                     .as_ref()
-                    .filter(|info| !is_ferry_ssh_worker_attach(&info.spawning_command))
+                    .filter(|info| !is_ferry_remote_attach(&info.spawning_command))
                     .map(|info| {
                         if let Some(env_var_collection_name) = &info.env_var_collection_name {
                             Some(SubshellRenderState::Flag(SubshellSource::EnvVarCollection(

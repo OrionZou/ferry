@@ -55,7 +55,7 @@ pub enum Request {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DaemonInfo {
-    /// The daemon's `ferry-ssh-worker` version.
+    /// The daemon's `ferry-remote` version.
     pub version: String,
     pub running_sessions: usize,
     pub pid: u32,

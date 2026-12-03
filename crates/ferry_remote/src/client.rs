@@ -298,7 +298,7 @@ pub fn attach(options: AttachOptions) -> Result<i32> {
         Outcome::Exited(code) => Ok(code),
         Outcome::Detached => {
             eprintln!(
-                "[ferry-ssh-worker] {}",
+                "[ferry-remote] {}",
                 text(
                     &format!(
                         "Detached. Session \"{}\" keeps running.",
@@ -626,8 +626,8 @@ impl Client {
                             eprintln!(
                                 "{}",
                                 text(
-                                    "ferry-ssh-worker: could not reach the host, trying again…",
-                                    "ferry-ssh-worker：未能连上远程主机，正在重试……"
+                                    "ferry-remote: could not reach the host, trying again…",
+                                    "ferry-remote：未能连上远程主机，正在重试……"
                                 )
                             );
                             self.open_first_connection()?;
@@ -988,8 +988,8 @@ impl Client {
         self.notice(&format!(
             "{} ({})",
             text(
-                "Skipped output to catch up; `ferry-ssh-worker history` has it",
-                "已跳过积压的输出以跟上最新内容；可用 `ferry-ssh-worker history` 查看"
+                "Skipped output to catch up; `ferry-remote history` has it",
+                "已跳过积压的输出以跟上最新内容；可用 `ferry-remote history` 查看"
             ),
             human_bytes(total)
         ));

@@ -30,11 +30,11 @@ It runs on Linux, macOS (Apple silicon) and Windows, in Simplified Chinese or En
 ## Features
 
 - **Remote hosts panel**: lists the hosts in `~/.ferry/ssh_config` and your account's other devices, shows whether they are reachable, and connects in one click.
-- **ferry-ssh-worker**: remote terminal sessions that survive disconnects like mosh and stay on the remote host like zellij.
+- **ferry-remote**: remote terminal sessions that survive disconnects like mosh and stay on the remote host like zellij.
   - Reconnects by itself after a drop or a network change and continues the output where it stopped; sessions are still there after you quit and reopen Ferry.
   - Uses encrypted UDP on weak networks (ports 60001–61000), with input prediction and retransmission. When UDP does not get through it falls back to SSH and offers to open the remote firewall.
   - Remote hosts can run Linux, macOS or Windows. The worker installs itself on first connect and is upgraded along with Ferry.
-  - Also works on its own from the command line: `ferry-ssh-worker <host> <session>`.
+  - Also works on its own from the command line: `ferry-remote <host> <session>`.
 - **Session sharing**: share a running terminal session with others through a link.
 - **Quick commands**: short names for long commands you use often, per host, configured in `~/.ferry/quick_commands.toml`.
 - **Automatic updates**: Ferry checks this repository for new stable versions, downloads them in the background and offers to relaunch; otherwise the update is installed when you quit.
@@ -60,7 +60,7 @@ Ferry is a modified version of [warpdotdev/warp](https://github.com/warpdotdev/w
 - Removed the AI module, the agent features and the tools panel.
 - Accounts use a self-hosted Supabase (email and password), and session sharing goes through Supabase Realtime.
 - No calls to Warp's update or telemetry services; updates come from this repository's GitHub releases.
-- Added the remote hosts panel, ferry-ssh-worker and quick commands, and translated the interface into Simplified Chinese.
+- Added the remote hosts panel, ferry-remote and quick commands, and translated the interface into Simplified Chinese.
 - Renamed the product, icon, packages and app identifier to Ferry (`dev.ferry.Ferry`).
 
 Ferry is not a Warp product and is not affiliated with Warp (Denver Technologies, Inc.). Where the interface refers to Warp's own services (such as Warp Drive or its docs), it still uses Warp's name.

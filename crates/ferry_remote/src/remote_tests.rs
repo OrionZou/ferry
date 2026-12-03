@@ -4,8 +4,8 @@ use super::*;
 fn reads_a_probe_with_a_worker_and_sessions() {
     let stdout = format!(
         "motd\nFSW-PROBE\nos=Linux\narch=x86_64\nhome=/home/me\nshell=/bin/zsh\nhostname=box-1\n\
-         candidate=0 0.0.1|/old/ferry-ssh-worker\n\
-         candidate={PROTOCOL_VERSION} 0.1.0|/home/me/.ferry-ssh-worker/bin/ferry-ssh-worker\n\
+         candidate=0 0.0.1|/old/ferry-remote\n\
+         candidate={PROTOCOL_VERSION} 0.1.0|/home/me/.ferry-remote/bin/ferry-remote\n\
          FSW-SESSIONS\n[{{\"name\":\"work\",\"shell\":\"/bin/zsh\",\"created_unix\":1,\"last_output_unix\":2,\"attached_clients\":0,\"busy\":false}}]\n\nFSW-END\n"
     );
     let info = parse_probe(&stdout).unwrap();
@@ -15,7 +15,7 @@ fn reads_a_probe_with_a_worker_and_sessions() {
     assert_eq!(info.hostname, "box-1");
     assert_eq!(
         info.worker.as_deref(),
-        Some("/home/me/.ferry-ssh-worker/bin/ferry-ssh-worker")
+        Some("/home/me/.ferry-remote/bin/ferry-remote")
     );
     assert_eq!(info.sessions.len(), 1);
     assert_eq!(info.sessions[0].name, "work");
@@ -67,10 +67,10 @@ fn binaries_for_other_platforms_come_from_the_binaries_dir() {
     std::fs::create_dir_all(&empty).unwrap();
     let roots = [empty.clone(), full.clone()];
     assert_eq!(find_binary(&roots, "Linux", "aarch64"), None);
-    std::fs::write(full.join("linux-aarch64/ferry-ssh-worker"), b"binary").unwrap();
+    std::fs::write(full.join("linux-aarch64/ferry-remote"), b"binary").unwrap();
     assert_eq!(
         find_binary(&roots, "Linux", "arm64"),
-        Some(full.join("linux-aarch64/ferry-ssh-worker"))
+        Some(full.join("linux-aarch64/ferry-remote"))
     );
     assert_eq!(find_binary(&roots, "Darwin", "arm64"), None);
     std::fs::remove_dir_all(base).unwrap();
@@ -137,7 +137,7 @@ fn ssh_commands_leave_out_the_configured_remote_command() {
 fn reads_a_windows_probe() {
     let stdout = format!(
         "FSW-PROBE\r\nos=Windows\r\narch=AMD64\r\nhome=C:\\Users\\me\r\nshell=cmd.exe\r\nhostname=PC\r\n\
-         candidate={PROTOCOL_VERSION} 0.4.0|C:\\Users\\me\\.ferry-ssh-worker\\bin\\ferry-ssh-worker.exe\r\n\
+         candidate={PROTOCOL_VERSION} 0.4.0|C:\\Users\\me\\.ferry-remote\\bin\\ferry-remote.exe\r\n\
          FSW-SESSIONS\r\n[]\r\n\r\nFSW-END\r\n"
     );
     let info = parse_probe(&stdout).unwrap();
@@ -145,7 +145,7 @@ fn reads_a_windows_probe() {
     assert_eq!(info.command_shell(), CommandShell::Cmd);
     assert_eq!(
         info.worker.as_deref(),
-        Some(r"C:\Users\me\.ferry-ssh-worker\bin\ferry-ssh-worker.exe")
+        Some(r"C:\Users\me\.ferry-remote\bin\ferry-remote.exe")
     );
     assert_eq!(info.can_install, cfg!(all(windows, target_arch = "x86_64")));
 }
@@ -160,8 +160,8 @@ fn windows_platform_keys() {
         platform_key(WINDOWS, "ARM64").as_deref(),
         Some("windows-aarch64")
     );
-    assert_eq!(binary_name(WINDOWS), "ferry-ssh-worker.exe");
-    assert_eq!(binary_name("Linux"), "ferry-ssh-worker");
+    assert_eq!(binary_name(WINDOWS), "ferry-remote.exe");
+    assert_eq!(binary_name("Linux"), "ferry-remote");
 }
 
 #[test]

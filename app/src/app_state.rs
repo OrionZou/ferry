@@ -169,11 +169,11 @@ pub struct TerminalPaneSnapshot {
     pub shell_launch_data: Option<ShellLaunchData>,
     pub is_active: bool,
     pub is_read_only: bool,
-    /// The ferry-ssh-worker session the terminal is attached to, attached to again on restore.
+    /// The ferry-remote session the terminal is attached to, attached to again on restore.
     pub remote_session: Option<RemoteSessionSnapshot>,
 }
 
-/// A ferry-ssh-worker session of a remote host that a terminal pane is attached to.
+/// A ferry-remote session of a remote host that a terminal pane is attached to.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RemoteSessionSnapshot {
     /// The host, by the name the remote hosts list shows it under.

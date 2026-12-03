@@ -10,7 +10,7 @@
 //! state rather than draw: modes such as the alternate screen and bracketed paste, character
 //! sets, scroll regions, colours in effect at the end, titles, and the OSC and DCS sequences
 //! of shell integration (which Ferry builds its blocks from). The skipped output stays in the
-//! session's log, so `ferry-ssh-worker history` still shows it.
+//! session's log, so `ferry-remote history` still shows it.
 
 use std::collections::VecDeque;
 use std::time::Duration;

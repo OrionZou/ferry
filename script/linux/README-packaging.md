@@ -109,13 +109,13 @@ this fork. They have not been updated for the Ferry name: they would produce
 repository/key setup. The Arch
 package still takes its version only from `--release-tag`.
 
-## ferry-ssh-worker for remote hosts
+## ferry-remote for remote hosts
 
-Ferry installs `ferry-ssh-worker` on remote hosts that have none, choosing the binary for the
-host's platform. `script/build_ferry_ssh_worker_binaries OUT_DIR` builds every platform the
+Ferry installs `ferry-remote` on remote hosts that have none, choosing the binary for the
+host's platform. `script/build_ferry_remote_binaries OUT_DIR` builds every platform the
 current machine can build: static (musl) Linux binaries for x86_64 and aarch64 anywhere, and
 the macOS ones only on macOS. The Linux bundle builds what it can and ships the rest of
-`target/.../ferry-ssh-worker-binaries/` in `/opt/ferry/ferry-ssh-worker-binaries/`; to
+`target/.../ferry-remote-binaries/` in `/opt/ferry/ferry-remote-binaries/`; to
 include the macOS workers, build them on a Mac and pass their directory as
-`FERRY_SSH_WORKER_EXTRA_BINARIES` (laid out as `<platform>/ferry-ssh-worker`, with platform
+`FERRY_REMOTE_EXTRA_BINARIES` (laid out as `<platform>/ferry-remote`, with platform
 `darwin-arm64` or `darwin-x86_64`). The macOS bundle builds all four itself.

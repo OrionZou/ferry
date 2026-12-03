@@ -3,8 +3,8 @@
 //!
 //! Ferry keeps the files in a folder on the user's computer (synced with the user's other
 //! computers) and names it in `FERRY_CLIPBOARD_DIR`. The attached client mirrors that folder
-//! to `~/.ferry-ssh-worker/clipboard/` on the host over an SSH connection of its own, so that
-//! large files do not hold up the session: `ferry-ssh-worker clipboard-sync` runs there,
+//! to `~/.ferry-remote/clipboard/` on the host over an SSH connection of its own, so that
+//! large files do not hold up the session: `ferry-remote clipboard-sync` runs there,
 //! receives the list of files, says which it lacks, receives those, and removes the rest.
 //!
 //! Ferry talks to the attached client through the terminal's input with a private sequence,
@@ -40,7 +40,7 @@ const BEL: u8 = 0x07;
 
 /// The clipboard folder on this host.
 pub fn host_dir() -> Result<PathBuf> {
-    Ok(home_dir()?.join(".ferry-ssh-worker").join(DIR_NAME))
+    Ok(home_dir()?.join(".ferry-remote").join(DIR_NAME))
 }
 
 /// Whether `name` can be a file in the folder: a plain name, nothing that reaches outside it.
@@ -109,7 +109,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// `ferry-ssh-worker clipboard` on the host: the folder's files, or with `--dir` the folder,
+/// `ferry-remote clipboard` on the host: the folder's files, or with `--dir` the folder,
 /// or with `--latest` the newest file's path.
 pub fn run_list(args: &[String]) -> Result<i32> {
     let dir = host_dir()?;
@@ -143,7 +143,7 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
-/// `ferry-ssh-worker clipboard-sync` on the host: makes the folder hold what the client sends.
+/// `ferry-remote clipboard-sync` on the host: makes the folder hold what the client sends.
 ///
 /// The client sends `FILE SIZE SHA256 NAME` lines and `END`. The files not listed are removed,
 /// and the host answers `NEED NAME` for each listed file it lacks (or holds other contents
@@ -369,9 +369,7 @@ pub fn host_paths(home: &str, is_windows: bool, names: &[String]) -> String {
     let separator = if is_windows { '\\' } else { '/' };
     names
         .iter()
-        .map(|name| {
-            format!("{home}{separator}.ferry-ssh-worker{separator}{DIR_NAME}{separator}{name}")
-        })
+        .map(|name| format!("{home}{separator}.ferry-remote{separator}{DIR_NAME}{separator}{name}"))
         .collect::<Vec<_>>()
         .join(" ")
 }

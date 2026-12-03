@@ -1,6 +1,6 @@
 //! An optional trace of the UDP transport's packets, for looking into how it behaves on a
-//! given network. The client writes it to the file named by `FERRY_SSH_WORKER_TRACE`; the
-//! daemon writes it to `trace.log` in its run directory when `FERRY_SSH_WORKER_TRACE` is set
+//! given network. The client writes it to the file named by `FERRY_REMOTE_TRACE`; the
+//! daemon writes it to `trace.log` in its run directory when `FERRY_REMOTE_TRACE` is set
 //! for it or a file named `trace` exists there.
 
 use std::fs::{File, OpenOptions};
@@ -20,9 +20,9 @@ pub fn init(path: &Path, enabled: bool) {
     });
 }
 
-/// Starts the client's trace when `FERRY_SSH_WORKER_TRACE` names a file.
+/// Starts the client's trace when `FERRY_REMOTE_TRACE` names a file.
 pub fn init_from_env() {
-    match std::env::var_os("FERRY_SSH_WORKER_TRACE") {
+    match std::env::var_os("FERRY_REMOTE_TRACE") {
         Some(path) if !path.is_empty() => init(Path::new(&path), true),
         _ => init(Path::new(""), false),
     }

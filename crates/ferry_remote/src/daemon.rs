@@ -1,7 +1,7 @@
 //! The long-lived process on the remote host that owns the sessions' shells.
 //!
-//! It listens in `~/.ferry-ssh-worker/run-v<protocol>/` (see [`crate::ipc`]). Each SSH
-//! connection runs `ferry-ssh-worker proxy`, which starts the daemon if needed and relays the
+//! It listens in `~/.ferry-remote/run-v<protocol>/` (see [`crate::ipc`]). Each SSH
+//! connection runs `ferry-remote proxy`, which starts the daemon if needed and relays the
 //! SSH channel to that socket. The daemon outlives the connections; it exits a while after
 //! its last session has ended and nobody is connected.
 
@@ -65,7 +65,7 @@ const THROTTLE_BEHIND: u64 = 1 << 20;
 /// Where the daemon of this protocol version keeps its socket, lock and log.
 pub fn run_dir() -> Result<PathBuf> {
     Ok(home_dir()?
-        .join(".ferry-ssh-worker")
+        .join(".ferry-remote")
         .join(format!("run-v{PROTOCOL_VERSION}")))
 }
 
@@ -315,7 +315,7 @@ pub fn run() -> Result<()> {
     ensure_run_dir(&run_dir)?;
     crate::trace::init(
         &run_dir.join("trace.log"),
-        std::env::var_os("FERRY_SSH_WORKER_TRACE").is_some() || run_dir.join("trace").exists(),
+        std::env::var_os("FERRY_REMOTE_TRACE").is_some() || run_dir.join("trace").exists(),
     );
     let listener = ipc::Listener::bind(&run_dir)
         .with_context(|| format!("could not listen in {}", run_dir.display()))?;
@@ -630,7 +630,7 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
             let previous = ended.remove(index);
             let (_, output) = previous.log.read_from(0);
             log_start.push(&output);
-            log_start.push(b"\r\n[ferry-ssh-worker] session started again\r\n");
+            log_start.push(b"\r\n[ferry-remote] session started again\r\n");
         }
     }
     if pty.missing_cwd {
@@ -639,9 +639,9 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
         });
         let cwd = request.cwd.as_deref().unwrap_or_default();
         let notice = if is_chinese {
-            format!("[ferry-ssh-worker] 目录 {cwd} 不存在，已从主目录开始。\r\n")
+            format!("[ferry-remote] 目录 {cwd} 不存在，已从主目录开始。\r\n")
         } else {
-            format!("[ferry-ssh-worker] {cwd} does not exist; starting in the home directory.\r\n")
+            format!("[ferry-remote] {cwd} does not exist; starting in the home directory.\r\n")
         };
         log_start.push(notice.as_bytes());
     }

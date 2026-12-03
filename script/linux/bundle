@@ -294,29 +294,29 @@ else
   echo 'Skipping `cargo build` step due to --skip-build argument'
 fi
 
-# Ferry ships ferry-ssh-worker (persistent remote shells) next to its binary, plus the
-# worker for other platforms in ferry-ssh-worker-binaries/, which it installs on remote
+# Ferry ships ferry-remote (persistent remote shells) next to its binary, plus the
+# worker for other platforms in ferry-remote-binaries/, which it installs on remote
 # hosts that have none. macOS and Windows workers can only be built there: put them in
-# $FERRY_SSH_WORKER_EXTRA_BINARIES/<platform>/ (ferry-ssh-worker, or ferry-ssh-worker.exe
+# $FERRY_REMOTE_EXTRA_BINARIES/<platform>/ (ferry-remote, or ferry-remote.exe
 # for Windows) to include them.
 WORKER_PATH=""
 WORKER_BINARIES_DIR=""
 if [[ "$RELEASE_CHANNEL" == "oss" && "$ARTIFACT" == "app" ]]; then
-  WORKER_BINARIES_DIR="$CARGO_TARGET_OUTPUT_DIR/ferry-ssh-worker-binaries"
+  WORKER_BINARIES_DIR="$CARGO_TARGET_OUTPUT_DIR/ferry-remote-binaries"
   if [[ "$BUILD" == "true" ]]; then
     rm -rf "$WORKER_BINARIES_DIR"
-    "$WORKSPACE_ROOT_DIR/script/build_ferry_ssh_worker_binaries" "$WORKER_BINARIES_DIR"
+    "$WORKSPACE_ROOT_DIR/script/build_ferry_remote_binaries" "$WORKER_BINARIES_DIR"
   fi
-  if [[ -n "${FERRY_SSH_WORKER_EXTRA_BINARIES:-}" ]]; then
-    cp -R "$FERRY_SSH_WORKER_EXTRA_BINARIES"/. "$WORKER_BINARIES_DIR"/
+  if [[ -n "${FERRY_REMOTE_EXTRA_BINARIES:-}" ]]; then
+    cp -R "$FERRY_REMOTE_EXTRA_BINARIES"/. "$WORKER_BINARIES_DIR"/
   fi
   case "$(uname -m)" in
     aarch64|arm64) WORKER_PLATFORM="linux-aarch64" ;;
     *) WORKER_PLATFORM="linux-x86_64" ;;
   esac
-  WORKER_PATH="$WORKER_BINARIES_DIR/$WORKER_PLATFORM/ferry-ssh-worker"
+  WORKER_PATH="$WORKER_BINARIES_DIR/$WORKER_PLATFORM/ferry-remote"
   if [[ ! -f "$WORKER_PATH" ]]; then
-    echo "Missing $WORKER_PATH; build it with script/build_ferry_ssh_worker_binaries $WORKER_BINARIES_DIR"
+    echo "Missing $WORKER_PATH; build it with script/build_ferry_remote_binaries $WORKER_BINARIES_DIR"
     exit 1
   fi
 fi

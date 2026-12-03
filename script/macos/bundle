@@ -627,39 +627,39 @@ EOF
   # Make the script executable
   chmod +x "$CLI_SCRIPT_PATH"
 
-  # Ferry ships ferry-ssh-worker (persistent remote shells) next to its binary, where
+  # Ferry ships ferry-remote (persistent remote shells) next to its binary, where
   # other machines' workers look for it, with a CLI wrapper beside `ferry`.
   if [[ $RELEASE_CHANNEL = "oss" ]]; then
-    echo "Building ferry-ssh-worker..."
-    WORKER_BINARIES_DIR="$BUNDLE_DIR/../../ferry-ssh-worker-binaries"
+    echo "Building ferry-remote..."
+    WORKER_BINARIES_DIR="$BUNDLE_DIR/../../ferry-remote-binaries"
     if [[ $BUILD_BINARY == true ]]; then
       rm -rf "$WORKER_BINARIES_DIR"
-      "$WORKSPACE_ROOT_DIR/script/build_ferry_ssh_worker_binaries" "$WORKER_BINARIES_DIR"
+      "$WORKSPACE_ROOT_DIR/script/build_ferry_remote_binaries" "$WORKER_BINARIES_DIR"
     fi
-    # Workers built elsewhere, such as Windows': $FERRY_SSH_WORKER_EXTRA_BINARIES/<platform>/.
-    if [[ -n "${FERRY_SSH_WORKER_EXTRA_BINARIES:-}" ]]; then
-      cp -R "$FERRY_SSH_WORKER_EXTRA_BINARIES"/. "$WORKER_BINARIES_DIR"/
+    # Workers built elsewhere, such as Windows': $FERRY_REMOTE_EXTRA_BINARIES/<platform>/.
+    if [[ -n "${FERRY_REMOTE_EXTRA_BINARIES:-}" ]]; then
+      cp -R "$FERRY_REMOTE_EXTRA_BINARIES"/. "$WORKER_BINARIES_DIR"/
     fi
     case "$DEFAULT_TARGET" in
       x86_64-*) WORKER_PLATFORM="darwin-x86_64" ;;
       *) WORKER_PLATFORM="darwin-arm64" ;;
     esac
-    cp "$WORKER_BINARIES_DIR/$WORKER_PLATFORM/ferry-ssh-worker" "$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/MacOS/ferry-ssh-worker"
+    cp "$WORKER_BINARIES_DIR/$WORKER_PLATFORM/ferry-remote" "$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/MacOS/ferry-remote"
     # The workers for other platforms, which Ferry installs on remote hosts.
-    # (Windows' is ferry-ssh-worker.exe.)
-    for worker in "$WORKER_BINARIES_DIR"/*/ferry-ssh-worker "$WORKER_BINARIES_DIR"/*/ferry-ssh-worker.exe; do
+    # (Windows' is ferry-remote.exe.)
+    for worker in "$WORKER_BINARIES_DIR"/*/ferry-remote "$WORKER_BINARIES_DIR"/*/ferry-remote.exe; do
       [[ -f "$worker" ]] || continue
       platform="$(basename "$(dirname "$worker")")"
       [[ "$platform" == "$WORKER_PLATFORM" ]] && continue
-      install -d "$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/Resources/ferry-ssh-worker-binaries/$platform"
-      install -m 755 "$worker" "$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/Resources/ferry-ssh-worker-binaries/$platform/$(basename "$worker")"
+      install -d "$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/Resources/ferry-remote-binaries/$platform"
+      install -m 755 "$worker" "$BUNDLE_DIR/$WARP_APP_NAME.app/Contents/Resources/ferry-remote-binaries/$platform/$(basename "$worker")"
     done
-    cat > "$BUNDLED_RESOURCES_DIR/bin/ferry-ssh-worker" << 'EOF'
+    cat > "$BUNDLED_RESOURCES_DIR/bin/ferry-remote" << 'EOF'
 #!/bin/bash
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec "$script_dir/../../MacOS/ferry-ssh-worker" "$@"
+exec "$script_dir/../../MacOS/ferry-remote" "$@"
 EOF
-    chmod +x "$BUNDLED_RESOURCES_DIR/bin/ferry-ssh-worker"
+    chmod +x "$BUNDLED_RESOURCES_DIR/bin/ferry-remote"
   fi
 
   if [[ ",$FEATURES," =~ ",warp_control_cli," ]]; then

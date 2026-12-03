@@ -345,7 +345,7 @@ pub enum ModelEvent {
         title: Option<String>,
         body: String,
     },
-    /// The state of a ferry-ssh-worker client's link to its remote host: up, down, or `None`
+    /// The state of a ferry-remote client's link to its remote host: up, down, or `None`
     /// once the client is done.
     RemoteLinkState {
         is_up: Option<bool>,

@@ -5,7 +5,7 @@
 //! can be changed from the host, and only as root. So when UDP did not get through to a host,
 //! the client remembers it, and the next time it connects there it offers to check the host's
 //! firewall and let the ports through, which takes the user's `sudo` password there. The user
-//! can also do that any time with `ferry-ssh-worker open-udp DESTINATION`.
+//! can also do that any time with `ferry-remote open-udp DESTINATION`.
 
 use std::fs;
 use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
@@ -117,7 +117,7 @@ fn posix_script(worker: Option<&str>) -> String {
         r#"r() {{ echo "{RESULT} $*"; exit 0; }}
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "^Status: active"; then
   if ufw status | grep -q "^{first}:{last}/udp .*ALLOW"; then r already ufw; fi
-  ufw allow {first}:{last}/udp comment ferry-ssh-worker >/dev/null && r opened ufw
+  ufw allow {first}:{last}/udp comment ferry-remote >/dev/null && r opened ufw
   exit 1
 fi
 if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
@@ -167,10 +167,10 @@ fn windows_script() -> String {
         r#"$ErrorActionPreference = 'Stop'
 function Report-Result($what) {{ "{RESULT} $what"; exit 0 }}
 if (-not (Get-NetFirewallProfile | Where-Object {{ $_.Enabled }})) {{ Report-Result 'none' }}
-if (Get-NetFirewallRule -Name 'ferry-ssh-worker-udp' -ErrorAction SilentlyContinue) {{ Report-Result 'already windows' }}
+if (Get-NetFirewallRule -Name 'ferry-remote-udp' -ErrorAction SilentlyContinue) {{ Report-Result 'already windows' }}
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {{ Report-Result 'needs-admin' }}
-New-NetFirewallRule -Name 'ferry-ssh-worker-udp' -DisplayName 'ferry-ssh-worker UDP' -Direction Inbound -Protocol UDP -LocalPort {first}-{last} -Action Allow | Out-Null
+New-NetFirewallRule -Name 'ferry-remote-udp' -DisplayName 'ferry-remote UDP' -Direction Inbound -Protocol UDP -LocalPort {first}-{last} -Action Allow | Out-Null
 Report-Result 'opened windows'
 "#
     )
@@ -285,7 +285,7 @@ impl Relay {
 pub fn open_udp_command(target: &SshTarget) -> String {
     let program = std::env::current_exe()
         .map(|exe| exe.display().to_string())
-        .unwrap_or_else(|_| "ferry-ssh-worker".to_owned());
+        .unwrap_or_else(|_| "ferry-remote".to_owned());
     let mut words = vec![program, "open-udp".to_owned()];
     words.extend(target.options.iter().cloned());
     words.push(target.destination.clone());
@@ -309,7 +309,7 @@ pub fn open_udp_command(target: &SshTarget) -> String {
 
 /// Where the client keeps the hosts UDP did not get through to.
 fn hosts_file() -> Result<PathBuf> {
-    Ok(home_dir()?.join(".ferry-ssh-worker").join("udp-blocked"))
+    Ok(home_dir()?.join(".ferry-remote").join("udp-blocked"))
 }
 
 /// What a host is known by here: what `ssh` was given to reach it.
@@ -406,7 +406,7 @@ pub fn offer_to_open(target: &SshTarget) {
     let mut stderr = io::stderr();
     let _ = write!(
         stderr,
-        "[ferry-ssh-worker] {} [y/N] ",
+        "[ferry-remote] {} [y/N] ",
         text(
             &format!("UDP did not get through to this host last time, so the session ran over SSH, which lags more on a weak network. Check the host's firewall and let UDP {first}-{last} through? It may ask for your password there."),
             &format!("上次连接这台主机时 UDP 不通，会话改走了 SSH，弱网下会更卡。要检查远程主机的防火墙并放行 UDP {first}-{last} 吗？可能需要输入远程主机上的 sudo 密码。"),
@@ -419,7 +419,7 @@ pub fn offer_to_open(target: &SshTarget) {
     }
     if !matches!(answer.trim(), "y" | "Y" | "yes" | "Yes" | "是") {
         eprintln!(
-            "[ferry-ssh-worker] {}",
+            "[ferry-remote] {}",
             text(
                 &format!(
                     "Not asking again. To do it later: {}",
@@ -434,8 +434,8 @@ pub fn offer_to_open(target: &SshTarget) {
         return;
     }
     match open_udp(target) {
-        Ok(outcome) => eprintln!("[ferry-ssh-worker] {}", outcome.describe()),
-        Err(error) => eprintln!("[ferry-ssh-worker] {error:#}"),
+        Ok(outcome) => eprintln!("[ferry-remote] {}", outcome.describe()),
+        Err(error) => eprintln!("[ferry-remote] {error:#}"),
     }
 }
 

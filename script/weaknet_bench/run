@@ -1,11 +1,11 @@
 #!/bin/bash
-# Runs the weak-network benchmark (ferry-ssh-worker against mosh) and writes a report.
+# Runs the weak-network benchmark (ferry-remote against mosh) and writes a report.
 #
 #   script/weaknet_bench/run [--plan reduced|smoke|retry|rerun-p4-f] [OUT_DIR]
 #
 # Needs: mosh, sshd, iproute2 (ip, tc) and unprivileged user namespaces; no root.
 # WEAKNET_PYTHON: a Python with pyte, numpy and scipy (default: python3).
-# WEAKNET_WORKER: the ferry-ssh-worker binary (default: target/release/ferry-ssh-worker).
+# WEAKNET_WORKER: the ferry-remote binary (default: target/release/ferry-remote).
 # WEAKNET_WORK:   scratch directory for keys and per-job homes (default: /tmp).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -14,7 +14,7 @@ plan=reduced
 if [[ "${1:-}" == --plan ]]; then plan="$2"; shift 2; fi
 out="${1:-$repo/.tmp/weaknet-bench/$(date +%Y%m%d-%H%M%S)-$plan}"
 python="${WEAKNET_PYTHON:-python3}"
-worker="${WEAKNET_WORKER:-$repo/target/release/ferry-ssh-worker}"
+worker="${WEAKNET_WORKER:-$repo/target/release/ferry-remote}"
 work="${WEAKNET_WORK:-/tmp}/weaknet-bench-$(basename "$out")"
 mkdir -p "$out"
 unshare -rnm "$python" "$here/bench.py" orchestrate --plan "$plan" --out "$out" --work "$work" \

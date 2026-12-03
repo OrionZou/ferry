@@ -3,14 +3,14 @@ use std::path::Path;
 use super::*;
 
 const CONFIG: &str = "/home/me/.ferry/ssh_config";
-const WORKER: &str = "/opt/ferry/ferry-ssh-worker";
+const WORKER: &str = "/opt/ferry/ferry-remote";
 
 #[test]
 fn worker_commands_for_an_alias() {
     let target = Target::Alias("mac".into());
     assert_eq!(
         worker_attach_command(Path::new(WORKER), Path::new(CONFIG), &target, "main", None),
-        "/opt/ferry/ferry-ssh-worker -F /home/me/.ferry/ssh_config mac main"
+        "/opt/ferry/ferry-remote -F /home/me/.ferry/ssh_config mac main"
     );
     assert_eq!(
         worker_list_args(Path::new(CONFIG), &target),
@@ -35,13 +35,13 @@ fn worker_command_for_an_address_quotes_what_needs_it() {
     };
     assert_eq!(
         worker_attach_command(
-            Path::new("/Applications/My Ferry.app/Contents/MacOS/ferry-ssh-worker"),
+            Path::new("/Applications/My Ferry.app/Contents/MacOS/ferry-remote"),
             Path::new(CONFIG),
             &target,
             "工作",
             Some(0)
         ),
-        "'/Applications/My Ferry.app/Contents/MacOS/ferry-ssh-worker' --history 0 \
+        "'/Applications/My Ferry.app/Contents/MacOS/ferry-remote' --history 0 \
          -F /home/me/.ferry/ssh_config -p 1111 -l orion 192.168.0.9 '工作'"
     );
 }
@@ -99,19 +99,16 @@ fn ssh_args_for_targets() {
 #[test]
 fn history_command() {
     assert_eq!(
-        remote_history_command("/opt/ferry/ferry-ssh-worker", false),
-        " /opt/ferry/ferry-ssh-worker history --before-attach"
+        remote_history_command("/opt/ferry/ferry-remote", false),
+        " /opt/ferry/ferry-remote history --before-attach"
     );
     assert_eq!(
-        remote_history_command("/Users/me/My Apps/ferry-ssh-worker", false),
-        " '/Users/me/My Apps/ferry-ssh-worker' history --before-attach"
+        remote_history_command("/Users/me/My Apps/ferry-remote", false),
+        " '/Users/me/My Apps/ferry-remote' history --before-attach"
     );
     assert_eq!(
-        remote_history_command(
-            r"C:\Users\O'Neil\.ferry-ssh-worker\bin\ferry-ssh-worker.exe",
-            true
-        ),
-        r" & 'C:\Users\O''Neil\.ferry-ssh-worker\bin\ferry-ssh-worker.exe' history --before-attach"
+        remote_history_command(r"C:\Users\O'Neil\.ferry-remote\bin\ferry-remote.exe", true),
+        r" & 'C:\Users\O''Neil\.ferry-remote\bin\ferry-remote.exe' history --before-attach"
     );
 }
 
@@ -129,7 +126,7 @@ fn powershell_commands_run_quoted_programs_with_the_call_operator() {
     assert_eq!(
         join_quoted(
             &args(&[
-                "C:/Users/me/AppData/Local/Programs/Ferry/ferry-ssh-worker.exe",
+                "C:/Users/me/AppData/Local/Programs/Ferry/ferry-remote.exe",
                 "-F",
                 "C:/Users/me/.ferry/ssh_config",
                 "dev",
@@ -137,19 +134,19 @@ fn powershell_commands_run_quoted_programs_with_the_call_operator() {
             ]),
             Shell::PowerShell
         ),
-        "C:/Users/me/AppData/Local/Programs/Ferry/ferry-ssh-worker.exe -F C:/Users/me/.ferry/ssh_config dev main"
+        "C:/Users/me/AppData/Local/Programs/Ferry/ferry-remote.exe -F C:/Users/me/.ferry/ssh_config dev main"
     );
     assert_eq!(
         join_quoted(
             &args(&[
-                "C:/Users/Jo Lee/Ferry/ferry-ssh-worker.exe",
+                "C:/Users/Jo Lee/Ferry/ferry-remote.exe",
                 "--cwd",
                 "~/it's here",
                 "user@host",
             ]),
             Shell::PowerShell
         ),
-        "& 'C:/Users/Jo Lee/Ferry/ferry-ssh-worker.exe' --cwd '~/it''s here' 'user@host'"
+        "& 'C:/Users/Jo Lee/Ferry/ferry-remote.exe' --cwd '~/it''s here' 'user@host'"
     );
     assert_eq!(
         join_quoted(&args(&["/opt/my apps/worker", "a,b"]), Shell::Posix),

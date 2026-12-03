@@ -781,7 +781,7 @@ enum Indicator {
     Maximized,
     /// We should show a shell indicator for the tab.
     Shell(ShellIndicatorType),
-    /// The focused terminal runs a ferry-ssh-worker session; whether its remote host is
+    /// The focused terminal runs a ferry-remote session; whether its remote host is
     /// reachable.
     RemoteLink(bool),
 }

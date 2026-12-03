@@ -1,5 +1,5 @@
 //! Remote hosts for Ferry's remote hosts panel: the SSH configuration that names them, the
-//! check (through `ferry-ssh-worker`) that tells whether they can be reached and which
+//! check (through `ferry-remote`) that tells whether they can be reached and which
 //! sessions they have, the commands that connect to them, and what a Ferry installation
 //! reports about itself so that the account's other installations can find it.
 

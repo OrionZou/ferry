@@ -29,7 +29,7 @@ fn drops_earlier_history_and_setup_lines() {
     let mut output = Vec::new();
     output.extend_from_slice(b" [ -z $WARP_BOOTSTRAPPED ] && eval 'x'\r\n");
     output.extend_from_slice(b"first\r\n");
-    output.extend_from_slice(b" '/opt/ferry/ferry-ssh-worker' history\r\n");
+    output.extend_from_slice(b" '/opt/ferry/ferry-remote' history\r\n");
     output.extend_from_slice(BEGIN_MARKER);
     output.extend_from_slice(b"first\r\n");
     output.extend_from_slice(END_MARKER);

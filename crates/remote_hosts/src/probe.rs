@@ -1,4 +1,4 @@
-//! Checking a remote host with `ferry-ssh-worker --list --json --batch`: whether `ssh` can log
+//! Checking a remote host with `ferry-remote --list --json --batch`: whether `ssh` can log
 //! in without asking anything, whether the worker is (or can be) there, and which sessions
 //! the host has.
 
@@ -100,7 +100,7 @@ pub enum ProbeFailure {
     Other(String),
 }
 
-/// Interprets how `ferry-ssh-worker --list --json` ended.
+/// Interprets how `ferry-remote --list --json` ended.
 pub fn parse_outcome(
     exit_code: Option<i32>,
     stdout: &str,

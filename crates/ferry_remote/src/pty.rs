@@ -147,7 +147,7 @@ pub fn spawn_login_shell(
         command.env(key, value);
     }
     command
-        .env("FERRY_SSH_WORKER_SESSION", session)
+        .env("FERRY_REMOTE_SESSION", session)
         .stdin(Stdio::from(slave.try_clone()?))
         .stdout(Stdio::from(slave.try_clone()?))
         .stderr(Stdio::from(slave));

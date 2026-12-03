@@ -1,4 +1,4 @@
-//! Reaching the remote host over SSH: finding a compatible `ferry-ssh-worker` there,
+//! Reaching the remote host over SSH: finding a compatible `ferry-remote` there,
 //! installing this one when there is none, and running its proxy.
 
 use std::io::Write as _;
@@ -13,7 +13,7 @@ use crate::protocol::{SessionInfo, PROTOCOL_VERSION};
 use crate::terminal::text;
 
 /// Where the worker installs itself on remote hosts, relative to the home directory.
-pub const INSTALL_DIR: &str = ".ferry-ssh-worker/bin";
+pub const INSTALL_DIR: &str = ".ferry-remote/bin";
 
 /// What `os` is for a Windows host. Unix hosts report `uname -s`.
 pub const WINDOWS: &str = "Windows";
@@ -47,7 +47,7 @@ pub struct RemoteInfo {
     /// What `hostname` says on the host, as shells there report it to the terminal.
     #[serde(default)]
     pub hostname: String,
-    /// A compatible `ferry-ssh-worker` on the host.
+    /// A compatible `ferry-remote` on the host.
     pub worker: Option<String>,
     /// The version of that worker.
     #[serde(default)]
@@ -218,7 +218,7 @@ echo "hostname=$(hostname 2>/dev/null || uname -n)"
 echo "sshconn=$SSH_CONNECTION"
 found=
 foundv=
-for c in "$HOME/{INSTALL_DIR}/ferry-ssh-worker" "$(command -v ferry-ssh-worker 2>/dev/null)" /opt/ferry/ferry-ssh-worker /Applications/Ferry.app/Contents/MacOS/ferry-ssh-worker "$HOME/Applications/Ferry.app/Contents/MacOS/ferry-ssh-worker"; do
+for c in "$HOME/{INSTALL_DIR}/ferry-remote" "$(command -v ferry-remote 2>/dev/null)" /opt/ferry/ferry-remote /Applications/Ferry.app/Contents/MacOS/ferry-remote "$HOME/Applications/Ferry.app/Contents/MacOS/ferry-remote"; do
   if [ -n "$c" ] && [ -x "$c" ]; then
     v=$("$c" protocol-version 2>/dev/null)
     echo "candidate=$v|$c"
@@ -284,10 +284,10 @@ if (-not $shell) {{ $shell = 'cmd.exe' }}
 "sshconn=$env:SSH_CONNECTION"
 $found = $null
 $candidates = @(
-  (Join-Path $env:USERPROFILE '.ferry-ssh-worker\bin\ferry-ssh-worker.exe'),
-  (Get-Command ferry-ssh-worker.exe -CommandType Application | Select-Object -First 1).Source,
-  (Join-Path $env:LOCALAPPDATA 'Programs\Ferry\ferry-ssh-worker.exe'),
-  (Join-Path $env:ProgramFiles 'Ferry\ferry-ssh-worker.exe')
+  (Join-Path $env:USERPROFILE '.ferry-remote\bin\ferry-remote.exe'),
+  (Get-Command ferry-remote.exe -CommandType Application | Select-Object -First 1).Source,
+  (Join-Path $env:LOCALAPPDATA 'Programs\Ferry\ferry-remote.exe'),
+  (Join-Path $env:ProgramFiles 'Ferry\ferry-remote.exe')
 )
 foreach ($c in $candidates) {{
   if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) {{
@@ -326,7 +326,7 @@ pub fn run_to_completion(command: &mut Command) -> std::io::Result<Output> {
         return command.output();
     }
     let path = std::env::temp_dir().join(format!(
-        "ferry-ssh-worker-{}-{}.out",
+        "ferry-remote-{}-{}.out",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -436,8 +436,8 @@ pub(crate) fn parse_probe(stdout: &str) -> Option<RemoteInfo> {
 }
 
 /// Where workers for other platforms are kept, next to this program (or in the macOS app's
-/// resources): `ferry-ssh-worker-binaries/<platform>/ferry-ssh-worker`.
-pub const BINARIES_DIR: &str = "ferry-ssh-worker-binaries";
+/// resources): `ferry-remote-binaries/<platform>/ferry-remote`.
+pub const BINARIES_DIR: &str = "ferry-remote-binaries";
 
 /// The name of a platform in [`BINARIES_DIR`], such as `linux-x86_64`, `darwin-arm64` or
 /// `windows-x86_64`, for what `uname -s` and `uname -m` report (or the Windows check does).
@@ -460,21 +460,21 @@ pub fn platform_key(os: &str, arch: &str) -> Option<String> {
 /// The worker's file name on a host reporting `os`.
 pub fn binary_name(os: &str) -> &'static str {
     if os == WINDOWS {
-        "ferry-ssh-worker.exe"
+        "ferry-remote.exe"
     } else {
-        "ferry-ssh-worker"
+        "ferry-remote"
     }
 }
 
 /// A worker that runs on a host reporting `os` and `arch`: this program when the platform
-/// matches, else one from [`BINARIES_DIR`] (or `$FERRY_SSH_WORKER_BINARIES`).
+/// matches, else one from [`BINARIES_DIR`] (or `$FERRY_REMOTE_BINARIES`).
 pub fn local_binary_for(os: &str, arch: &str) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     if platform_matches(os, arch) {
         return Some(exe);
     }
     let dir = exe.parent()?;
-    let mut roots: Vec<PathBuf> = std::env::var_os("FERRY_SSH_WORKER_BINARIES")
+    let mut roots: Vec<PathBuf> = std::env::var_os("FERRY_REMOTE_BINARIES")
         .map(PathBuf::from)
         .into_iter()
         .collect();
@@ -522,8 +522,8 @@ pub fn ensure_worker(target: &SshTarget, info: &RemoteInfo, batch: bool) -> Resu
         bail!(
             "{} ({} {}).",
             text(
-                "There is no compatible ferry-ssh-worker on the remote host, and none for its platform is at hand here. Install Ferry or ferry-ssh-worker on it",
-                "远程主机上没有兼容的 ferry-ssh-worker，本机也没有适合它平台的版本。请先在远程主机上安装 Ferry 或 ferry-ssh-worker",
+                "There is no compatible ferry-remote on the remote host, and none for its platform is at hand here. Install Ferry or ferry-remote on it",
+                "远程主机上没有兼容的 ferry-remote，本机也没有适合它平台的版本。请先在远程主机上安装 Ferry 或 ferry-remote",
             ),
             info.os,
             info.arch
@@ -534,14 +534,14 @@ pub fn ensure_worker(target: &SshTarget, info: &RemoteInfo, batch: bool) -> Resu
 
 fn install(target: &SshTarget, info: &RemoteInfo, batch: bool) -> Result<String> {
     let exe = local_binary_for(&info.os, &info.arch)
-        .context("no ferry-ssh-worker for the remote host's platform")?;
+        .context("no ferry-remote for the remote host's platform")?;
     let binary =
         std::fs::read(&exe).with_context(|| format!("could not read {}", exe.display()))?;
     let command = if info.is_windows() {
         powershell_command(WINDOWS_INSTALL_SCRIPT)
     } else {
         single_quoted(&format!(
-            r#"set -e; d="$HOME/{INSTALL_DIR}"; mkdir -p "$d"; chmod 700 "$HOME/.ferry-ssh-worker"; t="$d/.upload.$$"; cat > "$t"; chmod 755 "$t"; mv -f "$t" "$d/ferry-ssh-worker""#
+            r#"set -e; d="$HOME/{INSTALL_DIR}"; mkdir -p "$d"; chmod 700 "$HOME/.ferry-remote"; t="$d/.upload.$$"; cat > "$t"; chmod 755 "$t"; mv -f "$t" "$d/ferry-remote""#
         ))
     };
     let mut options = vec!["-T"];
@@ -560,22 +560,22 @@ fn install(target: &SshTarget, info: &RemoteInfo, batch: bool) -> Result<String>
         .take()
         .expect("stdin is piped")
         .write_all(&upload_data(info, binary))
-        .context("could not upload ferry-ssh-worker")?;
+        .context("could not upload ferry-remote")?;
     let output = child.wait_with_output()?;
     if !output.status.success() {
         bail!(
-            "could not install ferry-ssh-worker on the remote host: {}",
+            "could not install ferry-remote on the remote host: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         );
     }
     if info.is_windows() {
         return Ok(format!(
-            r"{}\{}\ferry-ssh-worker.exe",
+            r"{}\{}\ferry-remote.exe",
             info.home,
             INSTALL_DIR.replace('/', r"\")
         ));
     }
-    Ok(format!("{}/{INSTALL_DIR}/ferry-ssh-worker", info.home))
+    Ok(format!("{}/{INSTALL_DIR}/ferry-remote", info.home))
 }
 
 /// What to send to the install command: the binary itself, or for Windows hosts the binary
@@ -597,12 +597,12 @@ fn upload_data(info: &RemoteInfo, binary: Vec<u8>) -> Vec<u8> {
 /// cannot be overwritten there, but it can be renamed, so an older one is moved aside first
 /// and removed once it no longer runs.
 const WINDOWS_INSTALL_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
-$dir = Join-Path $env:USERPROFILE '.ferry-ssh-worker\bin'
+$dir = Join-Path $env:USERPROFILE '.ferry-remote\bin'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $upload = Join-Path $dir ".upload.$PID"
 $bytes = [Convert]::FromBase64String((($input | ForEach-Object { $_ }) -join ''))
 [System.IO.File]::WriteAllBytes($upload, $bytes)
-$worker = Join-Path $dir 'ferry-ssh-worker.exe'
+$worker = Join-Path $dir 'ferry-remote.exe'
 if (Test-Path -LiteralPath $worker) {
   Move-Item -LiteralPath $worker -Destination "$worker.$PID.old" -Force
 }

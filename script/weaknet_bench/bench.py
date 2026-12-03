@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Weak-network benchmark: ferry-ssh-worker against mosh.
+"""Weak-network benchmark: ferry-remote against mosh.
 
 Run it through ./run, which puts it in a rootless user + network namespace. Every job gets its
 own pair of network namespaces (client, server) joined by a veth pair shaped with tc netem, its
@@ -140,13 +140,13 @@ def start_sshd(link, job_dir, work):
     home = job_dir / "home"
     (home / ".ssh").mkdir(parents=True)
     shutil.copy(work / "clientkey.pub", home / ".ssh" / "authorized_keys")
-    worker_dir = home / ".ferry-ssh-worker" / "bin"
+    worker_dir = home / ".ferry-remote" / "bin"
     worker_dir.mkdir(parents=True)
     if os.environ.get("WEAKNET_TRACE"):
-        run_dir = home / ".ferry-ssh-worker" / "run-v3"
+        run_dir = home / ".ferry-remote" / "run-v3"
         run_dir.mkdir(parents=True)
         (run_dir / "trace").touch()
-    shutil.copy(work / "ferry-ssh-worker", worker_dir / "ferry-ssh-worker")
+    shutil.copy(work / "ferry-remote", worker_dir / "ferry-remote")
     config = job_dir / "sshd_config"
     config.write_text(
         f"Port {SSH_PORT}\nListenAddress {SERVER_IP}\nHostKey {work}/hostkey\n"
@@ -214,8 +214,8 @@ class Term:
         }
         Path(env["HOME"]).mkdir(exist_ok=True)
         if os.environ.get("WEAKNET_TRACE"):
-            # ferry-ssh-worker's packet traces, client and daemon (see its trace module).
-            env["FERRY_SSH_WORKER_TRACE"] = str(job_dir / f"client-trace-{time.monotonic_ns()}.log")
+            # ferry-remote's packet traces, client and daemon (see its trace module).
+            env["FERRY_REMOTE_TRACE"] = str(job_dir / f"client-trace-{time.monotonic_ns()}.log")
 
         def make_controlling():
             fcntl.ioctl(0, termios.TIOCSCTTY, 0)
@@ -339,7 +339,7 @@ class Job:
             if session is None:
                 self.sessions += 1
                 session = f"s{self.sessions}"
-            return [str(self.work / "ferry-ssh-worker"), "--ssh", str(self.ssh), target, session]
+            return [str(self.work / "ferry-remote"), "--ssh", str(self.ssh), target, session]
         predict = "never" if self.group == "M0" else "adaptive"
         return ["mosh", "--experimental-remote-ip=local", f"--ssh={self.ssh}",
                 f"--predict={predict}", target]
@@ -396,7 +396,7 @@ class Job:
             def is_confirmed():
                 return term.row(5).startswith(f"N={k + 1:06d}")
 
-            # A client notice (such as ferry-ssh-worker's "connection lost") can move the
+            # A client notice (such as ferry-remote's "connection lost") can move the
             # echo off the expected cell; it was still shown once the server confirmed it.
             shown = term.wait_for(
                 lambda: term.screen.buffer[3][col].data == key or is_confirmed(), STALL_LIMIT)
@@ -499,7 +499,7 @@ class Job:
         for _ in range(n):
             term = self.connect()
             self.start_probe(term, "flood", ready=None)
-            # ferry-ssh-worker passes every byte on: rendering them all would slow the reader
+            # ferry-remote passes every byte on: rendering them all would slow the reader
             # down, so look for the markers in the raw output instead.
             term.render = render
             if render:
@@ -679,7 +679,7 @@ def plan_retry():
 
 
 def plan_rerun_p4_f():
-    """ferry-ssh-worker's P4 jobs of the reduced plan that an earlier harness cut short."""
+    """ferry-remote's P4 jobs of the reduced plan that an earlier harness cut short."""
     return [[{"profile": "P4", "group": "F", "test": "T1", "n": 150},
              {"profile": "P4", "group": "F", "test": "T2", "n": 150},
              {"profile": "P4", "group": "F", "test": "T8", "n": 3}]]
@@ -702,12 +702,12 @@ def orchestrate(args):
     for name in ["hostkey", "clientkey"]:
         if not (work / name).exists():
             run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(work / name)])
-    shutil.copy(args.worker, work / "ferry-ssh-worker")
+    shutil.copy(args.worker, work / "ferry-remote")
     shutil.copy(HERE / "probe.py", work / "probe.py")
 
     versions = {
         "mosh": run(["mosh", "--version"]).stdout.splitlines()[0],
-        "ferry-ssh-worker": run([str(work / "ferry-ssh-worker"), "--version"]).stdout.strip(),
+        "ferry-remote": run([str(work / "ferry-remote"), "--version"]).stdout.strip(),
         "kernel": os.uname().release,
         "tcp_congestion": Path("/proc/sys/net/ipv4/tcp_congestion_control").read_text().strip(),
         "commit": args.commit,

@@ -114,14 +114,14 @@ pub enum Event {
         title: Option<String>,
         body: String,
     },
-    /// The state of a ferry-ssh-worker client's link to its remote host: up, down, or `None`
+    /// The state of a ferry-remote client's link to its remote host: up, down, or `None`
     /// once the client is done.
     RemoteLinkState {
         is_up: Option<bool>,
         /// The name of the client's session, when it reports one.
         session: Option<String>,
     },
-    /// A ferry-ssh-worker session's shell came with the shell integration loaded; Ferry takes
+    /// A ferry-remote session's shell came with the shell integration loaded; Ferry takes
     /// it over instead of setting it up. `attaching_block` ran the command that attached.
     AdoptedIntegratedShell {
         attaching_block: BlockId,

@@ -1,4 +1,4 @@
-//! Command line of `ferry-ssh-worker`. Run `ferry-ssh-worker --help` for usage.
+//! Command line of `ferry-remote`. Run `ferry-remote --help` for usage.
 
 #![allow(clippy::disallowed_types)]
 
@@ -6,7 +6,7 @@ fn main() {
     std::process::exit(match cli::run(std::env::args().skip(1).collect()) {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("ferry-ssh-worker: {error:#}");
+            eprintln!("ferry-remote: {error:#}");
             255
         }
     });
@@ -16,28 +16,28 @@ mod cli {
     use std::io::Write as _;
 
     use anyhow::{bail, Context as _, Result};
-    use ferry_ssh_worker::client::{self, AttachOptions};
-    use ferry_ssh_worker::protocol::{
+    use ferry_remote::client::{self, AttachOptions};
+    use ferry_remote::protocol::{
         write_frame, ClientMessage, Hello, Request, ServerMessage, SessionInfo, PROTOCOL_VERSION,
     };
-    use ferry_ssh_worker::remote::{self, SshTarget};
-    use ferry_ssh_worker::terminal::text;
-    use ferry_ssh_worker::{clipboard, daemon, firewall, history, proxy};
+    use ferry_remote::remote::{self, SshTarget};
+    use ferry_remote::terminal::text;
+    use ferry_remote::{clipboard, daemon, firewall, history, proxy};
 
     const USAGE: &str = "\
 Usage:
-  ferry-ssh-worker [options] DESTINATION SESSION   attach to SESSION, creating it if needed
-  ferry-ssh-worker --list [--json] [--install] [options] DESTINATION
-  ferry-ssh-worker install [options] DESTINATION
-  ferry-ssh-worker open-udp [options] DESTINATION   let UDP 60001-61000 through the host's
+  ferry-remote [options] DESTINATION SESSION   attach to SESSION, creating it if needed
+  ferry-remote --list [--json] [--install] [options] DESTINATION
+  ferry-remote install [options] DESTINATION
+  ferry-remote open-udp [options] DESTINATION   let UDP 60001-61000 through the host's
                                                    firewall (asks for sudo there)
-  ferry-ssh-worker --kill SESSION [options] DESTINATION   end a running session
+  ferry-remote --kill SESSION [options] DESTINATION   end a running session
 
 On the remote host:
-  ferry-ssh-worker list [--json]                   sessions on this host
-  ferry-ssh-worker kill SESSION                    end a running session
-  ferry-ssh-worker clipboard [--latest | --dir]    files pasted into this host's sessions
-  ferry-ssh-worker history [--session NAME] [--max-bytes N] [--before-attach]
+  ferry-remote list [--json]                   sessions on this host
+  ferry-remote kill SESSION                    end a running session
+  ferry-remote clipboard [--latest | --dir]    files pasted into this host's sessions
+  ferry-remote history [--session NAME] [--max-bytes N] [--before-attach]
                                                    a session's output so far (or only from
                                                    before it was last attached)
 
@@ -96,7 +96,7 @@ Options:
                 Ok(0)
             }
             Some("--version" | "-V") => {
-                println!("ferry-ssh-worker {}", env!("CARGO_PKG_VERSION"));
+                println!("ferry-remote {}", env!("CARGO_PKG_VERSION"));
                 Ok(0)
             }
             Some("--help" | "-h") | None => {
@@ -137,7 +137,7 @@ Options:
                     let target = parsed.target()?;
                     let info = remote::probe(&target, parsed.batch)?;
                     let worker = info.worker.clone().context(
-                        "ferry-ssh-worker is not installed on this host, so it has no sessions",
+                        "ferry-remote is not installed on this host, so it has no sessions",
                     )?;
                     let mut options = vec!["-T"];
                     if parsed.batch {
@@ -204,7 +204,7 @@ Options:
 
     fn parse(args: &[String]) -> Result<Parsed> {
         let mut parsed = Parsed {
-            udp: std::env::var_os("FERRY_SSH_WORKER_NO_UDP").is_none(),
+            udp: std::env::var_os("FERRY_REMOTE_NO_UDP").is_none(),
             ..Parsed::default()
         };
         let mut args = args.iter();
@@ -265,7 +265,7 @@ Options:
         }
         if info.worker.is_none() {
             println!(
-                "ferry-ssh-worker is not installed on this host{}.",
+                "ferry-remote is not installed on this host{}.",
                 if info.can_install {
                     "; it will be installed on first attach"
                 } else {
@@ -298,7 +298,7 @@ Options:
         Ok(())
     }
 
-    /// `ferry-ssh-worker list [--json]` on the remote host: the daemon's sessions, as a table
+    /// `ferry-remote list [--json]` on the remote host: the daemon's sessions, as a table
     /// in a terminal and as JSON otherwise (or with `--json`).
     fn list_local(json: bool) -> Result<i32> {
         let sessions = match proxy::connect_existing()? {
@@ -409,7 +409,7 @@ Options:
         table
     }
 
-    /// `ferry-ssh-worker kill SESSION` on the remote host: ends the session and prints the
+    /// `ferry-remote kill SESSION` on the remote host: ends the session and prints the
     /// session list as JSON.
     fn kill_local(name: &str) -> Result<i32> {
         let mut stream =
@@ -431,17 +431,17 @@ Options:
         }
     }
 
-    /// `ferry-ssh-worker history` inside a session: prints the session's earlier output,
+    /// `ferry-remote history` inside a session: prints the session's earlier output,
     /// marked so that a later history leaves it out.
     fn history_local(session: Option<String>, max_bytes: u64, before_attach: bool) -> Result<i32> {
         let session = session
-            .or_else(|| std::env::var("FERRY_SSH_WORKER_SESSION").ok())
+            .or_else(|| std::env::var("FERRY_REMOTE_SESSION").ok())
             .context(text(
-                "not inside a ferry-ssh-worker session; name one with --session",
-                "当前不在 ferry-ssh-worker 会话里；请用 --session 指定会话",
+                "not inside a ferry-remote session; name one with --session",
+                "当前不在 ferry-remote 会话里；请用 --session 指定会话",
             ))?;
         let mut stream =
-            proxy::connect_existing()?.context("no ferry-ssh-worker daemon is running here")?;
+            proxy::connect_existing()?.context("no ferry-remote daemon is running here")?;
         let hello = ClientMessage::Hello(Hello {
             version: PROTOCOL_VERSION,
             request: Request::History {

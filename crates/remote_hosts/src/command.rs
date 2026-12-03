@@ -69,7 +69,7 @@ pub fn validate_session_name(name: &str) -> Result<&str, SessionNameError> {
     Ok(name)
 }
 
-/// The `ssh` options that select `target`, for `ferry-ssh-worker` (which passes them on).
+/// The `ssh` options that select `target`, for `ferry-remote` (which passes them on).
 fn worker_target_args(config_path: &Path, target: &Target) -> Vec<String> {
     let mut args = vec!["-F".to_owned(), local_path(config_path)];
     match target {
@@ -89,7 +89,7 @@ fn worker_target_args(config_path: &Path, target: &Target) -> Vec<String> {
     args
 }
 
-/// The arguments for `ferry-ssh-worker` that check `target` without asking for anything,
+/// The arguments for `ferry-remote` that check `target` without asking for anything,
 /// installing the worker there if it has none.
 pub fn worker_list_args(config_path: &Path, target: &Target) -> Vec<String> {
     let mut args = vec![
@@ -102,7 +102,7 @@ pub fn worker_list_args(config_path: &Path, target: &Target) -> Vec<String> {
     args
 }
 
-/// The arguments for `ferry-ssh-worker` that end the running session `session` on `target`
+/// The arguments for `ferry-remote` that end the running session `session` on `target`
 /// without asking for anything.
 pub fn worker_kill_args(config_path: &Path, target: &Target, session: &str) -> Vec<String> {
     let mut args = vec![
@@ -115,7 +115,7 @@ pub fn worker_kill_args(config_path: &Path, target: &Target, session: &str) -> V
 }
 
 /// The shell command that attaches to the session `session` on `target` with
-/// `ferry-ssh-worker`, creating it if it does not exist. `session` must have passed
+/// `ferry-remote`, creating it if it does not exist. `session` must have passed
 /// [`validate_session_name`].
 /// With `history_bytes`, that much earlier output is replayed when attaching (the worker's
 /// default otherwise). A session that is started runs the host's `RemoteCommand` from the

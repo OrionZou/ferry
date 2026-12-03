@@ -1,6 +1,6 @@
 //! The remote hosts panel: hosts named in `~/.ferry/ssh_config` (which includes
 //! `~/.ssh/config`) and the account's other Ferry installations, each checked over SSH and
-//! reached with `ferry-ssh-worker`: sessions that keep running when the connection drops,
+//! reached with `ferry-remote`: sessions that keep running when the connection drops,
 //! shown with Ferry's own terminal.
 //!
 //! [`RemoteHosts`] is the app-wide model that knows the hosts and their state and reports this
@@ -84,7 +84,7 @@ enum EntryKind {
 #[derive(Clone, Debug)]
 pub enum HostStatus {
     Checking,
-    /// Logging in over SSH works and `ferry-ssh-worker` is (or can be put) there.
+    /// Logging in over SSH works and `ferry-remote` is (or can be put) there.
     Online {
         target: Target,
         listing: WorkerListing,
@@ -99,14 +99,14 @@ pub enum OfflineReason {
         failure: ProbeFailure,
         target: Option<Target>,
     },
-    /// Logged in, but the host has no compatible `ferry-ssh-worker` and the local one cannot
+    /// Logged in, but the host has no compatible `ferry-remote` and the local one cannot
     /// run there.
     NoWorker { os: String, arch: String },
     /// The device reported that no SSH server runs on it.
     NoSshServer,
     /// None of the device's addresses answered.
     NoReachableAddress,
-    /// `ferry-ssh-worker` could not be started on this machine.
+    /// `ferry-remote` could not be started on this machine.
     NoLocalWorker,
 }
 
@@ -116,7 +116,7 @@ impl HostStatus {
     }
 }
 
-/// How a terminal attaches to a ferry-ssh-worker session of an online host.
+/// How a terminal attaches to a ferry-remote session of an online host.
 pub struct SessionAttach {
     /// The command that attaches, run in a local shell.
     pub command: String,
@@ -649,7 +649,7 @@ async fn check_host(config_path: &Path, kind: EntryKind) -> HostStatus {
     let output = match select(output, Timer::after(PROBE_TIMEOUT)).await {
         Either::Left((Ok(output), _)) => output,
         Either::Left((Err(error), _)) => {
-            log::warn!("Could not run ferry-ssh-worker: {error}");
+            log::warn!("Could not run ferry-remote: {error}");
             return HostStatus::Offline(OfflineReason::NoLocalWorker);
         }
         Either::Right(_) => {
@@ -677,14 +677,14 @@ async fn check_host(config_path: &Path, kind: EntryKind) -> HostStatus {
     }
 }
 
-/// The worker's file name: `ferry-ssh-worker`, with `.exe` on Windows.
+/// The worker's file name: `ferry-remote`, with `.exe` on Windows.
 const WORKER_FILE_NAME: &str = if cfg!(windows) {
-    "ferry-ssh-worker.exe"
+    "ferry-remote.exe"
 } else {
-    "ferry-ssh-worker"
+    "ferry-remote"
 };
 
-/// The `ferry-ssh-worker` that came with this app: next to its binary (also inside the macOS
+/// The `ferry-remote` that came with this app: next to its binary (also inside the macOS
 /// bundle), or else the one on `PATH`.
 pub fn worker_path() -> PathBuf {
     std::env::current_exe()

@@ -315,9 +315,9 @@ impl Entity for WarpifySettings {
 
 impl SingletonEntity for WarpifySettings {}
 
-/// Whether `command` attaches to a remote session with `ferry-ssh-worker`, which opens the
+/// Whether `command` attaches to a remote session with `ferry-remote`, which opens the
 /// remote login shell (rather than listing sessions or installing).
-pub(crate) fn is_ferry_ssh_worker_attach(command: &str) -> bool {
+pub(crate) fn is_ferry_remote_attach(command: &str) -> bool {
     // On Windows the command is for PowerShell: maybe run with `&`, with `.exe`, and with
     // backslashes in paths (which are not escapes there).
     let command = command.trim_start();
@@ -334,7 +334,7 @@ pub(crate) fn is_ferry_ssh_worker_attach(command: &str) -> bool {
         return false;
     };
     let program = program.strip_suffix(".exe").unwrap_or(program);
-    let is_worker = program == "ferry-ssh-worker" || program.ends_with("/ferry-ssh-worker");
+    let is_worker = program == "ferry-remote" || program.ends_with("/ferry-remote");
     is_worker
         && !words.iter().skip(1).any(|word| {
             matches!(
@@ -357,7 +357,7 @@ pub(crate) fn is_ferry_ssh_worker_attach(command: &str) -> bool {
 /// logic.
 impl WarpifySettings {
     fn is_built_in_subshell_match(command: &str) -> bool {
-        if is_ferry_ssh_worker_attach(command) {
+        if is_ferry_remote_attach(command) {
             return true;
         }
         for command_regex in SUBSHELL_COMMAND_REGEXES.iter() {

@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 #
-# Builds ferry-ssh-worker for every platform this machine can build it for, so that Ferry
+# Builds ferry-remote for every platform this machine can build it for, so that Ferry
 # can install it on remote hosts of other platforms. The binaries are written to
-# OUT_DIR/<platform>/ferry-ssh-worker, with <platform> one of linux-x86_64, linux-aarch64,
-# darwin-arm64 and darwin-x86_64 (the names `ferry-ssh-worker` looks for, with
+# OUT_DIR/<platform>/ferry-remote, with <platform> one of linux-x86_64, linux-aarch64,
+# darwin-arm64 and darwin-x86_64 (the names `ferry-remote` looks for, with
 # windows-x86_64 and windows-aarch64).
 #
 # Linux binaries are static (musl), so they run on any distribution, and are linked with
 # the rust-lld that ships with Rust, so no cross toolchain is needed. macOS binaries can
 # only be built on macOS. Needed Rust targets are added with rustup when missing.
 #
-# The Windows worker (windows-x86_64/ferry-ssh-worker.exe) is built on Windows, with the C
+# The Windows worker (windows-x86_64/ferry-remote.exe) is built on Windows, with the C
 # runtime linked in so that it runs on hosts without the Visual C++ runtime:
 #   set RUSTFLAGS=-C target-feature=+crt-static
-#   cargo build -p ferry_ssh_worker --release --target x86_64-pc-windows-msvc
+#   cargo build -p ferry_remote --release --target x86_64-pc-windows-msvc
 # Put it in OUT_DIR/windows-x86_64/ next to the others, so that packages built from OUT_DIR
 # can install the worker on Windows hosts too.
 #
 # Usage:
-#   script/build_ferry_ssh_worker_binaries OUT_DIR
+#   script/build_ferry_remote_binaries OUT_DIR
 
 set -euo pipefail
 
@@ -54,11 +54,11 @@ TARGET_DIR="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import j
 for entry in "${TARGETS[@]}"; do
   target="${entry%%:*}"
   platform="${entry##*:}"
-  echo "Building ferry-ssh-worker for $platform ($target)"
-  cargo build -p ferry_ssh_worker --release --target "$target" --config 'profile.release.strip="symbols"'
+  echo "Building ferry-remote for $platform ($target)"
+  cargo build -p ferry_remote --release --target "$target" --config 'profile.release.strip="symbols"'
   # `install -D` means something else on macOS, so the directory is made separately.
   mkdir -p "$OUT_DIR/$platform"
-  cp "$TARGET_DIR/$target/release/ferry-ssh-worker" "$OUT_DIR/$platform/ferry-ssh-worker"
-  chmod 755 "$OUT_DIR/$platform/ferry-ssh-worker"
+  cp "$TARGET_DIR/$target/release/ferry-remote" "$OUT_DIR/$platform/ferry-remote"
+  chmod 755 "$OUT_DIR/$platform/ferry-remote"
 done
-echo "ferry-ssh-worker binaries are in $OUT_DIR"
+echo "ferry-remote binaries are in $OUT_DIR"

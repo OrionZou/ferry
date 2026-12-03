@@ -286,7 +286,7 @@ pub use crate::terminal::view::rich_content::{
 };
 use crate::terminal::view::ssh_file_upload::FileUploadId;
 use crate::terminal::warpify::render::render_subshell_separator;
-use crate::terminal::warpify::settings::{is_ferry_ssh_worker_attach, WarpifySettings};
+use crate::terminal::warpify::settings::{is_ferry_remote_attach, WarpifySettings};
 use crate::terminal::warpify::SubshellSource;
 use crate::terminal::waterfall_gap_element::WaterfallGapElement;
 use crate::terminal::{
@@ -392,7 +392,7 @@ pub const WAKEUP_THROTTLE_PERIOD: Duration =
 pub const EXECUTE_PENDING_COMMAND_DELAY: Duration = Duration::from_millis(100);
 
 /// How long a restored terminal waits for its remote host to be found online before giving up
-/// on attaching to its ferry-ssh-worker session again; longer than a host check may take.
+/// on attaching to its ferry-remote session again; longer than a host check may take.
 const REMOTE_REATTACH_TIMEOUT: Duration = Duration::from_secs(90);
 
 pub const WARP_PROMPT_HEIGHT_LINES: f32 = 0.9;
@@ -504,7 +504,7 @@ const LIVE_COMMAND_DURATION_REPAINT_INTERVAL: Duration = Duration::from_secs(1);
 /// What the bar at the top of a pane says about a remote session's connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RemoteLinkNotice {
-    /// The connection is lost and ferry-ssh-worker is reconnecting.
+    /// The connection is lost and ferry-remote is reconnecting.
     Lost,
     /// The connection is back; shown for a few seconds.
     Back,
@@ -1700,7 +1700,7 @@ pub struct TerminalView {
     pending_command_queue: VecDeque<String>,
     slow_bootstrap_banner: ViewHandle<Banner<TerminalAction>>,
     is_slow_bootstrap_banner_open: bool,
-    /// The bar at the top of the pane while the connection to a remote ferry-ssh-worker
+    /// The bar at the top of the pane while the connection to a remote ferry-remote
     /// session is lost, and briefly once it is back, instead of lines in its output.
     remote_link_notice: Option<RemoteLinkNotice>,
     /// Counts the notices shown, so that hiding "back" after a while leaves a later one.
@@ -1921,18 +1921,18 @@ pub struct TerminalView {
     /// The title of the terminal view.
     terminal_title: String,
 
-    /// Whether the remote host of a ferry-ssh-worker session running here is reachable;
+    /// Whether the remote host of a ferry-remote session running here is reachable;
     /// `None` when no such session reports its state.
     remote_link_state: Option<bool>,
 
-    /// The name of the ferry-ssh-worker session running here, while it reports its state.
+    /// The name of the ferry-remote session running here, while it reports its state.
     remote_session_name: Option<String>,
 
-    /// The remote host this terminal was opened to attach to a ferry-ssh-worker session of,
+    /// The remote host this terminal was opened to attach to a ferry-remote session of,
     /// by the name the remote hosts list shows it under.
     remote_host: Option<String>,
 
-    /// The ferry-ssh-worker session of [`Self::remote_host`] to attach to again, after the
+    /// The ferry-remote session of [`Self::remote_host`] to attach to again, after the
     /// terminal was restored on startup. It stays saved while the host cannot be reached, so
     /// that the next start tries again.
     pending_remote_reattach: Option<String>,
@@ -1941,7 +1941,7 @@ pub struct TerminalView {
     /// to [`Self::pending_remote_reattach`].
     is_awaiting_remote_host: bool,
 
-    /// The shell of a ferry-ssh-worker session that is set up for Ferry once the worker
+    /// The shell of a ferry-remote session that is set up for Ferry once the worker
     /// reports that it is attached (see [`Self::schedule_auto_warpify`]).
     bootstrap_on_link_up: Option<ShellType>,
 
@@ -2300,7 +2300,7 @@ impl TerminalView {
         });
 
         // Files another installation pasted arrive in the clipboard folder: the attached
-        // ferry-ssh-worker copies them to the host.
+        // ferry-remote copies them to the host.
         ctx.subscribe_to_model(
             &ClipboardSync::handle(ctx),
             |me, _, event, ctx| match event {
@@ -4096,9 +4096,9 @@ impl TerminalView {
             });
         }
 
-        // A remote session opened with ferry-ssh-worker is set up for blocks on its own: the
+        // A remote session opened with ferry-remote is set up for blocks on its own: the
         // success block and its advice to set that up in the rc file do not apply.
-        if is_ferry_ssh_worker_attach(&spawning_command) {
+        if is_ferry_remote_attach(&spawning_command) {
             self.clear_ssh_blocks(ctx);
             let active_session_id = self.active_block_session_id();
             self.warpify_state.on_warpify_start(active_session_id);
@@ -5234,8 +5234,8 @@ impl TerminalView {
                     } else if let Some(shell_type) = self.pending_auto_bootstrap_shell_type.take() {
                         // If there is a subshell we're waiting to bootstrap until we receive
                         // the preexec hook, now we can bootstrap it.
-                        if is_ferry_ssh_worker_attach(warpify_command) {
-                            // ferry-ssh-worker may take longer than the delay to reach the
+                        if is_ferry_remote_attach(warpify_command) {
+                            // ferry-remote may take longer than the delay to reach the
                             // host. Until it is attached, the setup would go to the local
                             // terminal in line mode, which echoes it and cuts long lines
                             // (at 1024 bytes on macOS). It says when it is attached.
@@ -5243,7 +5243,7 @@ impl TerminalView {
                         } else {
                             self.schedule_auto_warpify(shell_type, ctx);
                         }
-                    } else if is_ferry_ssh_worker_attach(warpify_command) {
+                    } else if is_ferry_remote_attach(warpify_command) {
                         // A remote session attached without being set up is meant to stay a
                         // plain terminal: a program runs in it, which the setup would be typed
                         // into, or its shell is PowerShell. Offering to set it up anyway would
@@ -6531,7 +6531,7 @@ impl TerminalView {
         }
     }
 
-    /// Pastes the clipboard's images or copied files into a remote ferry-ssh-worker session as
+    /// Pastes the clipboard's images or copied files into a remote ferry-remote session as
     /// their paths on the host (see [`remote_clipboard`]): the attached worker copies them there
     /// first. `in_input` is for a paste into the input box, where the shell expands `~`. Returns
     /// whether the paste was handled; otherwise the clipboard pastes as usual.
@@ -6577,7 +6577,7 @@ impl TerminalView {
     }
 
     /// Shows the bar for a remote session's connection going down or coming back: `before` and
-    /// `after` are the link states reported by ferry-ssh-worker (`None` when it is done).
+    /// `after` are the link states reported by ferry-remote (`None` when it is done).
     fn update_remote_link_notice(
         &mut self,
         before: Option<bool>,
@@ -11509,7 +11509,7 @@ impl TerminalView {
         format!("remote_bar_menu_button_{}", self.view_id)
     }
 
-    /// The bar shown over a remote ferry-ssh-worker session for as long as it is attached: it
+    /// The bar shown over a remote ferry-remote session for as long as it is attached: it
     /// says whether the connection is up (green) or lost and being restored (red), and has the
     /// buttons to share the session and to open the pane's menu.
     fn render_remote_bar(
@@ -13192,24 +13192,24 @@ impl TerminalView {
         self.shell_indicator_type
     }
 
-    /// Whether the remote host of a ferry-ssh-worker session running here is reachable;
+    /// Whether the remote host of a ferry-remote session running here is reachable;
     /// `None` when no such session reports its state.
     pub fn remote_link_state(&self) -> Option<bool> {
         self.remote_link_state
     }
 
-    /// The name of the ferry-ssh-worker session running here, while it reports its state.
+    /// The name of the ferry-remote session running here, while it reports its state.
     pub fn remote_session_name(&self) -> Option<&str> {
         self.remote_session_name.as_deref()
     }
 
-    /// Records that this terminal attaches to a ferry-ssh-worker session of the remote host
+    /// Records that this terminal attaches to a ferry-remote session of the remote host
     /// `host`, so that it attaches to it again when restored.
     pub fn set_remote_host(&mut self, host: String) {
         self.remote_host = Some(host);
     }
 
-    /// The ferry-ssh-worker session to attach to again when this terminal is restored: the one
+    /// The ferry-remote session to attach to again when this terminal is restored: the one
     /// attached now, or the one still waiting to be attached to again.
     pub fn remote_session_snapshot(&self) -> Option<RemoteSessionSnapshot> {
         let host = self.remote_host.clone()?;
@@ -13220,7 +13220,7 @@ impl TerminalView {
         Some(RemoteSessionSnapshot { host, session })
     }
 
-    /// Attaches this restored terminal again to the ferry-ssh-worker session `session` of the
+    /// Attaches this restored terminal again to the ferry-remote session `session` of the
     /// remote host `host` once the host is found online. The terminal keeps its local shell
     /// when the host is offline or is not found online in time (trying again on the next
     /// start), when the host no longer has the session, and when the terminal is in use.

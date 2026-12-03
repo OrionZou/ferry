@@ -24,7 +24,7 @@ pub(crate) fn host_group_color(host: &str) -> warp_core::ui::theme::AnsiColorIde
 
 // TODO(johnturcoo) move tab grouping helpers here from workspace/view.rs.
 impl Workspace {
-    /// Shows the tab already attached to the ferry-ssh-worker session `session` of the remote
+    /// Shows the tab already attached to the ferry-remote session `session` of the remote
     /// host `host`, focusing the pane attached to it. Returns whether there was one. A tab is
     /// attached while its worker runs and reports the session; it is the host's when it is in
     /// the host's tab group (or, without tab groups, any tab).

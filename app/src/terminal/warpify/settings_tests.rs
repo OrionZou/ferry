@@ -172,25 +172,25 @@ fn test_wsl_subshell_detection_fail() {
 }
 
 #[test]
-fn ferry_ssh_worker_attach_opens_a_subshell() {
+fn ferry_remote_attach_opens_a_subshell() {
     for command in [
-        "ferry-ssh-worker mac work",
-        "/opt/ferry/ferry-ssh-worker -F /home/me/.ferry/ssh_config -p 1111 -l me 10.0.0.2 work",
-        "'/Applications/My Ferry.app/Contents/MacOS/ferry-ssh-worker' mac '工作'",
+        "ferry-remote mac work",
+        "/opt/ferry/ferry-remote -F /home/me/.ferry/ssh_config -p 1111 -l me 10.0.0.2 work",
+        "'/Applications/My Ferry.app/Contents/MacOS/ferry-remote' mac '工作'",
         // As written for PowerShell on Windows.
-        "C:/Users/me/AppData/Local/Programs/Ferry/ferry-ssh-worker.exe -F C:/Users/me/.ferry/ssh_config dev work",
-        "& 'C:/Users/Jo Lee/Ferry/ferry-ssh-worker.exe' --cwd '~/it''s here' dev work",
+        "C:/Users/me/AppData/Local/Programs/Ferry/ferry-remote.exe -F C:/Users/me/.ferry/ssh_config dev work",
+        "& 'C:/Users/Jo Lee/Ferry/ferry-remote.exe' --cwd '~/it''s here' dev work",
     ] {
-        assert!(super::is_ferry_ssh_worker_attach(command), "{command}");
+        assert!(super::is_ferry_remote_attach(command), "{command}");
     }
     for command in [
-        "ferry-ssh-worker --list mac",
-        "ferry-ssh-worker install mac",
-        "ferry-ssh-worker --help",
-        "my-ferry-ssh-worker mac work",
-        "echo ferry-ssh-worker mac work",
-        "ferry-ssh-worker 'unterminated",
+        "ferry-remote --list mac",
+        "ferry-remote install mac",
+        "ferry-remote --help",
+        "my-ferry-remote mac work",
+        "echo ferry-remote mac work",
+        "ferry-remote 'unterminated",
     ] {
-        assert!(!super::is_ferry_ssh_worker_attach(command), "{command}");
+        assert!(!super::is_ferry_remote_attach(command), "{command}");
     }
 }

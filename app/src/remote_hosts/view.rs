@@ -111,7 +111,7 @@ pub enum RemoteHostsPanelEvent {
         remote_shell: Option<ShellType>,
         was_set_up_before: bool,
         after_setup: Option<String>,
-        /// The ferry-ssh-worker session the command attaches to: a tab already attached to it
+        /// The ferry-remote session the command attaches to: a tab already attached to it
         /// is shown instead of opening another.
         session: Option<String>,
     },
@@ -483,7 +483,7 @@ impl RemoteHostsPanel {
                 }
                 if listing.installed_now {
                     column.add_child(small_text(
-                        i18n::tr("ferry-ssh-worker was installed on this host."),
+                        i18n::tr("ferry-remote was installed on this host."),
                         sub_text,
                         appearance,
                     ));
@@ -976,7 +976,7 @@ fn offline_reason_text(reason: &OfflineReason) -> String {
             }
         },
         OfflineReason::NoWorker { os, arch } => i18n::tr!(
-            "This host ({os} {arch}) has no ferry-ssh-worker, and this computer's cannot run there. Install Ferry on it first.",
+            "This host ({os} {arch}) has no ferry-remote, and this computer's cannot run there. Install Ferry on it first.",
             os = os,
             arch = arch
         ),
@@ -987,7 +987,7 @@ fn offline_reason_text(reason: &OfflineReason) -> String {
             i18n::tr("None of this device's addresses can be reached from here.").to_owned()
         }
         OfflineReason::NoLocalWorker => {
-            i18n::tr("ferry-ssh-worker could not be started on this computer.").to_owned()
+            i18n::tr("ferry-remote could not be started on this computer.").to_owned()
         }
     }
 }

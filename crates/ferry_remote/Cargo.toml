@@ -1,5 +1,5 @@
 [package]
-name = "ferry_ssh_worker"
+name = "ferry_remote"
 version = "0.5.6"
 edition = "2021"
 authors.workspace = true
@@ -8,7 +8,7 @@ license.workspace = true
 description = "Persistent, reconnecting remote shells over SSH for any terminal"
 
 [[bin]]
-name = "ferry-ssh-worker"
+name = "ferry-remote"
 path = "src/main.rs"
 
 [dependencies]

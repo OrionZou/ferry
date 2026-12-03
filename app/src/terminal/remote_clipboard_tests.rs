@@ -90,6 +90,6 @@ fn names_can_be_typed_unquoted() {
     );
     assert_eq!(
         shell_paths(&["a.png".to_owned()]),
-        "~/.ferry-ssh-worker/clipboard/a.png"
+        "~/.ferry-remote/clipboard/a.png"
     );
 }

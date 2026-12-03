@@ -417,7 +417,7 @@ pub fn report_link_state(state: LinkState, session: &str) {
 /// Shows a status line in the terminal, dimmed, on a line of its own.
 pub fn notice(message: &str) {
     let mut stderr = io::stderr().lock();
-    let _ = write!(stderr, "\r\n\x1b[2m[ferry-ssh-worker] {message}\x1b[0m\r\n");
+    let _ = write!(stderr, "\r\n\x1b[2m[ferry-remote] {message}\x1b[0m\r\n");
     let _ = stderr.flush();
 }
 

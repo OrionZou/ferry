@@ -2,7 +2,7 @@
 //!
 //! The daemon listens on one UDP port, by default the first free one of 60001–61000, the
 //! range mosh uses, so that firewalls opened for mosh let it through
-//! (`FERRY_SSH_WORKER_UDP_PORTS` picks others, or `off`). Each client attached over SSH that
+//! (`FERRY_REMOTE_UDP_PORTS` picks others, or `off`). Each client attached over SSH that
 //! asks for it gets a channel: an id and a key, and a thread that sends it the session's
 //! output and types its input.
 //!
@@ -103,9 +103,9 @@ pub fn get() -> Option<Arc<UdpServer>> {
         .clone()
 }
 
-/// The port range from `FERRY_SSH_WORKER_UDP_PORTS` (`60001-61000`, `60001` or `off`).
+/// The port range from `FERRY_REMOTE_UDP_PORTS` (`60001-61000`, `60001` or `off`).
 fn port_range() -> Option<(u16, u16)> {
-    let Ok(value) = std::env::var("FERRY_SSH_WORKER_UDP_PORTS") else {
+    let Ok(value) = std::env::var("FERRY_REMOTE_UDP_PORTS") else {
         return Some(DEFAULT_PORTS);
     };
     let value = value.trim();

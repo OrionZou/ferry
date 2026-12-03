@@ -1,4 +1,4 @@
-//! `ferry-ssh-worker proxy`: what the SSH connection runs on the remote host. It starts the
+//! `ferry-remote proxy`: what the SSH connection runs on the remote host. It starts the
 //! daemon if needed and relays the SSH channel to the daemon's socket.
 
 use std::fs::{File, OpenOptions};

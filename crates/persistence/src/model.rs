@@ -402,7 +402,7 @@ pub struct TerminalPane {
     pub conversation_ids: Option<String>,
     /// The active conversation ID if the agent view was open in fullscreen mode.
     pub active_conversation_id: Option<String>,
-    /// This is serialized JSON data for the ferry-ssh-worker session the pane is attached to.
+    /// This is serialized JSON data for the ferry-remote session the pane is attached to.
     pub remote_session: Option<String>,
 }
 
@@ -564,7 +564,7 @@ pub struct NewTerminalPane {
     pub is_active: bool,
     /// This is serialized JSON data for a ShellLaunchData struct.
     pub shell_launch_data: Option<String>,
-    /// This is serialized JSON data for the ferry-ssh-worker session the pane is attached to.
+    /// This is serialized JSON data for the ferry-remote session the pane is attached to.
     pub remote_session: Option<String>,
 }
 
