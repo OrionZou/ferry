@@ -18,7 +18,9 @@ use async_io::{Async, Timer};
 use futures::future::{join_all, select, Either};
 use futures::FutureExt as _;
 use instant::Instant;
-use remote_hosts::command::{worker_list_args, Target};
+use remote_hosts::command::{
+    remote_history_command, worker_attach_command, worker_list_args, Target,
+};
 use remote_hosts::device::{self, DeviceRecord};
 use remote_hosts::probe::{self, ProbeFailure, WorkerListing};
 use remote_hosts::ssh_config::{self, SshConfig};
@@ -27,6 +29,7 @@ use warpui::{Entity, ModelContext, SingletonEntity};
 
 use crate::auth::auth_manager::{AuthManager, AuthManagerEvent};
 use crate::terminal::shared_session::relay::relay_access;
+use crate::terminal::shell::ShellType;
 
 /// How often this installation tells the account's device list that it is still here.
 const REPORT_INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -111,6 +114,19 @@ impl HostStatus {
     pub fn is_online(&self) -> bool {
         matches!(self, HostStatus::Online { .. })
     }
+}
+
+/// How a terminal attaches to a ferry-ssh-worker session of an online host.
+pub struct SessionAttach {
+    /// The command that attaches, run in a local shell.
+    pub command: String,
+    /// The shell the command opens remotely, which the terminal sets up for Ferry's blocks;
+    /// `None` when it runs as a plain terminal.
+    pub remote_shell: Option<ShellType>,
+    /// The session already existed and its shell may carry an earlier setup.
+    pub was_set_up_before: bool,
+    /// What to run in the remote shell once it is set up.
+    pub after_setup: Option<String>,
 }
 
 pub enum RemoteHostsEvent {
@@ -430,6 +446,56 @@ impl RemoteHosts {
         names.sort();
         names.dedup();
         names
+    }
+
+    /// The host listed under `name`.
+    pub fn entry_named(&self, name: &str) -> Option<&HostEntry> {
+        self.entries.iter().find(|entry| entry.name == name)
+    }
+
+    /// How to attach to the session `session` of the host `key` (starting it when it does not
+    /// exist yet), or `None` while the host is not online.
+    pub fn session_attach(&self, key: &HostKey, session: &str) -> Option<SessionAttach> {
+        let Some(HostStatus::Online { target, listing }) = self.status(key) else {
+            return None;
+        };
+        // Typing Ferry's shell setup into a session where a program is running would go to that
+        // program, so only a shell waiting at its prompt is set up.
+        let existing = listing.session(session);
+        let is_busy = existing.is_some_and(|session| session.busy);
+        // PowerShell cannot be set up by typing into it, so on Windows hosts only a session
+        // whose shell started with Ferry's integration loaded is taken over as set up (one
+        // being started is too, once it says so); others run as a plain terminal, with their
+        // earlier output replayed on attach.
+        let is_integrated = existing.is_some_and(|session| session.integrated);
+        let remote_shell = if is_busy {
+            None
+        } else {
+            ShellType::from_name(listing.shell_of(session))
+                .filter(|shell| *shell != ShellType::PowerShell || is_integrated)
+        };
+        // Earlier output replayed on attach would end up in the block that the setup hides, so
+        // an existing session set up again shows it with a history command afterwards instead.
+        let after_setup = match (existing, remote_shell, &listing.worker) {
+            (Some(_), Some(shell), Some(remote_worker)) => Some(remote_history_command(
+                remote_worker,
+                shell == ShellType::PowerShell,
+            )),
+            _ => None,
+        };
+        let command = worker_attach_command(
+            &worker_path(),
+            &self.config_path,
+            target,
+            session,
+            after_setup.as_ref().map(|_| 0),
+        );
+        Some(SessionAttach {
+            command,
+            remote_shell,
+            was_set_up_before: existing.is_some(),
+            after_setup,
+        })
     }
 
     /// Checks the host `key` again after `delay`, as after attaching to one of its sessions,

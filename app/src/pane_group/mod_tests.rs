@@ -1021,6 +1021,7 @@ fn test_restore_skips_code_pane_without_restorable_source() {
                 shell_launch_data: None,
                 is_active: is_focused,
                 is_read_only: false,
+                remote_session: None,
             }),
         })
     }

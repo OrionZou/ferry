@@ -246,6 +246,7 @@ impl PaneContent for TerminalPane {
                 is_active,
                 is_read_only: false,
                 shell_launch_data: None,
+                remote_session: None,
             })
         } else {
             LeafContents::Terminal(TerminalPaneSnapshot {
@@ -254,6 +255,7 @@ impl PaneContent for TerminalPane {
                 is_active,
                 is_read_only: view.model.lock().is_read_only(),
                 shell_launch_data: view.shell_launch_data_if_local(app),
+                remote_session: view.remote_session_snapshot(),
             })
         }
     }

@@ -6,8 +6,7 @@ use std::time::Duration;
 
 use pathfinder_color::ColorU;
 use remote_hosts::command::{
-    remote_history_command, ssh_login_command, validate_session_name, worker_attach_command,
-    SessionNameError, Target, MAX_SESSION_NAME_CHARS,
+    ssh_login_command, validate_session_name, SessionNameError, Target, MAX_SESSION_NAME_CHARS,
 };
 use remote_hosts::probe::ProbeFailure;
 use warp_core::ui::theme::color::internal_colors;
@@ -28,7 +27,9 @@ use warpui::{
     ViewHandle,
 };
 
-use super::{worker_path, HostEntry, HostKey, HostSource, HostStatus, OfflineReason, RemoteHosts};
+use super::{
+    HostEntry, HostKey, HostSource, HostStatus, OfflineReason, RemoteHosts, SessionAttach,
+};
 use crate::appearance::Appearance;
 use crate::editor::{EditorView, Event as EditorEvent, SingleLineEditorOptions, TextOptions};
 use crate::terminal::shell::ShellType;
@@ -213,44 +214,18 @@ impl RemoteHostsPanel {
         let Some(entry) = model.entries().iter().find(|entry| entry.key == *key) else {
             return;
         };
-        let Some(HostStatus::Online { target, listing }) = model.status(key) else {
+        let Some(SessionAttach {
+            command,
+            remote_shell,
+            was_set_up_before,
+            after_setup,
+        }) = model.session_attach(key, session)
+        else {
             return;
         };
-        // Typing Ferry's shell setup into a session where a program is running would go to that
-        // program, so only a shell waiting at its prompt is set up.
-        let existing = listing.session(session);
-        let is_busy = existing.is_some_and(|session| session.busy);
-        // PowerShell cannot be set up by typing into it, so on Windows hosts only a session
-        // whose shell started with Ferry's integration loaded is taken over as set up (one
-        // being started is too, once it says so); others run as a plain terminal, with their
-        // earlier output replayed on attach.
-        let is_integrated = existing.is_some_and(|session| session.integrated);
-        let remote_shell = if is_busy {
-            None
-        } else {
-            ShellType::from_name(listing.shell_of(session))
-                .filter(|shell| *shell != ShellType::PowerShell || is_integrated)
-        };
-        // Earlier output replayed on attach would end up in the block that the setup hides, so
-        // an existing session set up again shows it with a history command afterwards instead.
-        let after_setup = match (existing, remote_shell, &listing.worker) {
-            (Some(_), Some(shell), Some(remote_worker)) => Some(remote_history_command(
-                remote_worker,
-                shell == ShellType::PowerShell,
-            )),
-            _ => None,
-        };
-        let command = worker_attach_command(
-            &worker_path(),
-            model.config_path(),
-            target,
-            session,
-            after_setup.as_ref().map(|_| 0),
-        );
         // The tab joins the host's tab group, which shows the host's name.
         let host = entry.name.clone();
         let title = session.to_owned();
-        let was_set_up_before = existing.is_some();
         self.session_error = None;
         ctx.emit(RemoteHostsPanelEvent::RunInNewTab {
             host,

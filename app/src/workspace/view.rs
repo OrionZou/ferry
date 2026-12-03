@@ -6437,17 +6437,20 @@ impl Workspace {
             .active_tab_pane_group()
             .read(ctx, |pane_group, ctx| pane_group.active_session_view(ctx));
         match terminal {
-            Some(terminal) => terminal.update(ctx, |terminal, ctx| match remote_shell {
-                Some(shell_type) => {
-                    terminal.set_pending_subshell_command(
-                        command,
-                        shell_type,
-                        was_set_up_before,
-                        after_setup,
-                        ctx,
-                    );
+            Some(terminal) => terminal.update(ctx, |terminal, ctx| {
+                terminal.set_remote_host(host.to_owned());
+                match remote_shell {
+                    Some(shell_type) => {
+                        terminal.set_pending_subshell_command(
+                            command,
+                            shell_type,
+                            was_set_up_before,
+                            after_setup,
+                            ctx,
+                        );
+                    }
+                    None => terminal.set_pending_command(command, ctx),
                 }
-                None => terminal.set_pending_command(command, ctx),
             }),
             None => log::error!("The new tab has no terminal to run the command in"),
         }

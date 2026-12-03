@@ -1266,6 +1266,12 @@ impl PaneGroup {
                     ctx,
                 );
 
+                if let Some(remote) = terminal_snapshot.remote_session {
+                    terminal_view.update(ctx, |view, ctx| {
+                        view.reattach_remote_session(remote.host, remote.session, ctx)
+                    });
+                }
+
                 let pane_data = TerminalPane::new(
                     uuid.0,
                     terminal_manager,
@@ -1500,6 +1506,7 @@ impl PaneGroup {
                             is_active: visible_leaf_is_active_session,
                             is_read_only: false,
                             shell_launch_data: None,
+                            remote_session: None,
                         })
                     }
                 };

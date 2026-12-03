@@ -149,6 +149,7 @@ use super::warpify::trigger_state::{SshBlockState, WarpifyState};
 use super::warpify::WarpificationSource;
 use super::GridType;
 use crate::antivirus::AntivirusInfo;
+use crate::app_state::RemoteSessionSnapshot;
 use crate::appearance::{Appearance, AppearanceEvent};
 use crate::auth::auth_state::AuthState;
 use crate::auth::{AuthStateProvider, UserUid};
@@ -185,6 +186,7 @@ use crate::pane_group::{
     TerminalViewResources,
 };
 use crate::persistence::{self, FinishedCommandMetadata};
+use crate::remote_hosts::{HostStatus, RemoteHosts};
 use crate::remote_server::manager::{
     RemoteServerInitPhase, RemoteServerManager, RemoteServerManagerEvent,
 };
@@ -408,6 +410,10 @@ pub const WAKEUP_THROTTLE_PERIOD: Duration =
     Duration::from_micros(1000 * 1000 / MAX_WAKEUPS_PER_SECOND);
 
 pub const EXECUTE_PENDING_COMMAND_DELAY: Duration = Duration::from_millis(100);
+
+/// How long a restored terminal waits for its remote host to be found online before giving up
+/// on attaching to its ferry-ssh-worker session again; longer than a host check may take.
+const REMOTE_REATTACH_TIMEOUT: Duration = Duration::from_secs(90);
 
 pub const WARP_PROMPT_HEIGHT_LINES: f32 = 0.9;
 
@@ -1944,6 +1950,19 @@ pub struct TerminalView {
     /// The name of the ferry-ssh-worker session running here, while it reports its state.
     remote_session_name: Option<String>,
 
+    /// The remote host this terminal was opened to attach to a ferry-ssh-worker session of,
+    /// by the name the remote hosts list shows it under.
+    remote_host: Option<String>,
+
+    /// The ferry-ssh-worker session of [`Self::remote_host`] to attach to again, after the
+    /// terminal was restored on startup. It stays saved while the host cannot be reached, so
+    /// that the next start tries again.
+    pending_remote_reattach: Option<String>,
+
+    /// Whether the terminal is waiting for [`Self::remote_host`] to be found online to attach
+    /// to [`Self::pending_remote_reattach`].
+    is_awaiting_remote_host: bool,
+
     /// The shell of a ferry-ssh-worker session that is set up for Ferry once the worker
     /// reports that it is attached (see [`Self::schedule_auto_warpify`]).
     bootstrap_on_link_up: Option<ShellType>,
@@ -2720,6 +2739,9 @@ impl TerminalView {
             terminal_title: Default::default(),
             remote_link_state: None,
             remote_session_name: None,
+            remote_host: None,
+            pending_remote_reattach: None,
+            is_awaiting_remote_host: false,
             bootstrap_on_link_up: None,
             warpify_footer,
             pty_recorder: ctx
@@ -13830,6 +13852,105 @@ impl TerminalView {
     /// The name of the ferry-ssh-worker session running here, while it reports its state.
     pub fn remote_session_name(&self) -> Option<&str> {
         self.remote_session_name.as_deref()
+    }
+
+    /// Records that this terminal attaches to a ferry-ssh-worker session of the remote host
+    /// `host`, so that it attaches to it again when restored.
+    pub fn set_remote_host(&mut self, host: String) {
+        self.remote_host = Some(host);
+    }
+
+    /// The ferry-ssh-worker session to attach to again when this terminal is restored: the one
+    /// attached now, or the one still waiting to be attached to again.
+    pub fn remote_session_snapshot(&self) -> Option<RemoteSessionSnapshot> {
+        let host = self.remote_host.clone()?;
+        let session = self
+            .remote_session_name
+            .clone()
+            .or_else(|| self.pending_remote_reattach.clone())?;
+        Some(RemoteSessionSnapshot { host, session })
+    }
+
+    /// Attaches this restored terminal again to the ferry-ssh-worker session `session` of the
+    /// remote host `host` once the host is found online. The terminal keeps its local shell
+    /// when the host is offline or is not found online in time (trying again on the next
+    /// start), when the host no longer has the session, and when the terminal is in use.
+    pub fn reattach_remote_session(
+        &mut self,
+        host: String,
+        session: String,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        self.remote_host = Some(host);
+        self.pending_remote_reattach = Some(session);
+        self.is_awaiting_remote_host = true;
+        let remote_hosts = RemoteHosts::handle(ctx);
+        ctx.subscribe_to_model(&remote_hosts, |me, _, _, ctx| me.try_remote_reattach(ctx));
+        remote_hosts.update(ctx, |hosts, ctx| hosts.refresh_if_stale(ctx));
+        let _ = ctx.spawn(
+            async { Timer::after(REMOTE_REATTACH_TIMEOUT).await },
+            |me, _, _| {
+                if me.is_awaiting_remote_host {
+                    me.is_awaiting_remote_host = false;
+                    log::info!("Not attaching to a remote session again: its host was not found online in time");
+                }
+            },
+        );
+        self.try_remote_reattach(ctx);
+    }
+
+    fn try_remote_reattach(&mut self, ctx: &mut ViewContext<Self>) {
+        if !self.is_awaiting_remote_host {
+            return;
+        }
+        let (Some(host), Some(session)) = (&self.remote_host, &self.pending_remote_reattach) else {
+            return;
+        };
+        let hosts = RemoteHosts::as_ref(ctx);
+        // The account's devices are listed a while after the hosts in the SSH configuration.
+        let Some(entry) = hosts.entry_named(host) else {
+            return;
+        };
+        let attach = match hosts.status(&entry.key) {
+            Some(HostStatus::Online { .. }) => hosts.session_attach(&entry.key, session),
+            Some(HostStatus::Offline(_)) => {
+                log::info!("Not attaching to remote session {session} again: {host} is offline");
+                self.is_awaiting_remote_host = false;
+                return;
+            }
+            Some(HostStatus::Checking) | None => return,
+        };
+        let Some(attach) = attach else {
+            return;
+        };
+        self.is_awaiting_remote_host = false;
+        self.pending_remote_reattach = None;
+        // A session that is gone (as after the host restarted) is not started again, and a
+        // terminal that has been typed into or runs something is left alone. Until the shell
+        // has started, its startup is what runs, and the command waits for it.
+        let is_running_command = {
+            let model = self.model.lock();
+            let block_list = model.block_list();
+            block_list.is_bootstrapping_precmd_done()
+                && block_list.active_block().is_active_and_long_running()
+        };
+        let is_in_use = is_running_command || !self.input.as_ref(ctx).buffer_text(ctx).is_empty();
+        if !attach.was_set_up_before || is_in_use {
+            return;
+        }
+        match attach.remote_shell {
+            Some(shell_type) => self.set_pending_subshell_command(
+                &attach.command,
+                shell_type,
+                attach.was_set_up_before,
+                attach.after_setup,
+                ctx,
+            ),
+            None => self.set_pending_command(&attach.command, ctx),
+        }
+        // Runs now if the shell is ready, or else once it is.
+        self.execute_pending_command((), ctx);
+        ctx.notify();
     }
 
     fn register_subscriptions_for_warpify_footer(&mut self, ctx: &mut ViewContext<Self>) {

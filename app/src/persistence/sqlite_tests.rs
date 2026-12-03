@@ -16,8 +16,8 @@ use super::{
 };
 use crate::app_state::{
     AppState, BranchSnapshot, CodePaneSnapShot, CodePaneTabSnapshot, LeafContents, LeafSnapshot,
-    PaneFlex, PaneNodeSnapshot, SplitDirection, TabGroupSnapshot, TabSnapshot,
-    TerminalPaneSnapshot, WindowSnapshot,
+    PaneFlex, PaneNodeSnapshot, RemoteSessionSnapshot, SplitDirection, TabGroupSnapshot,
+    TabSnapshot, TerminalPaneSnapshot, WindowSnapshot,
 };
 use crate::cloud_object::{CloudObjectPermissions, Owner};
 use crate::code::editor_management::CodeSource;
@@ -250,6 +250,7 @@ fn test_terminal_window_snapshot(vertical_tabs_panel_open: bool) -> WindowSnapsh
                     }),
                     is_active: true,
                     is_read_only: false,
+                    remote_session: None,
                 }),
             }),
             default_directory_color: None,
@@ -324,6 +325,7 @@ fn test_sqlite_round_trips_custom_vertical_tabs_title() {
                         }),
                         is_active: true,
                         is_read_only: false,
+                        remote_session: None,
                     }),
                 }),
                 default_directory_color: None,
@@ -467,6 +469,10 @@ fn test_sqlite_round_trips_tab_groups() {
                 }),
                 is_active: true,
                 is_read_only: false,
+                remote_session: Some(RemoteSessionSnapshot {
+                    host: "box-1".to_string(),
+                    session: "main".to_string(),
+                }),
             }),
         }),
         default_directory_color: None,
@@ -489,6 +495,7 @@ fn test_sqlite_round_trips_tab_groups() {
                 }),
                 is_active: false,
                 is_read_only: false,
+                remote_session: None,
             }),
         }),
         default_directory_color: None,
@@ -546,6 +553,29 @@ fn test_sqlite_round_trips_tab_groups() {
     assert_eq!(restored_window.tabs.len(), 2);
     assert_eq!(restored_window.tabs[0].group_id, Some(restored_group.id));
     assert_eq!(restored_window.tabs[1].group_id, None);
+
+    // The grouped tab's terminal keeps the remote session it attaches to again.
+    let remote_sessions: Vec<_> = restored_window
+        .tabs
+        .iter()
+        .map(|tab| match &tab.root {
+            PaneNodeSnapshot::Leaf(LeafSnapshot {
+                contents: LeafContents::Terminal(terminal),
+                ..
+            }) => terminal.remote_session.clone(),
+            other => panic!("expected a terminal leaf, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        remote_sessions,
+        vec![
+            Some(RemoteSessionSnapshot {
+                host: "box-1".to_string(),
+                session: "main".to_string(),
+            }),
+            None,
+        ]
+    );
 }
 
 /// Verifies that the `pinned` flag on tabs and tab groups round-trips through
@@ -573,6 +603,7 @@ fn test_sqlite_round_trips_pinned_state() {
                 }),
                 is_active: true,
                 is_read_only: false,
+                remote_session: None,
             }),
         }),
         default_directory_color: None,
@@ -595,6 +626,7 @@ fn test_sqlite_round_trips_pinned_state() {
                 }),
                 is_active: false,
                 is_read_only: false,
+                remote_session: None,
             }),
         }),
         default_directory_color: None,
@@ -617,6 +649,7 @@ fn test_sqlite_round_trips_pinned_state() {
                 }),
                 is_active: false,
                 is_read_only: false,
+                remote_session: None,
             }),
         }),
         default_directory_color: None,

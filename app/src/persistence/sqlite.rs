@@ -1059,6 +1059,10 @@ fn save_pane_state(
                     .shell_launch_data
                     .as_ref()
                     .and_then(|shell| serde_json::to_string(shell).ok()),
+                remote_session: terminal_snapshot
+                    .remote_session
+                    .as_ref()
+                    .and_then(|session| serde_json::to_string(session).ok()),
             };
 
             diesel::insert_into(schema::terminal_panes::dsl::terminal_panes)
@@ -1764,12 +1768,16 @@ fn read_node(
                     let shell_launch_data: Option<ShellLaunchData> = terminal_pane
                         .shell_launch_data
                         .and_then(|shell_str| serde_json::from_str(&shell_str).ok());
+                    let remote_session = terminal_pane
+                        .remote_session
+                        .and_then(|session| serde_json::from_str(&session).ok());
                     LeafContents::Terminal(TerminalPaneSnapshot {
                         uuid: terminal_pane.uuid,
                         cwd: terminal_pane.cwd,
                         is_active: terminal_pane.is_active,
                         is_read_only: false,
                         shell_launch_data,
+                        remote_session,
                     })
                 }
                 NOTEBOOK_PANE_KIND => {
