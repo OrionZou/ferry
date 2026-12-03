@@ -219,7 +219,7 @@ impl RemoteHostsPanel {
             remote_shell,
             was_set_up_before,
             after_setup,
-        }) = model.session_attach(key, session)
+        }) = model.session_attach(key, session, ctx)
         else {
             return;
         };

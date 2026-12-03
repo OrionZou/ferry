@@ -1,0 +1,961 @@
+//! Settings for remote sessions (ferry-remote): what this host allows other devices that
+//! connect to it, which its daemon applies (`~/.ferry-remote/config.toml`, read and written
+//! through the bundled `ferry-remote`), and how Ferry connects to remote hosts.
+
+use serde::Deserialize;
+use settings::{Setting as _, ToggleableSetting as _};
+use warpui::elements::{Container, CrossAxisAlignment, Flex, MouseStateHandle, ParentElement};
+use warpui::keymap::ContextPredicate;
+use warpui::ui_components::button::ButtonVariant;
+use warpui::ui_components::components::{UiComponent, UiComponentStyles};
+use warpui::ui_components::switch::SwitchStateHandle;
+use warpui::{
+    Action, AppContext, Element, Entity, SingletonEntity, TypedActionView, View, ViewContext,
+    ViewHandle,
+};
+
+use super::settings_page::{
+    render_body_item, render_dropdown_item, render_page_title, Category, LocalOnlyIconState,
+    MatchData, PageType, SettingsPageEvent, SettingsPageMeta, SettingsPageViewHandle,
+    SettingsWidget, ToggleState, HEADER_FONT_SIZE,
+};
+use super::{flags, SettingsAction, SettingsSection, ToggleSettingActionPair};
+use crate::appearance::Appearance;
+use crate::report_if_error;
+use crate::settings::{RemoteSessionSettings, RemoteTransport, REATTACH_WAIT_CHOICES};
+use crate::ui_components::blended_colors;
+use crate::view_components::{Dropdown, DropdownItem};
+
+const CONTENT_FONT_SIZE: f32 = 12.;
+const ITEM_SPACING: f32 = 16.;
+
+const MAX_SESSIONS_CHOICES: [usize; 6] = [4, 8, 16, 32, 64, 128];
+const OUTPUT_LOG_CHOICES: [usize; 5] = [5, 10, 20, 50, 100];
+const RECLAIM_HOURS_CHOICES: [u64; 6] = [0, 1, 24, 3 * 24, 7 * 24, 30 * 24];
+
+/// The settings of this host's daemon, as `ferry-remote status` reports them.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct DaemonConfig {
+    max_sessions: usize,
+    output_log_mb: usize,
+    reclaim_detached_after_hours: u64,
+    udp: bool,
+    udp_ports: (u16, u16),
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct DaemonInfo {
+    version: String,
+    pid: u32,
+    running_sessions: usize,
+    #[serde(default)]
+    config: Option<DaemonConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct SessionRow {
+    name: String,
+    attached_clients: usize,
+    #[serde(default)]
+    exited: bool,
+    #[serde(default)]
+    reclaim_at_unix: Option<u64>,
+}
+
+/// What `ferry-remote status` prints.
+#[derive(Clone, Debug, Deserialize)]
+struct HostStatus {
+    version: String,
+    #[serde(default)]
+    config_path: Option<String>,
+    config: DaemonConfig,
+    #[serde(default)]
+    config_warnings: Vec<String>,
+    daemon: Option<DaemonInfo>,
+    #[serde(default)]
+    sessions: Vec<SessionRow>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum RemoteSessionsPageAction {
+    SetMaxSessions(usize),
+    SetOutputLogMb(usize),
+    SetReclaimHours(u64),
+    ToggleUdp,
+    SetTransport(RemoteTransport),
+    ToggleAutoInstall,
+    ToggleReattach,
+    SetReattachWait(u32),
+    Refresh,
+    RestartDaemon,
+}
+
+/// The command palette's enable/disable entries for this page's toggles.
+pub fn init_actions_from_parent_view<T: Action + Clone>(
+    app: &mut AppContext,
+    context: &ContextPredicate,
+    builder: fn(SettingsAction) -> T,
+) {
+    ToggleSettingActionPair::add_toggle_setting_action_pairs_as_bindings(
+        vec![
+            ToggleSettingActionPair::new(
+                "installing the remote worker on remote hosts",
+                builder(SettingsAction::RemoteSessions(
+                    RemoteSessionsPageAction::ToggleAutoInstall,
+                )),
+                context,
+                flags::AUTO_INSTALL_REMOTE_WORKER_CONTEXT_FLAG,
+            ),
+            ToggleSettingActionPair::new(
+                "attaching restored tabs to their remote sessions",
+                builder(SettingsAction::RemoteSessions(
+                    RemoteSessionsPageAction::ToggleReattach,
+                )),
+                context,
+                flags::REATTACH_REMOTE_SESSIONS_CONTEXT_FLAG,
+            ),
+        ],
+        app,
+    );
+}
+
+pub struct RemoteSessionsPageView {
+    page: PageType<Self>,
+    status: Option<HostStatus>,
+    /// Why the status could not be read, when it could not.
+    status_error: Option<String>,
+    is_loading: bool,
+    max_sessions_dropdown: ViewHandle<Dropdown<RemoteSessionsPageAction>>,
+    output_log_dropdown: ViewHandle<Dropdown<RemoteSessionsPageAction>>,
+    reclaim_dropdown: ViewHandle<Dropdown<RemoteSessionsPageAction>>,
+    transport_dropdown: ViewHandle<Dropdown<RemoteSessionsPageAction>>,
+    reattach_wait_dropdown: ViewHandle<Dropdown<RemoteSessionsPageAction>>,
+}
+
+fn sessions_label(count: usize) -> String {
+    count.to_string()
+}
+
+fn output_log_label(mb: usize) -> String {
+    format!("{mb} MB")
+}
+
+fn reclaim_label(hours: u64) -> String {
+    match hours {
+        0 => i18n::tr("Never").to_owned(),
+        hours if hours.is_multiple_of(24) => i18n::tr!("{days} days", days = hours / 24),
+        hours => i18n::tr!("{hours} hours", hours = hours),
+    }
+}
+
+fn wait_label(secs: u32) -> String {
+    if secs.is_multiple_of(60) {
+        i18n::tr!("{minutes} min", minutes = secs / 60)
+    } else {
+        i18n::tr!("{seconds} s", seconds = secs)
+    }
+}
+
+/// The preset choices, with `current` added in order when the file holds another value.
+fn choices_with<T: Copy + Ord>(presets: &[T], current: Option<T>) -> Vec<T> {
+    let mut choices = presets.to_vec();
+    if let Some(current) = current {
+        if !choices.contains(&current) {
+            choices.push(current);
+            choices.sort();
+        }
+    }
+    choices
+}
+
+impl RemoteSessionsPageView {
+    pub fn new(ctx: &mut ViewContext<Self>) -> Self {
+        let max_sessions_dropdown = ctx.add_typed_action_view(Dropdown::new);
+        let output_log_dropdown = ctx.add_typed_action_view(Dropdown::new);
+        let reclaim_dropdown = ctx.add_typed_action_view(Dropdown::new);
+        let transport_dropdown = ctx.add_typed_action_view(|ctx| {
+            let mut dropdown = Dropdown::new(ctx);
+            dropdown.add_items(
+                [RemoteTransport::Auto, RemoteTransport::SshOnly]
+                    .into_iter()
+                    .map(|transport| {
+                        DropdownItem::new(
+                            i18n::tr(transport.label()),
+                            RemoteSessionsPageAction::SetTransport(transport),
+                        )
+                    })
+                    .collect(),
+                ctx,
+            );
+            let current = *RemoteSessionSettings::as_ref(ctx).transport.value();
+            dropdown.set_selected_by_action(RemoteSessionsPageAction::SetTransport(current), ctx);
+            dropdown
+        });
+        let reattach_wait_dropdown = ctx.add_typed_action_view(|ctx| {
+            let mut dropdown = Dropdown::new(ctx);
+            let current = *RemoteSessionSettings::as_ref(ctx)
+                .reattach_wait_secs
+                .value();
+            dropdown.add_items(
+                choices_with(&REATTACH_WAIT_CHOICES, Some(current))
+                    .into_iter()
+                    .map(|secs| {
+                        DropdownItem::new(
+                            wait_label(secs),
+                            RemoteSessionsPageAction::SetReattachWait(secs),
+                        )
+                    })
+                    .collect(),
+                ctx,
+            );
+            dropdown
+                .set_selected_by_action(RemoteSessionsPageAction::SetReattachWait(current), ctx);
+            dropdown
+        });
+
+        let mut page = Self {
+            page: Self::build_page(),
+            status: None,
+            status_error: None,
+            is_loading: false,
+            max_sessions_dropdown,
+            output_log_dropdown,
+            reclaim_dropdown,
+            transport_dropdown,
+            reattach_wait_dropdown,
+        };
+        page.refresh_daemon_dropdowns(ctx);
+        page.refresh(ctx);
+        page
+    }
+
+    fn build_page() -> PageType<Self> {
+        PageType::new_categorized(
+            vec![
+                Category::new("", vec![Box::new(TitleWidget)]),
+                Category::new(
+                    "This computer as a remote host",
+                    vec![
+                        Box::new(DaemonStatusWidget::default()),
+                        Box::new(HostLimitsWidget),
+                        Box::new(UdpWidget::default()),
+                        Box::new(SessionsWidget),
+                    ],
+                )
+                .with_subtitle(
+                    "Applies when other devices connect to this computer. Changes take effect \
+                     the next time this computer's ferry-remote daemon starts.",
+                ),
+                Category::new(
+                    "Connecting to remote hosts",
+                    vec![
+                        Box::new(TransportWidget),
+                        Box::new(AutoInstallWidget::default()),
+                        Box::new(ReattachWidget::default()),
+                    ],
+                ),
+            ],
+            None,
+        )
+    }
+
+    /// Reads this host's version, settings, daemon and sessions with `ferry-remote status`.
+    fn refresh(&mut self, ctx: &mut ViewContext<Self>) {
+        if self.is_loading {
+            return;
+        }
+        self.is_loading = true;
+        ctx.notify();
+        ctx.spawn(run_worker(vec!["status".to_owned()]), |me, result, ctx| {
+            me.is_loading = false;
+            match result.and_then(|output| {
+                serde_json::from_str::<HostStatus>(&output).map_err(|error| error.to_string())
+            }) {
+                Ok(status) => {
+                    me.status = Some(status);
+                    me.status_error = None;
+                }
+                Err(error) => {
+                    log::warn!("Could not read this host's ferry-remote status: {error}");
+                    me.status_error = Some(error);
+                }
+            }
+            me.refresh_daemon_dropdowns(ctx);
+            ctx.notify();
+        });
+    }
+
+    /// Fills the dropdowns of the daemon's settings with the file's values.
+    fn refresh_daemon_dropdowns(&mut self, ctx: &mut ViewContext<Self>) {
+        let config = self.status.as_ref().map(|status| status.config.clone());
+        let max_sessions = config.as_ref().map(|config| config.max_sessions);
+        let output_log = config.as_ref().map(|config| config.output_log_mb);
+        let reclaim = config
+            .as_ref()
+            .map(|config| config.reclaim_detached_after_hours);
+        self.max_sessions_dropdown.update(ctx, |dropdown, ctx| {
+            dropdown.set_items(
+                choices_with(&MAX_SESSIONS_CHOICES, max_sessions)
+                    .into_iter()
+                    .map(|count| {
+                        DropdownItem::new(
+                            sessions_label(count),
+                            RemoteSessionsPageAction::SetMaxSessions(count),
+                        )
+                    })
+                    .collect(),
+                ctx,
+            );
+            if let Some(count) = max_sessions {
+                dropdown
+                    .set_selected_by_action(RemoteSessionsPageAction::SetMaxSessions(count), ctx);
+            }
+        });
+        self.output_log_dropdown.update(ctx, |dropdown, ctx| {
+            dropdown.set_items(
+                choices_with(&OUTPUT_LOG_CHOICES, output_log)
+                    .into_iter()
+                    .map(|mb| {
+                        DropdownItem::new(
+                            output_log_label(mb),
+                            RemoteSessionsPageAction::SetOutputLogMb(mb),
+                        )
+                    })
+                    .collect(),
+                ctx,
+            );
+            if let Some(mb) = output_log {
+                dropdown.set_selected_by_action(RemoteSessionsPageAction::SetOutputLogMb(mb), ctx);
+            }
+        });
+        self.reclaim_dropdown.update(ctx, |dropdown, ctx| {
+            dropdown.set_items(
+                choices_with(&RECLAIM_HOURS_CHOICES, reclaim)
+                    .into_iter()
+                    .map(|hours| {
+                        DropdownItem::new(
+                            reclaim_label(hours),
+                            RemoteSessionsPageAction::SetReclaimHours(hours),
+                        )
+                    })
+                    .collect(),
+                ctx,
+            );
+            if let Some(hours) = reclaim {
+                dropdown
+                    .set_selected_by_action(RemoteSessionsPageAction::SetReclaimHours(hours), ctx);
+            }
+        });
+        let enabled = self.status.is_some();
+        for dropdown in [
+            &self.max_sessions_dropdown,
+            &self.output_log_dropdown,
+            &self.reclaim_dropdown,
+        ] {
+            dropdown.update(ctx, |dropdown, ctx| {
+                if enabled {
+                    dropdown.set_enabled(ctx);
+                } else {
+                    dropdown.set_disabled(ctx);
+                }
+            });
+        }
+    }
+
+    /// Changes one of the daemon's settings with `ferry-remote config set`, then reads the
+    /// status again.
+    fn set_daemon_setting(&mut self, key: &str, value: String, ctx: &mut ViewContext<Self>) {
+        let args = vec![
+            "config".to_owned(),
+            "set".to_owned(),
+            format!("{key}={value}"),
+        ];
+        ctx.spawn(run_worker(args), |me, result, ctx| {
+            if let Err(error) = result {
+                log::warn!("Could not change this host's ferry-remote settings: {error}");
+                me.status_error = Some(error);
+            }
+            me.refresh(ctx);
+        });
+    }
+
+    fn restart_daemon(&mut self, ctx: &mut ViewContext<Self>) {
+        ctx.spawn(
+            run_worker(vec!["restart-daemon".to_owned()]),
+            |me, result, ctx| {
+                if let Err(error) = result {
+                    me.status_error = Some(error);
+                }
+                me.refresh(ctx);
+            },
+        );
+    }
+
+    /// Whether the running daemon applies other settings than the file holds.
+    fn daemon_is_outdated(&self) -> bool {
+        self.status.as_ref().is_some_and(|status| {
+            status.daemon.as_ref().is_some_and(|daemon| {
+                daemon.version != status.version
+                    || daemon
+                        .config
+                        .as_ref()
+                        .is_some_and(|config| *config != status.config)
+            })
+        })
+    }
+}
+
+/// Runs the bundled `ferry-remote` with `args` and returns what it printed.
+async fn run_worker(args: Vec<String>) -> Result<String, String> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let output = command::r#async::Command::new(crate::remote_hosts::worker_path())
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(|error| error.to_string())?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+        }
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = args;
+        Err("not available here".to_owned())
+    }
+}
+
+impl Entity for RemoteSessionsPageView {
+    type Event = SettingsPageEvent;
+}
+
+impl View for RemoteSessionsPageView {
+    fn ui_name() -> &'static str {
+        "RemoteSessionsPageView"
+    }
+
+    fn render(&self, app: &AppContext) -> Box<dyn Element> {
+        self.page.render(self, app)
+    }
+}
+
+impl TypedActionView for RemoteSessionsPageView {
+    type Action = RemoteSessionsPageAction;
+
+    fn handle_action(&mut self, action: &Self::Action, ctx: &mut ViewContext<Self>) {
+        use RemoteSessionsPageAction::*;
+        match action {
+            SetMaxSessions(count) => {
+                self.set_daemon_setting("max_sessions", count.to_string(), ctx)
+            }
+            SetOutputLogMb(mb) => self.set_daemon_setting("output_log_mb", mb.to_string(), ctx),
+            SetReclaimHours(hours) => {
+                self.set_daemon_setting("reclaim_detached_after_hours", hours.to_string(), ctx)
+            }
+            ToggleUdp => {
+                let udp = self.status.as_ref().is_some_and(|status| status.config.udp);
+                self.set_daemon_setting("udp", (!udp).to_string(), ctx);
+            }
+            SetTransport(transport) => {
+                RemoteSessionSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(settings.transport.set_value(*transport, ctx));
+                });
+            }
+            ToggleAutoInstall => {
+                RemoteSessionSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(settings.auto_install_worker.toggle_and_save_value(ctx));
+                });
+                ctx.notify();
+            }
+            ToggleReattach => {
+                RemoteSessionSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(settings.reattach_on_restart.toggle_and_save_value(ctx));
+                });
+                ctx.notify();
+            }
+            SetReattachWait(secs) => {
+                RemoteSessionSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(settings.reattach_wait_secs.set_value(*secs, ctx));
+                });
+            }
+            Refresh => self.refresh(ctx),
+            RestartDaemon => self.restart_daemon(ctx),
+        }
+    }
+}
+
+impl SettingsPageMeta for RemoteSessionsPageView {
+    fn section() -> SettingsSection {
+        SettingsSection::RemoteSessions
+    }
+
+    fn should_render(&self, _ctx: &AppContext) -> bool {
+        cfg!(not(target_family = "wasm"))
+    }
+
+    fn update_filter(&mut self, query: &str, ctx: &mut ViewContext<Self>) -> MatchData {
+        self.page.update_filter(query, ctx)
+    }
+
+    fn scroll_to_widget(&mut self, widget_id: &'static str) {
+        self.page.scroll_to_widget(widget_id)
+    }
+
+    fn clear_highlighted_widget(&mut self) {
+        self.page.clear_highlighted_widget();
+    }
+}
+
+impl From<ViewHandle<RemoteSessionsPageView>> for SettingsPageViewHandle {
+    fn from(view_handle: ViewHandle<RemoteSessionsPageView>) -> Self {
+        SettingsPageViewHandle::RemoteSessions(view_handle)
+    }
+}
+
+fn paragraph(text: String, appearance: &Appearance) -> Box<dyn Element> {
+    appearance
+        .ui_builder()
+        .paragraph(text)
+        .with_style(UiComponentStyles {
+            font_size: Some(CONTENT_FONT_SIZE),
+            font_color: Some(blended_colors::text_sub(
+                appearance.theme(),
+                appearance.theme().surface_1(),
+            )),
+            ..Default::default()
+        })
+        .build()
+        .finish()
+}
+
+fn spaced(element: Box<dyn Element>) -> Box<dyn Element> {
+    Container::new(element)
+        .with_margin_bottom(ITEM_SPACING)
+        .finish()
+}
+
+struct TitleWidget;
+
+impl SettingsWidget for TitleWidget {
+    type View = RemoteSessionsPageView;
+
+    fn search_terms(&self) -> &str {
+        "remote session ferry-remote ssh host"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        _app: &AppContext,
+    ) -> Box<dyn Element> {
+        let mut column = Flex::column()
+            .with_child(render_page_title(
+                i18n::tr("Remote sessions"),
+                HEADER_FONT_SIZE,
+                appearance,
+            ))
+            .with_child(paragraph(
+                i18n::tr(
+                    "ferry-remote keeps terminal sessions running on remote hosts: they survive \
+                     lost connections and Ferry restarts.",
+                )
+                .to_owned(),
+                appearance,
+            ));
+        if let Some(status) = &view.status {
+            column.add_child(paragraph(
+                i18n::tr!("Bundled ferry-remote: {version}", version = status.version),
+                appearance,
+            ));
+        }
+        spaced(column.finish())
+    }
+}
+
+#[derive(Default)]
+struct DaemonStatusWidget {
+    refresh_button: MouseStateHandle,
+    restart_button: MouseStateHandle,
+}
+
+impl SettingsWidget for DaemonStatusWidget {
+    type View = RemoteSessionsPageView;
+
+    fn search_terms(&self) -> &str {
+        "daemon ferry-remote version restart status"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        _app: &AppContext,
+    ) -> Box<dyn Element> {
+        let text = match (&view.status, &view.status_error) {
+            (None, Some(error)) => i18n::tr!(
+                "Could not read this computer's ferry-remote status: {error}",
+                error = error
+            ),
+            (None, None) => i18n::tr("Reading…").to_owned(),
+            (Some(status), _) => match &status.daemon {
+                None => {
+                    i18n::tr("Daemon: not running (it starts when a device connects)").to_owned()
+                }
+                Some(daemon) => i18n::tr!(
+                    "Daemon: running, version {version}, process {pid}, {count} sessions",
+                    version = daemon.version,
+                    pid = daemon.pid,
+                    count = daemon.running_sessions
+                ),
+            },
+        };
+        let mut column = Flex::column().with_child(paragraph(text, appearance));
+        if let Some(status) = &view.status {
+            for warning in &status.config_warnings {
+                column.add_child(paragraph(
+                    i18n::tr!("Settings file: {warning}", warning = warning),
+                    appearance,
+                ));
+            }
+            if let Some(path) = &status.config_path {
+                column.add_child(paragraph(
+                    i18n::tr!("Settings file: {path}", path = path),
+                    appearance,
+                ));
+            }
+        }
+        let can_restart = view.status.as_ref().is_some_and(|status| {
+            status
+                .daemon
+                .as_ref()
+                .is_some_and(|daemon| daemon.running_sessions == 0)
+        });
+        if view.daemon_is_outdated() {
+            column.add_child(paragraph(
+                if can_restart {
+                    i18n::tr("The running daemon uses older settings or an older version. Restart it to apply them.")
+                } else {
+                    i18n::tr("The running daemon uses older settings or an older version. It applies them once its sessions have ended and it has restarted.")
+                }
+                .to_owned(),
+                appearance,
+            ));
+        }
+        let mut buttons = Flex::row()
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_spacing(8.);
+        let refresh_label = if view.is_loading {
+            i18n::tr("Refreshing…")
+        } else {
+            i18n::tr("Refresh")
+        };
+        buttons.add_child(
+            appearance
+                .ui_builder()
+                .button(ButtonVariant::Secondary, self.refresh_button.clone())
+                .with_text_label(refresh_label.to_owned())
+                .build()
+                .on_click(|ctx, _, _| ctx.dispatch_typed_action(RemoteSessionsPageAction::Refresh))
+                .finish(),
+        );
+        if can_restart {
+            buttons.add_child(
+                appearance
+                    .ui_builder()
+                    .button(ButtonVariant::Secondary, self.restart_button.clone())
+                    .with_text_label(i18n::tr("Restart daemon").to_owned())
+                    .build()
+                    .on_click(|ctx, _, _| {
+                        ctx.dispatch_typed_action(RemoteSessionsPageAction::RestartDaemon)
+                    })
+                    .finish(),
+            );
+        }
+        column.add_child(
+            Container::new(buttons.finish())
+                .with_margin_top(8.)
+                .finish(),
+        );
+        spaced(column.finish())
+    }
+}
+
+struct HostLimitsWidget;
+
+impl SettingsWidget for HostLimitsWidget {
+    type View = RemoteSessionsPageView;
+
+    fn search_terms(&self) -> &str {
+        "sessions maximum limit output memory reclaim idle detached lifetime keep"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        _app: &AppContext,
+    ) -> Box<dyn Element> {
+        let row = |label: &str, dropdown| {
+            spaced(render_dropdown_item(
+                appearance,
+                i18n::tr(label),
+                None,
+                None,
+                LocalOnlyIconState::Hidden,
+                None,
+                dropdown,
+            ))
+        };
+        Flex::column()
+            .with_child(row(
+                "Sessions this computer runs at most",
+                &view.max_sessions_dropdown,
+            ))
+            .with_child(row("Output each session keeps", &view.output_log_dropdown))
+            .with_child(row(
+                "End sessions with no device attached after",
+                &view.reclaim_dropdown,
+            ))
+            .finish()
+    }
+}
+
+#[derive(Default)]
+struct UdpWidget {
+    switch: SwitchStateHandle,
+}
+
+impl SettingsWidget for UdpWidget {
+    type View = RemoteSessionsPageView;
+
+    fn search_terms(&self) -> &str {
+        "udp ports firewall weak network"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        _app: &AppContext,
+    ) -> Box<dyn Element> {
+        let config = view.status.as_ref().map(|status| &status.config);
+        let description = config.map(|config| {
+            i18n::tr!(
+                "Ports {first}–{last}. To use others, edit the settings file; this computer's firewall must let them through.",
+                first = config.udp_ports.0,
+                last = config.udp_ports.1
+            )
+        });
+        let switch = appearance
+            .ui_builder()
+            .switch(self.switch.clone())
+            .check(config.is_some_and(|config| config.udp))
+            .build()
+            .on_click(|ctx, _, _| ctx.dispatch_typed_action(RemoteSessionsPageAction::ToggleUdp))
+            .finish();
+        render_body_item::<RemoteSessionsPageAction>(
+            i18n::tr("Let devices connect over UDP").to_owned(),
+            None,
+            LocalOnlyIconState::Hidden,
+            if config.is_some() {
+                ToggleState::Enabled
+            } else {
+                ToggleState::Disabled
+            },
+            appearance,
+            switch,
+            description,
+        )
+    }
+}
+
+struct SessionsWidget;
+
+impl SettingsWidget for SessionsWidget {
+    type View = RemoteSessionsPageView;
+
+    fn search_terms(&self) -> &str {
+        "sessions running attached reclaim"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        _app: &AppContext,
+    ) -> Box<dyn Element> {
+        let Some(status) = &view.status else {
+            return Flex::column().finish();
+        };
+        let running: Vec<&SessionRow> = status
+            .sessions
+            .iter()
+            .filter(|session| !session.exited)
+            .collect();
+        let mut column = Flex::column().with_child(paragraph(
+            i18n::tr!("Sessions on this computer: {count}", count = running.len()),
+            appearance,
+        ));
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|time| time.as_secs())
+            .unwrap_or_default();
+        for session in running {
+            let state = match (session.attached_clients, session.reclaim_at_unix) {
+                (0, Some(at)) => i18n::tr!(
+                    "no device attached; ends in {time}",
+                    time = duration_text(at.saturating_sub(now))
+                ),
+                (0, None) => i18n::tr("no device attached").to_owned(),
+                (count, _) => i18n::tr!("{count} devices attached", count = count),
+            };
+            column.add_child(paragraph(
+                format!("  {} · {state}", session.name),
+                appearance,
+            ));
+        }
+        spaced(column.finish())
+    }
+}
+
+/// `3 d 4 h`, `5 h 10 min`, `12 min`.
+fn duration_text(seconds: u64) -> String {
+    let (days, hours, minutes) = (seconds / 86400, seconds % 86400 / 3600, seconds % 3600 / 60);
+    if days > 0 {
+        i18n::tr!("{days} d {hours} h", days = days, hours = hours)
+    } else if hours > 0 {
+        i18n::tr!("{hours} h {minutes} min", hours = hours, minutes = minutes)
+    } else {
+        i18n::tr!("{minutes} min", minutes = minutes.max(1))
+    }
+}
+
+struct TransportWidget;
+
+impl SettingsWidget for TransportWidget {
+    type View = RemoteSessionsPageView;
+
+    fn search_terms(&self) -> &str {
+        "transport udp ssh connection"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        _app: &AppContext,
+    ) -> Box<dyn Element> {
+        spaced(render_dropdown_item(
+            appearance,
+            i18n::tr("Connect over"),
+            None,
+            None,
+            LocalOnlyIconState::Hidden,
+            None,
+            &view.transport_dropdown,
+        ))
+    }
+}
+
+#[derive(Default)]
+struct AutoInstallWidget {
+    switch: SwitchStateHandle,
+}
+
+impl SettingsWidget for AutoInstallWidget {
+    type View = RemoteSessionsPageView;
+
+    fn search_terms(&self) -> &str {
+        "install upgrade worker remote host automatically"
+    }
+
+    fn render(
+        &self,
+        _view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        let checked = *RemoteSessionSettings::as_ref(app)
+            .auto_install_worker
+            .value();
+        render_body_item::<RemoteSessionsPageAction>(
+            i18n::tr("Install and upgrade ferry-remote on remote hosts").to_owned(),
+            None,
+            LocalOnlyIconState::Hidden,
+            ToggleState::Enabled,
+            appearance,
+            appearance
+                .ui_builder()
+                .switch(self.switch.clone())
+                .check(checked)
+                .build()
+                .on_click(|ctx, _, _| {
+                    ctx.dispatch_typed_action(RemoteSessionsPageAction::ToggleAutoInstall)
+                })
+                .finish(),
+            Some(
+                "When Ferry checks a host that has no ferry-remote or an older one, it copies its own there."
+                    .to_owned(),
+            ),
+        )
+    }
+}
+
+#[derive(Default)]
+struct ReattachWidget {
+    switch: SwitchStateHandle,
+}
+
+impl SettingsWidget for ReattachWidget {
+    type View = RemoteSessionsPageView;
+
+    fn search_terms(&self) -> &str {
+        "reattach restart restore reconnect wait"
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        app: &AppContext,
+    ) -> Box<dyn Element> {
+        let checked = *RemoteSessionSettings::as_ref(app)
+            .reattach_on_restart
+            .value();
+        let toggle = render_body_item::<RemoteSessionsPageAction>(
+            i18n::tr("Attach restored tabs to their remote sessions again").to_owned(),
+            None,
+            LocalOnlyIconState::Hidden,
+            ToggleState::Enabled,
+            appearance,
+            appearance
+                .ui_builder()
+                .switch(self.switch.clone())
+                .check(checked)
+                .build()
+                .on_click(|ctx, _, _| {
+                    ctx.dispatch_typed_action(RemoteSessionsPageAction::ToggleReattach)
+                })
+                .finish(),
+            None,
+        );
+        let mut column = Flex::column().with_child(toggle);
+        if checked {
+            column.add_child(spaced(render_dropdown_item(
+                appearance,
+                i18n::tr("Wait for the host to come online for up to"),
+                None,
+                None,
+                LocalOnlyIconState::Hidden,
+                None,
+                &view.reattach_wait_dropdown,
+            )));
+        }
+        column.finish()
+    }
+}

@@ -196,8 +196,8 @@ use crate::settings::{
     BlockVisibilitySettingsChangedEvent, CodeSettings, DebugSettings, DebugSettingsChangedEvent,
     EmacsBindingsSettings, FontSettings, FontSettingsChangedEvent, InputModeSettings,
     InputModeSettingsChangedEvent, InputSettings, PaneSettings, PaneSettingsChangedEvent,
-    PrivacySettings, PrivacySettingsChangedEvent, PrivacySettingsSnapshot, SelectionSettings,
-    VimBannerSettings,
+    PrivacySettings, PrivacySettingsChangedEvent, PrivacySettingsSnapshot, RemoteSessionSettings,
+    SelectionSettings, VimBannerSettings,
 };
 use crate::settings_view::keybindings::KeybindingChangedNotifier;
 use crate::settings_view::{flags, SettingsSection};
@@ -388,7 +388,8 @@ pub const EXECUTE_PENDING_COMMAND_DELAY: Duration = Duration::from_millis(100);
 
 /// How long a restored terminal waits for its remote host to be found online before giving up
 /// on attaching to its ferry-remote session again; longer than a host check may take.
-const REMOTE_REATTACH_TIMEOUT: Duration = Duration::from_secs(90);
+/// Settings choose it (`RemoteSessionSettings::reattach_wait_secs`), within these bounds.
+const REMOTE_REATTACH_TIMEOUT_BOUNDS: (u64, u64) = (10, 3600);
 
 pub const WARP_PROMPT_HEIGHT_LINES: f32 = 0.9;
 
@@ -12970,8 +12971,17 @@ impl TerminalView {
         let remote_hosts = RemoteHosts::handle(ctx);
         ctx.subscribe_to_model(&remote_hosts, |me, _, _, ctx| me.try_remote_reattach(ctx));
         remote_hosts.update(ctx, |hosts, ctx| hosts.refresh_if_stale(ctx));
+        let (low, high) = REMOTE_REATTACH_TIMEOUT_BOUNDS;
+        let wait = Duration::from_secs(
+            u64::from(
+                *RemoteSessionSettings::as_ref(ctx)
+                    .reattach_wait_secs
+                    .value(),
+            )
+            .clamp(low, high),
+        );
         let _ = ctx.spawn(
-            async { Timer::after(REMOTE_REATTACH_TIMEOUT).await },
+            async move { Timer::after(wait).await },
             |me, _, _| {
                 if me.is_awaiting_remote_host {
                     me.is_awaiting_remote_host = false;
@@ -12995,7 +13005,7 @@ impl TerminalView {
             return;
         };
         let attach = match hosts.status(&entry.key) {
-            Some(HostStatus::Online { .. }) => hosts.session_attach(&entry.key, session),
+            Some(HostStatus::Online { .. }) => hosts.session_attach(&entry.key, session, ctx),
             Some(HostStatus::Offline(_)) => {
                 log::info!("Not attaching to remote session {session} again: {host} is offline");
                 self.is_awaiting_remote_host = false;

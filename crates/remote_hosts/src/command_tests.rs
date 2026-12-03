@@ -9,11 +9,33 @@ const WORKER: &str = "/opt/ferry/ferry-remote";
 fn worker_commands_for_an_alias() {
     let target = Target::Alias("mac".into());
     assert_eq!(
-        worker_attach_command(Path::new(WORKER), Path::new(CONFIG), &target, "main", None),
+        worker_attach_command(
+            Path::new(WORKER),
+            Path::new(CONFIG),
+            &target,
+            "main",
+            None,
+            true
+        ),
         "/opt/ferry/ferry-remote -F /home/me/.ferry/ssh_config mac main"
     );
     assert_eq!(
-        worker_list_args(Path::new(CONFIG), &target),
+        worker_attach_command(
+            Path::new(WORKER),
+            Path::new(CONFIG),
+            &target,
+            "main",
+            None,
+            false
+        ),
+        "/opt/ferry/ferry-remote --no-udp -F /home/me/.ferry/ssh_config mac main"
+    );
+    assert_eq!(
+        worker_list_args(Path::new(CONFIG), &target, false),
+        ["--list", "--json", "--batch", "-F", CONFIG, "mac"]
+    );
+    assert_eq!(
+        worker_list_args(Path::new(CONFIG), &target, true),
         [
             "--list",
             "--json",
@@ -39,7 +61,8 @@ fn worker_command_for_an_address_quotes_what_needs_it() {
             Path::new(CONFIG),
             &target,
             "工作",
-            Some(0)
+            Some(0),
+            true
         ),
         "'/Applications/My Ferry.app/Contents/MacOS/ferry-remote' --history 0 \
          -F /home/me/.ferry/ssh_config -p 1111 -l orion 192.168.0.9 '工作'"

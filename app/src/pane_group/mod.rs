@@ -1239,7 +1239,10 @@ impl PaneGroup {
                     ctx,
                 );
 
-                if let Some(remote) = terminal_snapshot.remote_session {
+                let reattach = *crate::settings::RemoteSessionSettings::as_ref(ctx)
+                    .reattach_on_restart
+                    .value();
+                if let Some(remote) = terminal_snapshot.remote_session.filter(|_| reattach) {
                     terminal_view.update(ctx, |view, ctx| {
                         view.reattach_remote_session(remote.host, remote.session, ctx)
                     });

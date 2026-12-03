@@ -24,10 +24,12 @@ use remote_hosts::command::{
 use remote_hosts::device::{self, DeviceRecord};
 use remote_hosts::probe::{self, ProbeFailure, WorkerListing};
 use remote_hosts::ssh_config::{self, SshConfig};
+use settings::Setting as _;
 use warp_core::channel::ChannelState;
-use warpui::{Entity, ModelContext, SingletonEntity};
+use warpui::{AppContext, Entity, ModelContext, SingletonEntity};
 
 use crate::auth::auth_manager::{AuthManager, AuthManagerEvent};
+use crate::settings::{RemoteSessionSettings, RemoteTransport};
 use crate::terminal::shared_session::relay::relay_access;
 use crate::terminal::shell::ShellType;
 
@@ -402,8 +404,11 @@ impl RemoteHosts {
             .or_insert(HostStatus::Checking);
         let config_path = self.config_path.clone();
         let kind = entry.kind;
+        let install = *RemoteSessionSettings::as_ref(ctx)
+            .auto_install_worker
+            .value();
         ctx.spawn(
-            async move { check_host(&config_path, kind).await },
+            async move { check_host(&config_path, kind, install).await },
             move |me, status, ctx| {
                 if generation != me.generation || !me.entries.iter().any(|entry| entry.key == key) {
                     return;
@@ -455,7 +460,12 @@ impl RemoteHosts {
 
     /// How to attach to the session `session` of the host `key` (starting it when it does not
     /// exist yet), or `None` while the host is not online.
-    pub fn session_attach(&self, key: &HostKey, session: &str) -> Option<SessionAttach> {
+    pub fn session_attach(
+        &self,
+        key: &HostKey,
+        session: &str,
+        app: &AppContext,
+    ) -> Option<SessionAttach> {
         let Some(HostStatus::Online { target, listing }) = self.status(key) else {
             return None;
         };
@@ -489,6 +499,7 @@ impl RemoteHosts {
             target,
             session,
             after_setup.as_ref().map(|_| 0),
+            *RemoteSessionSettings::as_ref(app).transport.value() == RemoteTransport::Auto,
         );
         Some(SessionAttach {
             command,
@@ -625,7 +636,7 @@ async fn can_reach(address: IpAddr, port: u16, timeout: Duration) -> bool {
 }
 
 /// Checks a host and says what state it is in.
-async fn check_host(config_path: &Path, kind: EntryKind) -> HostStatus {
+async fn check_host(config_path: &Path, kind: EntryKind, install: bool) -> HostStatus {
     let target = match kind {
         EntryKind::Alias(alias) => Target::Alias(alias),
         EntryKind::Device(device) => {
@@ -642,7 +653,7 @@ async fn check_host(config_path: &Path, kind: EntryKind) -> HostStatus {
 
     let mut command = command::r#async::Command::new(worker_path());
     command
-        .args(worker_list_args(config_path, &target))
+        .args(worker_list_args(config_path, &target, install))
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     let output = command.output().boxed();

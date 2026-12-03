@@ -15134,6 +15134,18 @@ impl Workspace {
             context.set.insert(flags::RESTORE_SESSION_CONTEXT_FLAG);
         }
 
+        let remote_session_settings = crate::settings::RemoteSessionSettings::as_ref(app);
+        if *remote_session_settings.auto_install_worker {
+            context
+                .set
+                .insert(flags::AUTO_INSTALL_REMOTE_WORKER_CONTEXT_FLAG);
+        }
+        if *remote_session_settings.reattach_on_restart {
+            context
+                .set
+                .insert(flags::REATTACH_REMOTE_SESSIONS_CONTEXT_FLAG);
+        }
+
         if *session_settings.honor_ps1 {
             context.set.insert(flags::HONOR_PS1_CONTEXT_FLAG);
         }

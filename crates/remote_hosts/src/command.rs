@@ -89,15 +89,17 @@ fn worker_target_args(config_path: &Path, target: &Target) -> Vec<String> {
     args
 }
 
-/// The arguments for `ferry-remote` that check `target` without asking for anything,
-/// installing the worker there if it has none.
-pub fn worker_list_args(config_path: &Path, target: &Target) -> Vec<String> {
+/// The arguments for `ferry-remote` that check `target` without asking for anything, and
+/// with `install` install (or upgrade) the worker there if it has none (or an older one).
+pub fn worker_list_args(config_path: &Path, target: &Target, install: bool) -> Vec<String> {
     let mut args = vec![
         "--list".to_owned(),
         "--json".to_owned(),
         "--batch".to_owned(),
-        "--install".to_owned(),
     ];
+    if install {
+        args.push("--install".to_owned());
+    }
     args.extend(worker_target_args(config_path, target));
     args
 }
@@ -118,16 +120,20 @@ pub fn worker_kill_args(config_path: &Path, target: &Target, session: &str) -> V
 /// `ferry-remote`, creating it if it does not exist. `session` must have passed
 /// [`validate_session_name`].
 /// With `history_bytes`, that much earlier output is replayed when attaching (the worker's
-/// default otherwise). A session that is started runs the host's `RemoteCommand` from the
-/// SSH configuration first, such as `cd ~/repos`.
+/// default otherwise). Without `udp` the connection stays on SSH. A session that is started
+/// runs the host's `RemoteCommand` from the SSH configuration first, such as `cd ~/repos`.
 pub fn worker_attach_command(
     worker: &Path,
     config_path: &Path,
     target: &Target,
     session: &str,
     history_bytes: Option<u64>,
+    udp: bool,
 ) -> String {
     let mut args = vec![local_path(worker)];
+    if !udp {
+        args.push("--no-udp".to_owned());
+    }
     if let Some(bytes) = history_bytes {
         args.push("--history".to_owned());
         args.push(bytes.to_string());

@@ -219,6 +219,10 @@ pub(crate) fn is_ferry_remote_attach(command: &str) -> bool {
                     | "clipboard"
                     | "history"
                     | "open-udp"
+                    | "status"
+                    | "restart-daemon"
+                    | "kill"
+                    | "--kill"
             )
         })
 }
