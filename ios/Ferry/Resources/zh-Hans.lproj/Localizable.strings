@@ -1,0 +1,75 @@
+/* Hosts */
+"Loading…" = "加载中…";
+"No other Ferry installations on this account." = "这个账号下还没有其他 Ferry 设备。";
+"My devices" = "我的设备";
+"Sign in to see your devices" = "登录以查看你的设备";
+"Your computers running Ferry show up here once you sign in with the same account." = "用同一个账号登录后，运行 Ferry 的电脑会显示在这里。";
+"Hosts" = "主机";
+"Add host" = "添加主机";
+"Name (optional)" = "名称（可选）";
+"Host or IP address" = "主机名或 IP 地址";
+"Port" = "端口";
+"User" = "用户名";
+"The host needs Ferry or ferry-remote installed, and this device's key in its authorized_keys (see Settings)." = "主机上需要装有 Ferry 或 ferry-remote，并把本机的公钥加入 authorized_keys（见“设置”）。";
+"Cancel" = "取消";
+"Add" = "添加";
+
+/* Settings */
+"Settings" = "设置";
+"Account" = "账号";
+"Signed in as" = "已登录";
+"Sign out" = "退出登录";
+"Make a new key" = "生成新密钥";
+"This device's key" = "本机密钥";
+"Hosts let this iPhone in once its public key is in ~/.ssh/authorized_keys. The private key never leaves the device." = "把公钥加入主机的 ~/.ssh/authorized_keys 后，这台 iPhone 就能连接该主机。私钥不会离开本机。";
+"Hosts that let the current key in will no longer let this iPhone in." = "已授权当前密钥的主机将无法再被这台 iPhone 连接。";
+"About" = "关于";
+"Version" = "版本";
+"Done" = "完成";
+"Copied" = "已复制";
+"Copy key" = "复制公钥";
+"Copy install command" = "复制安装命令";
+"Email" = "邮箱";
+"Password" = "密码";
+"Sign in" = "登录";
+"Signed out. Sign in again." = "已退出登录，请重新登录。";
+"Wrong email or password." = "邮箱或密码错误。";
+
+/* Sessions */
+"Connecting to %@…" = "正在连接 %@…";
+"New session" = "新建会话";
+"Name" = "名称";
+"Open" = "打开";
+"Letters, digits, “.”, “_” and “-”." = "可使用字母、数字、“.”、“_”和“-”。";
+"Could not end the session" = "无法结束会话";
+"OK" = "好";
+"No sessions yet. Tap + to start one." = "还没有会话，点 + 新建一个。";
+"End" = "结束";
+"Exited" = "已退出";
+"Running a command" = "正在运行命令";
+"Idle" = "空闲";
+"%@@%@ does not let this iPhone in yet" = "%1$@@%2$@ 还没有授权这台 iPhone";
+"Run this on the host (or add the key to ~/.ssh/authorized_keys yourself), then try again:" = "在主机上运行下面的命令（或自己把公钥加入 ~/.ssh/authorized_keys），然后重试：";
+"Copy command" = "复制命令";
+"The host's key changed" = "主机密钥已变化";
+"This can mean the host was reinstalled, or that someone is in the middle. Only trust the new key if you know why it changed." = "可能是主机重装过，也可能有人在中间拦截。只有在你清楚原因时才信任新密钥。";
+"Trust the new key" = "信任新密钥";
+"ferry-remote is not installed on this host" = "这台主机上没有安装 ferry-remote";
+"Connect to it once from Ferry on a computer (Remote hosts panel), which installs it, then try again." = "先在电脑上的 Ferry（远程主机面板）连接一次这台主机，会自动安装，然后重试。";
+"Could not connect" = "无法连接";
+"Tried:" = "尝试过：";
+"Try again" = "重试";
+"The host has no address." = "这台主机没有可用的地址。";
+
+/* Terminal */
+"The session ended (exit code %d)." = "会话已结束（退出码 %d）。";
+"Detached. The session keeps running." = "已断开，会话仍在运行。";
+"Connecting…" = "正在连接…";
+"Connected" = "已连接";
+"Connection lost, reconnecting…" = "连接中断，正在重连…";
+"Larger text" = "放大文字";
+"Smaller text" = "缩小文字";
+"Fit the session to this screen" = "按本机屏幕调整会话尺寸";
+"Message" = "输入消息";
+"Press Return after sending" = "发送后按回车";
+"Send" = "发送";

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Builds ios/FerryCore (Rust) for iPhones and the iOS simulator, generates its Swift bindings
+# and packs it as ios/Ferry/Core/FerryCoreFFI.xcframework plus ios/Ferry/Core/FerryCore.swift.
+# Run on a Mac with Xcode and the aarch64-apple-ios(-sim) Rust targets.
+#
+#   ios/scripts/build-core [--debug]
+set -euo pipefail
+
+cd "$(dirname "$0")/../FerryCore"
+profile=release
+cargo_profile=(--release)
+if [[ "${1:-}" == "--debug" ]]; then
+  profile=debug
+  cargo_profile=()
+fi
+export IPHONEOS_DEPLOYMENT_TARGET=17.0
+
+for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+  cargo build "${cargo_profile[@]}" --lib --target "$target"
+done
+
+out=../Ferry/Core
+generated=target/uniffi
+rm -rf "$generated"
+cargo run --quiet --features bindgen --bin uniffi-bindgen -- generate \
+  --library "target/aarch64-apple-ios/$profile/libferry_core.a" \
+  --language swift --out-dir "$generated"
+
+headers="$generated/headers"
+mkdir -p "$headers"
+cp "$generated/ferry_coreFFI.h" "$headers/"
+cp "$generated/ferry_coreFFI.modulemap" "$headers/module.modulemap"
+
+mkdir -p "$out"
+rm -rf "$out/FerryCoreFFI.xcframework"
+xcodebuild -create-xcframework \
+  -library "target/aarch64-apple-ios/$profile/libferry_core.a" -headers "$headers" \
+  -library "target/aarch64-apple-ios-sim/$profile/libferry_core.a" -headers "$headers" \
+  -output "$out/FerryCoreFFI.xcframework" >/dev/null
+cp "$generated/ferry_core.swift" "$out/FerryCore.swift"
+echo "built $out/FerryCoreFFI.xcframework and $out/FerryCore.swift ($profile)"

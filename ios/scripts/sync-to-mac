@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Copies the iOS sources (and the Rust crates they build from) from this checkout to the Mac's
+# worktree, for building there. Generated files on the Mac (Core/, the Xcode project) stay.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+mac="${FERRY_IOS_MAC:-macmini-m6:/Volumes/ssd-mac-os/repos/ferry-ios}"
+rsync -a --delete --exclude Core --exclude Ferry.xcodeproj --exclude build "$root/ios/Ferry/" "$mac/ios/Ferry/"
+rsync -a --delete --exclude target "$root/ios/FerryCore/" "$mac/ios/FerryCore/"
+rsync -a "$root/ios/scripts/" "$mac/ios/scripts/"
+rsync -a --delete "$root/crates/ferry_remote/" "$mac/crates/ferry_remote/"

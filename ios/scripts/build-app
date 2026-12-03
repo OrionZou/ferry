@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Builds the iOS app on the Mac: regenerates the Xcode project from Ferry/project.yml, then
+# builds for a simulator (default) or a connected iPhone.
+#
+#   ios/scripts/build-app [--sim SIMULATOR_ID | --device] [--team TEAM_ID]
+#
+# Needs ios/scripts/build-core run first (it makes Ferry/Core/).
+set -euo pipefail
+cd "$(dirname "$0")/../Ferry"
+destination="generic/platform=iOS Simulator"
+# Simulators run ad-hoc signed apps; signing gives the app its keychain access.
+signing=(CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual)
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --sim) destination="id=$2"; shift 2 ;;
+    --device) destination="generic/platform=iOS"; signing=(-allowProvisioningUpdates); shift ;;
+    --team) signing+=(DEVELOPMENT_TEAM="$2"); shift 2 ;;
+    *) echo "unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+xcodegen generate --quiet
+xcodebuild -project Ferry.xcodeproj -scheme Ferry -configuration Debug \
+  -destination "$destination" -derivedDataPath ../build \
+  -skipPackagePluginValidation -skipMacroValidation "${signing[@]}" build 2>&1 |
+  grep -E '^/.*(error|warning):|BUILD (SUCCEEDED|FAILED)' | sort -u
