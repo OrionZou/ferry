@@ -568,7 +568,8 @@ impl Channel {
 
         if packet.cols > 0 && self.size != Some((packet.cols, packet.rows)) {
             self.size = Some((packet.cols, packet.rows));
-            self.session.resize(packet.cols, packet.rows);
+            self.session
+                .resize(&self.client_id, packet.cols, packet.rows);
         }
 
         if !packet.input.is_empty() {

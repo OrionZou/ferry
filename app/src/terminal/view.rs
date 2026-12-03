@@ -106,7 +106,7 @@ use warpui::elements::{
     Stack, Text,
 };
 use warpui::event::ModifiersState;
-use warpui::fonts::{Cache as FontCache, FamilyId, Properties};
+use warpui::fonts::{Cache as FontCache, FamilyId, Properties, Weight};
 use warpui::geometry::vector::{vec2f, Vector2F};
 use warpui::image_cache::ImageType;
 use warpui::keymap::Keystroke;
@@ -1396,6 +1396,8 @@ pub enum ContextMenuType {
     Prompt { position: Vector2F },
     /// Opened via right-clicking on the input box.
     Input { position: Vector2F },
+    /// Opened with the menu button of the bar shown over a remote session.
+    RemoteBar,
 }
 
 impl ContextMenuType {
@@ -1425,6 +1427,7 @@ impl ContextMenuType {
             ContextMenuType::AltScreen { position } => Some(*position),
             ContextMenuType::Prompt { position } => Some(*position),
             ContextMenuType::Input { position } => Some(*position),
+            ContextMenuType::RemoteBar => None,
         }
     }
 }
@@ -1442,6 +1445,7 @@ impl ContextMenuInfo {
             ContextMenuType::Prompt { .. } => "Prompt",
             ContextMenuType::Input { .. } => "Input",
             ContextMenuType::AltScreen { .. } => "AltScreen",
+            ContextMenuType::RemoteBar => "RemoteBar",
         }
     }
 
@@ -1460,6 +1464,7 @@ impl ContextMenuInfo {
             ContextMenuType::Prompt { .. } => "RightClick",
             ContextMenuType::Input { .. } => "RightClick",
             ContextMenuType::AltScreen { .. } => "AltScreen",
+            ContextMenuType::RemoteBar => "RemoteBarButton",
         }
     }
 }
@@ -1533,6 +1538,9 @@ struct TerminalViewMouseStates {
     alt_screen_area: MouseStateHandle,
     alt_screen_share_button: MouseStateHandle,
     alt_screen_menu_button: MouseStateHandle,
+    /// The buttons of the bar shown over a remote session.
+    remote_bar_share_button: MouseStateHandle,
+    remote_bar_menu_button: MouseStateHandle,
 }
 
 /// An enum representing the different states that a terminal view can be in,
@@ -1694,8 +1702,6 @@ pub struct TerminalView {
     is_slow_bootstrap_banner_open: bool,
     /// The bar at the top of the pane while the connection to a remote ferry-ssh-worker
     /// session is lost, and briefly once it is back, instead of lines in its output.
-    remote_link_lost_banner: ViewHandle<Banner<TerminalAction>>,
-    remote_link_back_banner: ViewHandle<Banner<TerminalAction>>,
     remote_link_notice: Option<RemoteLinkNotice>,
     /// Counts the notices shown, so that hiding "back" after a while leaves a later one.
     remote_link_notices_shown: u64,
@@ -2306,21 +2312,6 @@ impl TerminalView {
             },
         );
 
-        let remote_link_lost_banner = ctx.add_typed_action_view(|_| {
-            Banner::new_without_close(BannerTextContent::formatted_text(vec![
-                FormattedTextFragment::plain_text(i18n::tr(
-                    "Connection to the remote session lost, reconnecting… (press Ctrl-^ then . to detach)",
-                )),
-            ]))
-            .with_icon(icons::Icon::CloudOffline)
-        });
-        let remote_link_back_banner = ctx.add_typed_action_view(|_| {
-            Banner::new_without_close(BannerTextContent::formatted_text(vec![
-                FormattedTextFragment::plain_text(i18n::tr("Reconnected to the remote session")),
-            ]))
-            .with_icon(icons::Icon::Check)
-        });
-
         ctx.subscribe_to_model(&sessions, |me, _, event, ctx| {
             me.handle_sessions_event(event.clone(), ctx);
         });
@@ -2625,8 +2616,6 @@ impl TerminalView {
             pending_command_queue: Default::default(),
             slow_bootstrap_banner,
             is_slow_bootstrap_banner_open: false,
-            remote_link_lost_banner,
-            remote_link_back_banner,
             remote_link_notice: None,
             remote_link_notices_shown: 0,
             incompatible_configuration_banner,
@@ -11516,6 +11505,162 @@ impl TerminalView {
         self.with_alt_screen_buttons(element, model, app)
     }
 
+    fn remote_bar_menu_position_id(&self) -> String {
+        format!("remote_bar_menu_button_{}", self.view_id)
+    }
+
+    /// The bar shown over a remote ferry-ssh-worker session for as long as it is attached: it
+    /// says whether the connection is up (green) or lost and being restored (red), and has the
+    /// buttons to share the session and to open the pane's menu.
+    fn render_remote_bar(
+        &self,
+        model: &TerminalModel,
+        appearance: &Appearance,
+    ) -> Option<Box<dyn Element>> {
+        const ICON_SIZE: f32 = 14.;
+        const BUTTON_ICON_SIZE: f32 = 18.;
+        let is_up = self.remote_link_state?;
+        if model.shared_session_status().is_viewer() {
+            return None;
+        }
+        let theme = appearance.theme();
+        let green = theme.ui_green_color();
+        let (background, text_color, accent, icon) = if is_up {
+            let background = ColorU::new(green.r, green.g, green.b, 64);
+            (
+                background,
+                theme.main_text_color(theme.background()).into_solid(),
+                green,
+                icons::Icon::Check,
+            )
+        } else {
+            let red = theme.ui_error_color();
+            (
+                red,
+                ColorU::white(),
+                ColorU::white(),
+                icons::Icon::CloudOffline,
+            )
+        };
+        let place = match (&self.remote_host, &self.remote_session_name) {
+            (Some(host), Some(session)) => format!(" · {host} / {session}"),
+            (None, Some(session)) => format!(" · {session}"),
+            (Some(host), None) => format!(" · {host}"),
+            (None, None) => String::new(),
+        };
+        let message = match (is_up, self.remote_link_notice) {
+            (false, _) => i18n::tr(
+                "Connection to the remote session lost, reconnecting… (press Ctrl-^ then . to detach)",
+            )
+            .to_owned(),
+            (true, Some(RemoteLinkNotice::Back)) => {
+                format!("{}{place}", i18n::tr("Reconnected to the remote session"))
+            }
+            (true, _) => format!("{}{place}", i18n::tr("Connected")),
+        };
+        let text = Text::new_inline(
+            message,
+            appearance.ui_font_family(),
+            appearance.ui_font_size(),
+        )
+        .with_color(text_color)
+        .with_style(Properties::default().weight(if is_up {
+            Weight::Normal
+        } else {
+            Weight::Semibold
+        }))
+        .finish();
+        let status_icon = ConstrainedBox::new(icon.to_warpui_icon(accent.into()).finish())
+            .with_width(ICON_SIZE)
+            .with_height(ICON_SIZE)
+            .finish();
+
+        let mut row = Flex::row()
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_spacing(8.)
+            .with_child(status_icon)
+            .with_child(Shrinkable::new(1., Align::new(text).left().finish()).finish());
+
+        let button_icon = |icon: icons::Icon, color: ColorU| {
+            Container::new(
+                ConstrainedBox::new(icon.to_warpui_icon(color.into()).finish())
+                    .with_width(BUTTON_ICON_SIZE)
+                    .with_height(BUTTON_ICON_SIZE)
+                    .finish(),
+            )
+            .with_uniform_padding(3.)
+        };
+        let button_color = if is_up {
+            theme.sub_text_color(theme.background()).into_solid()
+        } else {
+            ColorU::white()
+        };
+        let can_share = FeatureFlag::CreatingSharedSessions.is_enabled()
+            && ContextFlag::CreateSharedSession.is_enabled();
+        if can_share {
+            let is_sharing = model.shared_session_status().is_active_sharer();
+            row.add_child(render_hoverable_block_button(
+                button_icon(
+                    icons::Icon::Share,
+                    if is_sharing && is_up {
+                        theme.accent().into_solid()
+                    } else {
+                        button_color
+                    },
+                ),
+                Some(ToolbeltButtonTooltip {
+                    label: if is_sharing {
+                        i18n::tr("Copy session sharing link").to_string()
+                    } else {
+                        i18n::tr("Share session...").to_string()
+                    },
+                    tool_tip_below_button: true,
+                }),
+                false,
+                true,
+                self.mouse_states.remote_bar_share_button.clone(),
+                theme,
+                appearance.ui_builder(),
+                move |ctx, _, _| {
+                    if is_sharing {
+                        ctx.dispatch_typed_action(TerminalAction::CopySharedSessionLink {
+                            source: SharedSessionActionSource::RightClickMenu,
+                        });
+                    } else {
+                        ctx.dispatch_typed_action(TerminalAction::ContextMenu(
+                            ContextMenuAction::OpenShareSessionModal,
+                        ));
+                    }
+                },
+            ));
+        }
+        row.add_child(
+            SavePosition::new(
+                render_hoverable_block_button(
+                    button_icon(icons::Icon::DotsVertical, button_color),
+                    None,
+                    false,
+                    true,
+                    self.mouse_states.remote_bar_menu_button.clone(),
+                    theme,
+                    appearance.ui_builder(),
+                    |ctx, _, _| ctx.dispatch_typed_action(TerminalAction::RemoteBarMenu),
+                ),
+                &self.remote_bar_menu_position_id(),
+            )
+            .finish(),
+        );
+
+        Some(
+            Container::new(row.finish())
+                .with_background_color(background)
+                .with_padding_left(12.)
+                .with_padding_right(6.)
+                .with_vertical_padding(2.)
+                .finish(),
+        )
+    }
+
     /// Shows buttons over a full-screen program while its area is hovered, as blocks show theirs:
     /// one shares the session (or copies its link while it is shared), and one opens the menu
     /// that right-clicking opens, which the program may take for itself.
@@ -11527,7 +11672,11 @@ impl TerminalView {
     ) -> Box<dyn Element> {
         let can_share = FeatureFlag::CreatingSharedSessions.is_enabled()
             && ContextFlag::CreateSharedSession.is_enabled();
-        if model.shared_session_status().is_viewer() || !can_share {
+        // A remote session's bar has these buttons.
+        if model.shared_session_status().is_viewer()
+            || !can_share
+            || self.remote_link_state.is_some()
+        {
             return content;
         }
         let appearance = Appearance::as_ref(app);
@@ -13491,6 +13640,7 @@ impl TypedActionView for TerminalView {
             | MaybeDismissToolTip { .. }
             | MaybeClearAltSelect
             | AltScreenContextMenu { .. }
+            | RemoteBarMenu
             | AltSelect(_)
             | AltMouseAction(_)
             | ToggleMaximizePane
@@ -13572,6 +13722,16 @@ impl TypedActionView for TerminalView {
             }
             AltSelect(select_action) => self.alt_select(select_action, ctx),
             AltScreenContextMenu { position } => self.alt_screen_context_menu(*position, ctx),
+            RemoteBarMenu => {
+                let menu_items = self.rebuild_alt_screen_context_menu_items(ctx);
+                self.show_context_menu(
+                    ContextMenuState {
+                        menu_type: ContextMenuType::RemoteBar,
+                    },
+                    menu_items,
+                    ctx,
+                );
+            }
             AltMouseAction(mouse_state) => self.alt_mouse_action(mouse_state, ctx),
             BlockListContextMenu(menu_state) => self.block_list_context_menu(menu_state, ctx),
             CloseContextMenu => self.close_context_menu(ctx, true),
@@ -14088,6 +14248,16 @@ impl View for TerminalView {
                     ChildAnchor::BottomLeft,
                 ),
             ),
+            Some(ContextMenuType::RemoteBar) => stack.add_positioned_overlay_child(
+                ChildView::new(&self.context_menu).finish(),
+                OffsetPositioning::offset_from_save_position_element(
+                    self.remote_bar_menu_position_id(),
+                    vec2f(0., 4.),
+                    PositionedElementOffsetBounds::WindowByPosition,
+                    PositionedElementAnchor::BottomRight,
+                    ChildAnchor::TopRight,
+                ),
+            ),
             Some(ContextMenuType::AltScreen { position }) => stack.add_positioned_overlay_child(
                 ChildView::new(&self.context_menu).finish(),
                 OffsetPositioning::offset_from_parent(
@@ -14146,12 +14316,8 @@ impl View for TerminalView {
             .and_then(|s| s.reconnecting_banner())
         {
             stack.add_child(ChildView::new(reconnecting_banner).finish());
-        } else if let Some(notice) = self.remote_link_notice {
-            let banner = match notice {
-                RemoteLinkNotice::Lost => &self.remote_link_lost_banner,
-                RemoteLinkNotice::Back => &self.remote_link_back_banner,
-            };
-            stack.add_child(ChildView::new(banner).finish());
+        } else if self.remote_link_state.is_some() {
+            // The remote session's bar says how its connection is.
         } else if !model.shared_session_status().is_viewer() {
             // We don't care about these banners for shared session viewers.
 
@@ -14283,6 +14449,14 @@ impl View for TerminalView {
             )
         } else {
             SavePosition::new(stack.finish(), &self.terminal_position_id()).finish()
+        };
+        // The bar takes its own row, so the terminal's grid is the rest of the pane.
+        let element = match self.render_remote_bar(&model, appearance) {
+            Some(bar) => Flex::column()
+                .with_child(bar)
+                .with_child(Shrinkable::new(1., element).finish())
+                .finish(),
+            None => element,
         };
 
         if self.is_file_drop_target && FeatureFlag::SshDragAndDrop.is_enabled() {

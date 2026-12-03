@@ -105,6 +105,36 @@ pub(crate) struct Session {
     /// When the user last pressed Ctrl-C (or the like), in [`datagram::now_ms`] time; 0 for
     /// never. Programs are not held back for a while after, so that they can stop.
     interrupted_ms: AtomicU32,
+    /// The terminal size each client last reported, by client id.
+    client_sizes: Mutex<ClientSizes>,
+}
+
+/// The terminal sizes of a session's clients. A session has one size, so the client that
+/// resized or typed last decides it, as tmux's `window-size latest` does: when the same session
+/// is open on two devices, the one being used gets its own size back as soon as it is typed
+/// into, rather than keeping the output laid out for the other one's width.
+#[derive(Debug, Default)]
+pub(crate) struct ClientSizes {
+    sizes: HashMap<String, (u16, u16)>,
+}
+
+impl ClientSizes {
+    /// Notes that `client_id` reported `size`; returns the size to set, if it is usable.
+    pub(crate) fn reported(&mut self, client_id: &str, size: (u16, u16)) -> Option<(u16, u16)> {
+        if size.0 == 0 || size.1 == 0 {
+            return None;
+        }
+        self.sizes.insert(client_id.to_owned(), size);
+        Some(size)
+    }
+
+    /// The size to set because `client_id` typed, when it differs from `current`.
+    pub(crate) fn typed(&self, client_id: &str, current: Option<(u16, u16)>) -> Option<(u16, u16)> {
+        self.sizes
+            .get(client_id)
+            .copied()
+            .filter(|size| Some(*size) != current)
+    }
 }
 
 pub(crate) struct SessionState {
@@ -199,6 +229,11 @@ impl Session {
             return Ok((*total, &[]));
         }
         let fresh = &data[skip..];
+        // The program gets the typing client's size before its input.
+        let size = self.sizes().typed(client_id, self.terminal.size());
+        if let Some((cols, rows)) = size {
+            self.terminal.resize(cols, rows);
+        }
         if skip::is_interrupt(fresh) {
             self.interrupted_ms
                 .store(datagram::now_ms().max(1), Ordering::Relaxed);
@@ -219,8 +254,14 @@ impl Session {
         at != 0 && datagram::now_ms().wrapping_sub(at) < skip::SKIP_WINDOW.as_millis() as u32
     }
 
-    pub(crate) fn resize(&self, cols: u16, rows: u16) {
-        if cols > 0 && rows > 0 && self.terminal.size() != Some((cols, rows)) {
+    fn sizes(&self) -> MutexGuard<'_, ClientSizes> {
+        self.client_sizes.lock().expect("sizes lock")
+    }
+
+    /// Takes the size `client_id` reported.
+    pub(crate) fn resize(&self, client_id: &str, cols: u16, rows: u16) {
+        let size = self.sizes().reported(client_id, (cols, rows));
+        if let Some((cols, rows)) = size.filter(|size| self.terminal.size() != Some(*size)) {
             self.terminal.resize(cols, rows);
         }
     }
@@ -618,6 +659,7 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
             exit_code: None,
         }),
         input_received: Mutex::new(HashMap::new()),
+        client_sizes: Mutex::new(ClientSizes::default()),
         progress: Condvar::new(),
         interrupted_ms: AtomicU32::new(0),
     });
@@ -867,14 +909,17 @@ fn serve_attach(
         thread::spawn(move || send_stream(&session, writer, &receiver, from, &acked, options))
     };
 
-    // The most recently attached client decides the size. A full-screen program in a session
-    // attached afresh is made to redraw by changing the size briefly.
+    // The most recently attached client decides the size (see [`ClientSizes`]). A full-screen
+    // program in a session attached afresh is made to redraw by changing the size briefly.
     let is_fresh = request.resume_output_offset.is_none();
     if !created && is_fresh && busy && request.rows > 1 {
         session.terminal.resize(request.cols, request.rows - 1);
         thread::sleep(Duration::from_millis(30));
     }
     session.terminal.resize(request.cols, request.rows);
+    session
+        .sizes()
+        .reported(&request.client_id, (request.cols, request.rows));
 
     let result = read_client_input(
         &session,
@@ -1142,7 +1187,7 @@ fn read_client_input(
                 }
                 let _ = sender.send(StreamEvent::Control(ServerMessage::InputAck { received }));
             }
-            ClientMessage::Resize { cols, rows } => session.resize(cols, rows),
+            ClientMessage::Resize { cols, rows } => session.resize(client_id, cols, rows),
             ClientMessage::Ping => {
                 let _ = sender.send(StreamEvent::Control(ServerMessage::Pong));
             }
@@ -1153,3 +1198,7 @@ fn read_client_input(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "daemon_tests.rs"]
+mod tests;

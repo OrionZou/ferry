@@ -307,6 +307,7 @@
   "Confirm new password": "确认新密码",
   "Confirm your email address": "验证邮箱",
   "Connect": "连接",
+  "Connected": "已连接",
   "Connection to the remote session lost, reconnecting… (press Ctrl-^ then . to detach)": "与远程会话的连接已中断，正在重连…（按 Ctrl-^ 再按 . 可断开）",
   "Continue": "继续",
   "Continue sharing": "继续共享",

@@ -114,6 +114,8 @@ pub enum TerminalAction {
     AltScreenContextMenu {
         position: Vector2F,
     },
+    /// Opens the menu of the bar shown over a remote session.
+    RemoteBarMenu,
     AltSelect(SelectAction<Point>),
     MaybeClearAltSelect,
     AltMouseAction(MouseState),
@@ -314,6 +316,7 @@ impl fmt::Debug for TerminalAction {
             AltScreenContextMenu { position } => {
                 write!(f, "AltScreenContextMenu {{ position: {position:?} }}")
             }
+            RemoteBarMenu => f.write_str("RemoteBarMenu"),
             BlockListContextMenu(menu) => write!(f, "BlockListContextMenu({menu:?})"),
             CloseContextMenu => f.write_str("CloseContextMenu"),
             Paste => f.write_str("Paste"),
