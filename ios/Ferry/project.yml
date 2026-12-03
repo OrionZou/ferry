@@ -11,7 +11,7 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     # Free (personal team) signing: pick your team in Xcode, or pass DEVELOPMENT_TEAM.
     CODE_SIGN_STYLE: Automatic
-    DEVELOPMENT_TEAM: ""
+    DEVELOPMENT_TEAM: Z6796RGFBG
 packages:
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm

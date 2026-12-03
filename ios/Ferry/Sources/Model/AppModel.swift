@@ -39,6 +39,11 @@ final class AppModel: ObservableObject {
         }
         #endif
         loadKey()
+        #if DEBUG
+        if TestHooks.environment["FERRY_TEST_PRINT_KEY"] != nil {
+            print("FERRY_PUBLIC_KEY \(publicKey)")
+        }
+        #endif
         Task {
             accountEmail = await supabase.email
             if accountEmail != nil { await refreshDevices() }

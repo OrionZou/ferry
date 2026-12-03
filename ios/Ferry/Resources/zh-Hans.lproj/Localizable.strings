@@ -70,6 +70,9 @@
 "Larger text" = "放大文字";
 "Smaller text" = "缩小文字";
 "Fit the session to this screen" = "按本机屏幕调整会话尺寸";
-"Message" = "输入消息";
-"Press Return after sending" = "发送后按回车";
-"Send" = "发送";
+"Listening…" = "正在听…";
+"Type or hold the mic to talk" = "输入，或按住麦克风说话";
+"Hold to talk" = "按住说话";
+"Allow speech recognition for Ferry in Settings." = "请在“设置”里允许 Ferry 使用语音识别。";
+"Allow the microphone for Ferry in Settings." = "请在“设置”里允许 Ferry 使用麦克风。";
+"Speech recognition is not available right now." = "语音识别暂时不可用。";

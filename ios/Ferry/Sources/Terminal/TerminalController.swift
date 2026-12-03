@@ -17,7 +17,7 @@ final class TerminalController: NSObject, ObservableObject, TerminalViewDelegate
     @MainActor @Published private(set) var link = Link.connecting
     @MainActor @Published private(set) var notice: String?
 
-    let terminalView: TerminalView
+    let terminalView: PassiveTerminalView
     let sessionName: String
     private let host: FerryHost
     private var session: FerrySession?
@@ -28,13 +28,15 @@ final class TerminalController: NSObject, ObservableObject, TerminalViewDelegate
     init(host: FerryHost, sessionName: String, fontSize: CGFloat) {
         self.host = host
         self.sessionName = sessionName
-        terminalView = TerminalView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        terminalView = PassiveTerminalView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         super.init()
         terminalView.terminalDelegate = self
         terminalView.nativeBackgroundColor = Theme.terminalBackground
         terminalView.nativeForegroundColor = Theme.terminalForeground
         terminalView.caretColor = UIColor(Theme.accent)
         terminalView.keyboardAppearance = .dark
+        // Typing goes through the input bar below the terminal (see `InputBar`).
+        terminalView.inputAccessoryView = nil
         setFontSize(fontSize)
     }
 
@@ -182,4 +184,11 @@ final class TerminalController: NSObject, ObservableObject, TerminalViewDelegate
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
 
     func notification(source: TerminalView, title: String, body: String) {}
+}
+
+/// A terminal that shows the session but does not take the keyboard: typing goes through the
+/// app's input bar, with the system keyboard (input methods, dictation). Taps still select text
+/// and scroll.
+final class PassiveTerminalView: TerminalView {
+    override var canBecomeFirstResponder: Bool { false }
 }

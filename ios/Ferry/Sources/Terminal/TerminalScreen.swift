@@ -10,7 +10,6 @@ struct TerminalScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("terminalFontSize") private var fontSize = 11.0
-    @State private var composing = false
 
     init(target: HostTarget, host: FerryHost, session: String) {
         self.target = target
@@ -28,7 +27,8 @@ struct TerminalScreen: View {
             statusBar
             TerminalHost(controller: controller)
                 .background(SwiftUI.Color(Theme.terminalBackground))
-            KeyBar(controller: controller, composing: $composing)
+            KeyRow(controller: controller)
+            InputBar(controller: controller)
         }
         .background(SwiftUI.Color(Theme.terminalBackground).ignoresSafeArea())
         .onAppear {
@@ -40,9 +40,6 @@ struct TerminalScreen: View {
         }
         .onChange(of: fontSize) { _, size in
             controller.setFontSize(CGFloat(size))
-        }
-        .sheet(isPresented: $composing) {
-            ComposeView(controller: controller)
         }
     }
 
@@ -131,11 +128,9 @@ private struct TerminalHost: UIViewRepresentable {
     func updateUIView(_ view: TerminalView, context: Context) {}
 }
 
-/// Keys the iPhone keyboard lacks, and the compose button. Shown below the terminal whether
-/// the keyboard is up or not.
-private struct KeyBar: View {
+/// Keys the iPhone keyboard lacks, in one row above the input bar.
+private struct KeyRow: View {
     let controller: TerminalController
-    @Binding var composing: Bool
 
     private struct Key: Identifiable {
         let id: String
@@ -144,110 +139,142 @@ private struct KeyBar: View {
         let bytes: [UInt8]
     }
 
-    private let keys: [Key] = [
+    private static let keys: [Key] = [
         Key(id: "esc", label: "esc", symbol: nil, bytes: [27]),
         Key(id: "ctrl-c", label: "^C", symbol: nil, bytes: [3]),
         Key(id: "tab", label: "tab", symbol: nil, bytes: [9]),
+        // Shift-Tab, which Claude Code uses to switch modes.
+        Key(id: "backtab", label: "⇧tab", symbol: nil, bytes: [27, 91, 90]),
         Key(id: "up", label: "", symbol: "arrow.up", bytes: [27, 91, 65]),
         Key(id: "down", label: "", symbol: "arrow.down", bytes: [27, 91, 66]),
         Key(id: "left", label: "", symbol: "arrow.left", bytes: [27, 91, 68]),
         Key(id: "right", label: "", symbol: "arrow.right", bytes: [27, 91, 67]),
+        Key(id: "backspace", label: "", symbol: "delete.left", bytes: [127]),
         Key(id: "enter", label: "", symbol: "return", bytes: [13]),
         Key(id: "ctrl-d", label: "^D", symbol: nil, bytes: [4]),
         Key(id: "ctrl-z", label: "^Z", symbol: nil, bytes: [26]),
         Key(id: "ctrl-r", label: "^R", symbol: nil, bytes: [18]),
-        Key(id: "slash", label: "/", symbol: nil, bytes: [47]),
-        Key(id: "pipe", label: "|", symbol: nil, bytes: [124]),
-        Key(id: "tilde", label: "~", symbol: nil, bytes: [126]),
+        Key(id: "ctrl-l", label: "^L", symbol: nil, bytes: [12]),
     ]
 
     var body: some View {
-        HStack(spacing: 6) {
-            Button {
-                composing = true
-            } label: {
-                Image(systemName: "square.and.pencil")
-                    .frame(width: 40, height: 36)
-                    .background(Theme.accent.opacity(0.25), in: RoundedRectangle(cornerRadius: 6))
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(keys) { key in
-                        Button {
-                            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                            controller.sendKey(key.bytes)
-                        } label: {
-                            Group {
-                                if let symbol = key.symbol {
-                                    Image(systemName: symbol)
-                                } else {
-                                    Text(verbatim: key.label)
-                                }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(Self.keys) { key in
+                    Button {
+                        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                        controller.sendKey(key.bytes)
+                    } label: {
+                        Group {
+                            if let symbol = key.symbol {
+                                Image(systemName: symbol)
+                            } else {
+                                Text(verbatim: key.label)
                             }
-                            .font(.system(size: 14, weight: .medium, design: .monospaced))
-                            .frame(minWidth: 36, minHeight: 36)
-                            .padding(.horizontal, 2)
-                            .background(SwiftUI.Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
                         }
+                        .font(.system(size: 14, weight: .medium, design: .monospaced))
+                        .frame(minWidth: 40, minHeight: 34)
+                        .padding(.horizontal, 2)
+                        .background(SwiftUI.Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
                     }
                 }
             }
-            Button {
-                if controller.terminalView.isFirstResponder {
-                    _ = controller.terminalView.resignFirstResponder()
-                } else {
-                    _ = controller.terminalView.becomeFirstResponder()
-                }
-            } label: {
-                Image(systemName: "keyboard")
-                    .frame(width: 40, height: 36)
-                    .background(SwiftUI.Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
-            }
+            .padding(.horizontal, 8)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(SwiftUI.Color.white.opacity(0.05))
+        .padding(.vertical, 5)
+        .background(SwiftUI.Color.white.opacity(0.04))
     }
 }
 
-/// Writing a longer message (in any input method, or by dictation) and sending it at once.
-private struct ComposeView: View {
+/// Typing with the system keyboard: Chinese input methods, the keyboard's dictation, and a
+/// hold-to-talk button. Return (Send) sends the text and presses Return in the session; on an
+/// empty field it only presses Return.
+private struct InputBar: View {
     let controller: TerminalController
-    @Environment(\.dismiss) private var dismiss
+    @StateObject private var speech = SpeechInput()
     @State private var text = ""
-    @State private var submit = true
+    /// What was typed before the current dictation take.
+    @State private var beforeSpeech = ""
     @FocusState private var focused: Bool
 
     var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                TextEditor(text: $text)
-                    .focused($focused)
-                    .font(.body)
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .background(SwiftUI.Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-                Toggle("Press Return after sending", isOn: $submit)
-                    .font(.footnote)
+        VStack(spacing: 4) {
+            if let error = speech.error {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(Theme.linkDown)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding()
-            .navigationTitle("Message")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Send") {
-                        controller.sendText(text, submit: submit)
-                        dismiss()
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(
+                    speech.listening ? String(localized: "Listening…") : String(localized: "Type or hold the mic to talk"),
+                    text: $text,
+                    axis: .vertical
+                )
+                .lineLimit(1...5)
+                .focused($focused)
+                .submitLabel(.send)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(SwiftUI.Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
+                .onChange(of: text) { _, value in
+                    // Return on the keyboard sends (a vertical field would insert a newline).
+                    if value.hasSuffix("\n") && !speech.listening {
+                        text = String(value.dropLast())
+                        send()
                     }
-                    .disabled(text.isEmpty && !submit)
+                }
+
+                micButton
+
+                Button(action: send) {
+                    Image(systemName: text.isEmpty ? "return" : "arrow.up")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 38, height: 38)
+                        .background(Theme.accent, in: Circle())
+                        .foregroundStyle(.white)
                 }
             }
-            .onAppear { focused = true }
         }
-        .presentationDetents([.medium, .large])
+        .padding(.horizontal, 8)
+        .padding(.top, 6)
+        .padding(.bottom, 6)
+        .background(SwiftUI.Color.white.opacity(0.04))
+        .onChange(of: speech.transcript) { _, heard in
+            text = beforeSpeech + heard
+        }
+    }
+
+    private var micButton: some View {
+        Image(systemName: speech.listening ? "waveform" : "mic.fill")
+            .font(.body.weight(.semibold))
+            .symbolEffect(.variableColor.iterative, isActive: speech.listening)
+            .frame(width: 38, height: 38)
+            .background(
+                speech.listening ? Theme.linkDown : SwiftUI.Color.white.opacity(0.12),
+                in: Circle()
+            )
+            .foregroundStyle(.white)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        if !speech.listening {
+                            beforeSpeech = text.isEmpty || text.hasSuffix(" ") ? text : text + " "
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            speech.start()
+                        }
+                    }
+                    .onEnded { _ in speech.stop() }
+            )
+            .accessibilityLabel(Text("Hold to talk"))
+    }
+
+    private func send() {
+        controller.sendText(text, submit: true)
+        text = ""
+        beforeSpeech = ""
     }
 }
