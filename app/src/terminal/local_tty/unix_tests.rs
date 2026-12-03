@@ -20,8 +20,6 @@ fn host_bash_command_sets_history_size_sentinels() {
         None,
         false,
         false,
-        false,
-        false,
         true,
     );
 
@@ -52,8 +50,6 @@ fn host_non_bash_command_does_not_set_history_size_sentinels() {
         None,
         false,
         false,
-        false,
-        false,
         true,
     );
 
@@ -67,16 +63,8 @@ fn host_non_bash_command_does_not_set_history_size_sentinels() {
 fn docker_sandbox_command_sets_history_size_sentinels() {
     let docker_starter =
         DockerSandboxShellStarter::new(shell_starter(ShellType::Bash, "sbx"), None);
-    let command = build_docker_sandbox_command(
-        &docker_starter,
-        None,
-        HashMap::new(),
-        false,
-        false,
-        false,
-        false,
-        true,
-    );
+    let command =
+        build_docker_sandbox_command(&docker_starter, None, HashMap::new(), false, false, true);
 
     assert_eq!(
         env_value(&command, "HISTFILESIZE"),

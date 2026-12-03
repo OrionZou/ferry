@@ -31,9 +31,7 @@ use crate::terminal::bootstrap::raw_init_shell_script_for_shell;
 use crate::terminal::local_tty::docker_sandbox::{
     DockerSandboxShellStarter, DOCKER_SANDBOX_HOME_DIR,
 };
-use crate::terminal::local_tty::shell::{
-    extra_path_entries, ssh_socket_dir, DirectShellStarter, ShellStarter,
-};
+use crate::terminal::local_tty::shell::{extra_path_entries, DirectShellStarter, ShellStarter};
 use crate::terminal::model::session::command_executor::shell_escape_single_quotes;
 use crate::terminal::shell::ShellType;
 use crate::{report_if_error, ASSETS};
@@ -182,8 +180,6 @@ pub(super) fn spawn(options: PtyOptions) -> Result<PtySpawnInfo> {
         shell_starter,
         start_dir,
         env_vars,
-        enable_ssh_wrapper,
-        reuse_ssh_control_master,
         shell_debug_mode,
         honor_ps1,
         node_version_chip_enabled,
@@ -203,8 +199,6 @@ pub(super) fn spawn(options: PtyOptions) -> Result<PtySpawnInfo> {
         window_id,
         env_vars,
         start_dir,
-        enable_ssh_wrapper,
-        reuse_ssh_control_master,
         shell_debug_mode,
         honor_ps1,
         node_version_chip_enabled,
@@ -224,8 +218,6 @@ fn build_host_shell_command(
     window_id: Option<usize>,
     env_vars: HashMap<OsString, OsString>,
     start_dir: Option<PathBuf>,
-    enable_ssh_wrapper: bool,
-    reuse_ssh_control_master: bool,
     shell_debug_mode: bool,
     honor_ps1: bool,
     node_version_chip_enabled: bool,
@@ -302,28 +294,7 @@ fn build_host_shell_command(
         builder.env("WINDOWID", format!("{window_id}"));
     }
 
-    // Set whether or not we should utilize the SSH wrapper in this shell.
-    if enable_ssh_wrapper {
-        builder.env("WARP_USE_SSH_WRAPPER", "1");
-    } else {
-        builder.env("WARP_USE_SSH_WRAPPER", "0");
-    }
-
-    // Whether the SSH wrapper should attach to an existing ControlMaster
-    // for the destination host instead of always creating its own.
-    builder.env(
-        "WARP_SSH_REUSE_CONTROL_MASTER",
-        if reuse_ssh_control_master { "1" } else { "0" },
-    );
-
-    // For integration tests, put SSH control master sockets under the actual
-    // home directory, as the length of the path to sockets placed in the
-    // integration test home directory can exceed length limits.
-    // See: https://stackoverflow.com/questions/35970686
-    builder.env("SSH_SOCKET_DIR", ssh_socket_dir());
-
-    // We currently don't support bootstrapping recursive SSH sessions so we will only run the SSH
-    // logic if this flag is set.
+    // Lets the bootstrap scripts tell local shells from remote ones (for the tab title).
     builder.env("WARP_IS_LOCAL_SHELL_SESSION", "1");
 
     if shell_debug_mode {
@@ -721,8 +692,6 @@ fn spawn_docker_sandbox(
         shell_starter: _,
         start_dir: _,
         env_vars,
-        enable_ssh_wrapper,
-        reuse_ssh_control_master,
         shell_debug_mode,
         honor_ps1,
         node_version_chip_enabled,
@@ -733,8 +702,6 @@ fn spawn_docker_sandbox(
         &docker_starter,
         window_id,
         env_vars,
-        enable_ssh_wrapper,
-        reuse_ssh_control_master,
         shell_debug_mode,
         honor_ps1,
         node_version_chip_enabled,
@@ -754,8 +721,6 @@ fn build_docker_sandbox_command(
     docker_starter: &DockerSandboxShellStarter,
     window_id: Option<usize>,
     env_vars: HashMap<OsString, OsString>,
-    enable_ssh_wrapper: bool,
-    reuse_ssh_control_master: bool,
     shell_debug_mode: bool,
     honor_ps1: bool,
     node_version_chip_enabled: bool,
@@ -780,8 +745,7 @@ fn build_docker_sandbox_command(
     // TODO(advait): audit this list. It currently mirrors what the
     // pre-refactor host-shell `spawn` set when the starter happened to
     // be a Docker sandbox, so behaviour is unchanged from before the
-    // split. Many of these (e.g. `WARP_USE_SSH_WRAPPER`,
-    // `SSH_SOCKET_DIR`, `HISTFILESIZE`, `WARP_IS_LOCAL_SHELL_SESSION`)
+    // split. Many of these (e.g. `HISTFILESIZE`, `WARP_IS_LOCAL_SHELL_SESSION`)
     // are set on the *host* `sbx` process and may or may not propagate
     // into the container depending on `sbx`'s env passthrough rules.
     // Once we've validated what the container bootstrap actually needs,
@@ -812,15 +776,6 @@ fn build_docker_sandbox_command(
     if let Some(window_id) = window_id {
         builder.env("WINDOWID", format!("{window_id}"));
     }
-    builder.env(
-        "WARP_USE_SSH_WRAPPER",
-        if enable_ssh_wrapper { "1" } else { "0" },
-    );
-    builder.env(
-        "WARP_SSH_REUSE_CONTROL_MASTER",
-        if reuse_ssh_control_master { "1" } else { "0" },
-    );
-    builder.env("SSH_SOCKET_DIR", ssh_socket_dir());
     builder.env("WARP_IS_LOCAL_SHELL_SESSION", "1");
     if shell_debug_mode {
         builder.env("WARP_SHELL_DEBUG_MODE", "1");

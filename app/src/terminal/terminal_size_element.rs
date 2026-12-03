@@ -78,16 +78,7 @@ impl Element for TerminalSizeElement {
         if !handled_by_child {
             if let Some(event_at_z_index) = event.at_z_index(z_index, ctx) {
                 match event_at_z_index {
-                    Event::DragFiles { location } => {
-                        if self.mouse_position_is_in_bounds(*location) {
-                            ctx.dispatch_typed_action(TerminalAction::StartFileDropTarget);
-                        } else {
-                            ctx.dispatch_typed_action(TerminalAction::StopFileDropTarget);
-                        }
-                        return true;
-                    }
-                    Event::DragFileExit => {
-                        ctx.dispatch_typed_action(TerminalAction::StopFileDropTarget);
+                    Event::DragFiles { .. } | Event::DragFileExit => {
                         return true;
                     }
                     Event::DragAndDropFiles { paths, location } => {

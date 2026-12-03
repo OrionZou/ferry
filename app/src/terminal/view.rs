@@ -14,7 +14,6 @@ mod pane_impl;
 pub mod rich_content;
 mod shared_session;
 mod shell_terminated_banner;
-pub mod ssh_file_upload;
 mod tab_metadata;
 #[cfg(any(test, feature = "integration_tests"))]
 mod testing;
@@ -75,11 +74,9 @@ use session_sharing_protocol::common::{
 use session_sharing_protocol::sharer::{RoleUpdateReason, SessionEndedReason};
 use settings::Setting;
 use shared_session::{SharedSessionAdapter, Viewer};
-use ssh_file_upload::{FileUpload, FileUploadEvent};
 use uuid::Uuid;
 use vec1::vec1;
 use warp_core::channel::ChannelState;
-use warp_core::command::ExitCode;
 use warp_core::context_flag::ContextFlag;
 use warp_core::r#async::debounce;
 use warp_core::semantic_selection::SemanticSelection;
@@ -129,7 +126,6 @@ pub use self::link_detection::GridHighlightedLink;
 use self::link_detection::HighlightedLinkOption;
 use super::available_shells::AvailableShell;
 use super::block_list_viewport::FindMatchScrollLocation;
-use super::event::SshLoginStatus;
 use super::find::FindOptions;
 use super::model::block::{BlockSection, BlocklistEnvVarMetadata};
 use super::model::completions::ShellCompletion;
@@ -137,7 +133,6 @@ use super::model::rich_content::RichContentType;
 use super::model::selection::ExpandedSelectionRange;
 use super::model::session::SessionBootstrappedEvent;
 use super::settings::AltScreenPaddingMode;
-use super::ssh::util::{parse_interactive_ssh_command, InteractiveSshCommand, SshWarpifyCommand};
 use super::warpify::success_block::{WarpifySuccessBlock, WarpifySuccessBlockEvent};
 use super::warpify::trigger_state::{SshBlockState, WarpifyState};
 use super::warpify::WarpificationSource;
@@ -284,7 +279,6 @@ use crate::terminal::view::inline_banner::{
 pub use crate::terminal::view::rich_content::{
     RichContent, RichContentInsertionPosition, RichContentMetadata,
 };
-use crate::terminal::view::ssh_file_upload::FileUploadId;
 use crate::terminal::warpify::render::render_subshell_separator;
 use crate::terminal::warpify::settings::{is_ferry_ssh_worker_attach, WarpifySettings};
 use crate::terminal::warpify::SubshellSource;
@@ -333,11 +327,11 @@ lazy_static! {
     // the shell, and runs precmd.
     static ref BASELINE_COMMANDS: HashSet<&'static str> = HashSet::from(["", "pwd", "whoami", "cd"]);
 
-    // A regex to detect a class of error strings indicating the ControlMaster connection is
-    // broken.
-    pub static ref CONTROL_MASTER_ERROR_REGEX: regex::Regex =
-        regex::Regex::new(r"(?m)^channel (\d)+: open failed:")
-        .expect("The regex should compile");
+    /// Matches commands that open an SSH session (`ssh`, `gcloud compute ssh`, `eb ssh`,
+    /// `doctl compute ssh`).
+    static ref SSH_COMMAND_REGEX: Regex =
+        Regex::new(r"^(command\s+)?(ssh|gcloud\s+compute\s+ssh|eb\s+ssh|doctl\s+compute\s+ssh)\s")
+            .expect("should not fail to compile regex");
 
     /// A regex to detect Unix- or Windows-style line feeds in text.
     pub static ref LINEFEED_REGEX: Regex = Regex::new("\r?\n").expect("should not fail to compile regex");
@@ -425,10 +419,6 @@ const KNOWN_ISSUES_URL: &str =
 const PROMPT_COMPATIBILITY_URL: &str =
     "https://docs.warp.dev/terminal/appearance/prompt#custom-prompt-compatibility-table";
 
-/// Link to troubleshooting steps for ControlMaster errors.
-const CONTROLMASTER_ISSUES_URL: &str =
-    "https://docs.warp.dev/terminal/warpify/ssh-legacy#troubleshooting";
-
 /// Link to instructions on how to update p10k.
 const P10K_UPDATE_INSTRUCTIONS_URL: &str =
     "https://github.com/romkatv/powerlevel10k#how-do-i-update-powerlevel10k";
@@ -508,17 +498,6 @@ enum RemoteLinkNotice {
     Lost,
     /// The connection is back; shown for a few seconds.
     Back,
-}
-
-#[derive(Default)]
-pub struct ControlMasterErrorBannerState {
-    /// Whether or not the control master error banner is currently visible to
-    /// the user.
-    pub is_open: bool,
-    /// The session ID where the error occurred.  This is used to avoid making
-    /// additional requests to check for control master errors if we've already
-    /// showed the user the banner for this particular session.
-    pub associated_session_id: Option<SessionId>,
 }
 
 /// Closed => No need for an error banner
@@ -1312,23 +1291,6 @@ pub enum Event {
         reason: String,
     },
 
-    /// This terminal pane has initiated a file upload to a remote host.
-    CopyFileToRemote {
-        command: String,
-        upload_id: FileUploadId,
-    },
-    /// This terminal pane is taking care of a file upload to a remote host
-    /// and requires a password.
-    FileUploadPasswordPending,
-    /// This terminal pane was taking care of a file upload to a remote host
-    /// and just finished a block.
-    FileUploadFinished(ExitCode),
-    /// Open the terminal pane that is taking care of a file upload to
-    /// this pane's remote host.
-    OpenFileUploadSession(FileUploadId),
-    /// Terminate the session that took care of a file upload for this pane's
-    /// remote host.
-    TerminateFileUploadSession(FileUploadId),
     RunNativeShellCompletions {
         buffer_text: String,
         results_tx: async_channel::Sender<Vec<ShellCompletion>>,
@@ -1713,9 +1675,6 @@ pub struct TerminalView {
     /// The details of a currently focused secret tooltip (either grid or rich content).
     open_secret_tool_tip: Option<WithinModel<SecretHandle>>,
 
-    control_master_error_banner: ViewHandle<Banner<TerminalAction>>,
-    control_master_error_banner_state: ControlMasterErrorBannerState,
-
     /// Banner to show if we detect a configuration in the user's rc files that
     /// is incompatible with Warp.
     incompatible_configuration_banner: ViewHandle<Banner<TerminalAction>>,
@@ -1872,15 +1831,6 @@ pub struct TerminalView {
     /// This is cached on the view because the UI framework APIs needed to lookup keystroke for an
     /// action only exist on `AppContext`, which is not accessible at render time. Sigh.
     cancel_command_keystroke: Option<Keystroke>,
-
-    /// Whether the terminal view is currently a drop target for a file. If it is, we render an overlay.
-    is_file_drop_target: bool,
-
-    /// Whether this terminal pane is taking care of uploading a file over SSH.
-    is_ssh_file_uploader: bool,
-
-    /// The file uploads initiated in this terminal pane.
-    ssh_file_upload: ViewHandle<FileUpload>,
 
     /// The type of the shell that this terminal pane is running, derived and
     /// cached on the view from [`ShellLaunchdata`]. Used to render an indicator
@@ -2316,20 +2266,6 @@ impl TerminalView {
             me.handle_sessions_event(event.clone(), ctx);
         });
 
-        let control_master_error_banner = ctx.add_typed_action_view(|_| {
-            Banner::new(BannerTextContent::formatted_text(vec![
-                FormattedTextFragment::plain_text(i18n::tr(
-                    "Seems like your completions are not working (",
-                )),
-                FormattedTextFragment::hyperlink(i18n::tr("more info"), CONTROLMASTER_ISSUES_URL),
-                FormattedTextFragment::plain_text(i18n::tr(").")),
-            ]))
-        });
-
-        ctx.subscribe_to_view(&control_master_error_banner, |me, _, event, ctx| {
-            me.handle_controlmaster_error_banner_event(event, ctx);
-        });
-
         let incompatible_configuration_banner = ctx.add_typed_action_view(|_| {
             Banner::new(BannerTextContent::formatted_text(vec![
                 FormattedTextFragment::plain_text(i18n::tr(
@@ -2524,28 +2460,6 @@ impl TerminalView {
             ctx.notify();
         });
 
-        let ssh_file_upload = ctx.add_typed_action_view(|_| FileUpload::new());
-
-        if FeatureFlag::SshDragAndDrop.is_enabled() {
-            ctx.subscribe_to_view(&ssh_file_upload, |_terminal, _file_upload, event, ctx| {
-                // Pass the file upload events up so they can be processed by the pane group.
-                match event {
-                    FileUploadEvent::CopyFileToRemote { command, upload_id } => {
-                        ctx.emit(Event::CopyFileToRemote {
-                            command: command.clone(),
-                            upload_id: *upload_id,
-                        });
-                    }
-                    FileUploadEvent::OpenUploadSession(upload_id) => {
-                        ctx.emit(Event::OpenFileUploadSession(*upload_id));
-                    }
-                    FileUploadEvent::TerminateUploadSession(upload_id) => {
-                        ctx.emit(Event::TerminateFileUploadSession(*upload_id));
-                    }
-                }
-            });
-        }
-
         // Here we initialize the block list mouse states for block zero.
         // Afterwards, we initialize all block list mouse states for a block when the
         // previous block sends a `BlockCompleted` event.
@@ -2622,8 +2536,6 @@ impl TerminalView {
             is_incompatible_configuration_banner_open: false,
             emacs_bindings_banner,
             is_emacs_bindings_banner_open: false,
-            control_master_error_banner,
-            control_master_error_banner_state: Default::default(),
             osc52_clipboard_blocked_banner,
             osc52_clipboard_blocked_type: None,
             osc52_clipboard_banner_suppressed,
@@ -2671,9 +2583,6 @@ impl TerminalView {
             find_model,
             warpify_state: Default::default(),
             cancel_command_keystroke: keybinding_name_to_keystroke(CANCEL_COMMAND_KEYBINDING, ctx),
-            is_file_drop_target: false,
-            is_ssh_file_uploader: false,
-            ssh_file_upload,
             most_recent_command_correction: None,
             shell_indicator_type: None,
             shell_detail: None,
@@ -3176,15 +3085,6 @@ impl TerminalView {
         self.model.lock().is_read_only()
     }
 
-    /// Whether this terminal pane is responsible for uploading a file.
-    pub fn is_ssh_uploader(&self) -> bool {
-        self.is_ssh_file_uploader
-    }
-
-    pub fn set_is_ssh_uploader(&mut self, is_uploader: bool) {
-        self.is_ssh_file_uploader = is_uploader;
-    }
-
     /// Whether or not this terminal view is actively sharing its session.
     pub fn is_sharing_session(&self) -> bool {
         self.model.lock().shared_session_status().is_active_sharer()
@@ -3203,10 +3103,6 @@ impl TerminalView {
         self.input().update(ctx, |input, ctx| {
             input.process_remote_edits(block_id, operations, ctx);
         });
-    }
-
-    pub fn ssh_file_upload(&self) -> &ViewHandle<FileUpload> {
-        &self.ssh_file_upload
     }
 
     fn should_report_focus(&self, ctx: &mut ViewContext<Self>) -> bool {
@@ -3413,14 +3309,6 @@ impl TerminalView {
             .active_block()
             .is_active_and_long_running()
             && !model.is_read_only()
-    }
-
-    /// Returns `true` when an interactive SSH command has been detected at
-    /// preexec and the SSH block is still running (long-running). Used by
-    /// the workspace to derive `PendingRemoteSession` without storing
-    /// mutable state on the workspace itself.
-    pub fn has_pending_ssh_command(&self) -> bool {
-        self.warpify_state.get_pending_ssh_host().is_some() && self.is_long_running()
     }
 
     pub fn was_ever_visible(&self) -> bool {
@@ -3913,32 +3801,6 @@ impl TerminalView {
         ctx.notify();
     }
 
-    /// This function is invoked whenever we detect an SSH ControlMaster error,
-    /// in which case completions will not work as expected.
-    fn handle_control_master_error(&mut self, ctx: &mut ViewContext<Self>) {
-        let active_session_id = self.active_block_session_id();
-        // We don't want to display the error banner a second time in a given session
-        // if the user has already closed it.  When we open the banner initially, we
-        // store the session ID in here, so if the stored value matches the current
-        // session, we've already shown the banner.
-        //
-        // TODO(vorporeal): This logic falls apart for nested ssh sessions - we could
-        // show the banner in the outer ssh session, show it again for the inner ssh
-        // session, then forgot that we already showed it for the outer session.  This
-        // probably won't happen often, but it's something that we might want to clean
-        // up eventually.
-        if self.control_master_error_banner_state.associated_session_id != active_session_id {
-            self.control_master_error_banner_state = ControlMasterErrorBannerState {
-                is_open: true,
-                associated_session_id: active_session_id,
-            };
-
-            ctx.notify();
-
-            send_telemetry_from_ctx!(TelemetryEvent::SSHControlMasterError, ctx);
-        }
-    }
-
     fn read_from_clipboard(
         shell_family: Option<ShellFamily>,
         ctx: &mut ViewContext<Self>,
@@ -4063,7 +3925,7 @@ impl TerminalView {
     }
 
     fn clear_ssh_blocks(&mut self, ctx: &mut ViewContext<Self>) {
-        self.dismiss_warpify_banner(&RememberForWarpification::DoNotRememberSSHHost, ctx);
+        self.dismiss_warpify_banner(&RememberForWarpification::DoNotRememberSubshellCommand, ctx);
         if let Some(ssh_block) = self.warpify_state.ssh_block_state() {
             let view_id = ssh_block.get_block_view_id();
 
@@ -4210,13 +4072,7 @@ impl TerminalView {
                     warpify.denylist_subshell_command(command, ctx);
                 });
             }
-            RememberForWarpification::RememberSSHHost(host) => {
-                WarpifySettings::handle(ctx).update(ctx, |warpify, ctx| {
-                    warpify.denylist_ssh_host(host, ctx);
-                });
-            }
-            RememberForWarpification::DoNotRememberSubshellCommand
-            | RememberForWarpification::DoNotRememberSSHHost => {}
+            RememberForWarpification::DoNotRememberSubshellCommand => {}
         }
     }
 
@@ -4697,9 +4553,7 @@ impl TerminalView {
         }
     }
 
-    fn on_user_block_completed(&mut self) {
-        self.model.lock().end_notify_on_ssh_login_complete();
-    }
+    fn on_user_block_completed(&mut self) {}
 
     /// Returns true if the block is considered remote.
     ///
@@ -5218,12 +5072,10 @@ impl TerminalView {
                 let warpify_command = expanded_command.as_deref().unwrap_or(command.as_str());
 
                 // Check if the current running command spawns a subshell eligible for Warpification.
-                let shell_family = self.shell_family(ctx);
                 let warpify_settings = WarpifySettings::as_ref(ctx);
                 let is_compatible_subshell_command = warpify_settings
-                    .is_compatible_subshell_command(command, shell_family)
-                    || warpify_settings
-                        .is_compatible_subshell_command(warpify_command, shell_family);
+                    .is_compatible_subshell_command(command)
+                    || warpify_settings.is_compatible_subshell_command(warpify_command);
                 let command_is_denylisted = warpify_settings
                     .is_denylisted_subshell_command(command)
                     || warpify_settings.is_denylisted_subshell_command(warpify_command);
@@ -5270,17 +5122,6 @@ impl TerminalView {
                             ));
                     }
                 } else {
-                    if let Some(ssh_host) =
-                        parse_interactive_ssh_command(warpify_command).map(|cmd| cmd.host)
-                    {
-                        self.warpify_state
-                            .set_pending_ssh_host(warpify_command.to_string(), ssh_host);
-                        self.model.lock().start_notify_on_end_of_ssh_login();
-                        ctx.emit(Event::TerminalViewStateChanged);
-                    } else {
-                        self.warpify_state.clear_pending_ssh_host();
-                    }
-
                     self.set_current_state(TerminalViewState::LongRunning, ctx);
                     ctx.emit(Event::BlockStarted {
                         is_for_in_band_command: *is_for_in_band_command,
@@ -5644,23 +5485,6 @@ impl TerminalView {
                 //receiving background output, or to auto-scroll it.
                 send_telemetry_from_ctx!(TelemetryEvent::BackgroundBlockStarted, ctx);
             }
-            ModelEvent::PreInteractiveSSHSession => {}
-            ModelEvent::SSH(remote_shell) => {
-                if let Some(shell) = ShellType::from_name(remote_shell) {
-                    if shell.is_fully_supported_remotely() {
-                        // Start a bootstrap timer for the SSH session, so we can log when the session
-                        // takes too long to initialize
-                        self.start_bootstrap_timer(BOOTSTRAP_FAILED_DURATION, ctx);
-                    }
-                }
-                send_telemetry_from_ctx!(
-                    TelemetryEvent::SSHBootstrapAttempt(remote_shell.clone()),
-                    ctx
-                );
-            }
-            ModelEvent::SSHControlMasterError => {
-                self.handle_control_master_error(ctx);
-            }
             ModelEvent::BlockMetadataReceived(block_metadata_received_event) => {
                 self.apply_block_metadata_update(
                     &block_metadata_received_event.block_metadata,
@@ -5780,9 +5604,6 @@ impl TerminalView {
                     self.close_find_bar(ctx);
                     self.redetermine_global_focus(ctx);
                 }
-            }
-            ModelEvent::DetectedEndOfSshLogin(check_type) => {
-                self.handle_detected_end_of_ssh_login(check_type, ctx);
             }
             ModelEvent::ExecutedInBandCommand(event) => {
                 // TODO(vorporeal): Figure out a way to not need the terminal view involved
@@ -5997,9 +5818,6 @@ impl TerminalView {
         ctx.background_executor()
             .spawn(async move { session_clone2.load_all_builtins().await })
             .detach();
-
-        // If we were waiting for a successful warpification, it's come. Stop the timeout.
-        self.warpify_state.abort_ssh_warpify_timeout();
 
         if bootstrap_event.subshell_info.is_some() {
             self.add_bootstrap_success_block(bootstrap_event, ctx);
@@ -6288,8 +6106,7 @@ impl TerminalView {
         // https://github.com/warpdotdev/command-corrections/blob/df7848d4fb3da7883623e959889a296a07d88053/src/rules/cd/mod.rs#L31-L36
         // We don't currently support dynamic rules over SSH, so we should not attempt to correct commands if
         // inside ssh session.
-        let is_ssh_command = SshWarpifyCommand::matches(input).is_some();
-        if is_ssh_command {
+        if SSH_COMMAND_REGEX.is_match(input) {
             return vec![];
         }
         if FeatureFlag::CommandCorrectionsHistoryRule.is_enabled() {
@@ -6663,7 +6480,7 @@ impl TerminalView {
     /// Will send telemetry if the current session is not bootstrapped and will show a banner to
     /// the user if this is the first bootstrap in the session.
     fn on_bootstrap_failed_timer_complete(&mut self, _: (), ctx: &mut ViewContext<Self>) {
-        let (is_ssh, shell, is_subshell, was_triggered_by_rc_file, is_wsl, is_msys2) = {
+        let (shell, is_subshell, was_triggered_by_rc_file, is_wsl, is_msys2) = {
             let model = self.model.lock();
 
             // If we did actually bootstrap, or if the session is no longer usable
@@ -6672,7 +6489,6 @@ impl TerminalView {
                 return;
             }
 
-            let is_ssh = model.has_pending_ssh_session();
             let shell = model
                 .pending_shell_type()
                 .map_or("unknown", |shell| shell.name());
@@ -6685,7 +6501,6 @@ impl TerminalView {
             let is_msys2 = model.is_pending_msys2();
 
             (
-                is_ssh,
                 shell,
                 is_subshell,
                 was_triggered_by_rc_file,
@@ -6694,7 +6509,7 @@ impl TerminalView {
             )
         };
 
-        log::warn!("Bootstrapping failed for shell {shell:?} on ssh {is_ssh}");
+        log::warn!("Bootstrapping failed for shell {shell:?}");
 
         // Unhide the long-running block that was hidden at the start of
         // subshell bootstrap so the user can see the session output again.
@@ -6708,7 +6523,6 @@ impl TerminalView {
         send_telemetry_sync_from_ctx!(
             TelemetryEvent::BootstrappingSlow(BootstrappingInfo {
                 shell,
-                is_ssh,
                 is_subshell,
                 is_wsl,
                 is_msys2,
@@ -6729,7 +6543,6 @@ impl TerminalView {
         send_telemetry_sync_from_ctx!(
             TelemetryEvent::BootstrappingSlowContents(SlowBootstrapInfo {
                 shell,
-                is_ssh,
                 is_subshell,
                 is_wsl,
                 is_msys2,
@@ -10388,25 +10201,6 @@ impl TerminalView {
         }
     }
 
-    fn handle_controlmaster_error_banner_event(
-        &mut self,
-        event: &BannerEvent<TerminalAction>,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        match event {
-            BannerEvent::Dismiss { .. } => {
-                self.control_master_error_banner_state.is_open = false;
-                ctx.notify();
-            }
-            BannerEvent::Action(_) => {
-                #[cfg(debug_assertions)]
-                unimplemented!(
-                    "Control master error banner does not yet support handling terminal actions"
-                );
-            }
-        }
-    }
-
     fn open_block_list_context_menu_via_keybinding(&mut self, ctx: &mut ViewContext<Self>) {
         if let Some(block_index) = self.selected_blocks.tail() {
             // We are manually putting the selected block in the hover state
@@ -12646,19 +12440,15 @@ impl TerminalView {
         let session_info = self
             .active_block_session_id()
             .and_then(|session_id| self.sessions.as_ref(ctx).get(session_id))
-            .map(|session| {
-                let shell_name = session.shell().shell_type().name();
-                (session.is_ssh_wrapper_session(), shell_name)
-            });
+            .map(|session| session.shell().shell_type().name());
 
-        if let Some((is_ssh, shell)) = session_info {
+        if let Some(shell) = session_info {
             let auth_state = self.auth_state.clone();
             let executor = ctx.background_executor().clone();
             ctx.on_next_frame_drawn(move || {
                 let block_event = TelemetryEvent::BaselineCommandLatency(BlockLatencyInfo {
                     command: block_latency_data.command,
                     shell,
-                    is_ssh,
                     // The execution time is from the time the block started (i.e. user hit
                     // enter) to when the first frame after the block completed is finished
                     // drawing.
@@ -13031,7 +12821,6 @@ impl TerminalView {
     }
 
     fn drag_and_drop_files(&mut self, paths: &[String], ctx: &mut ViewContext<Self>) {
-        self.is_file_drop_target = false;
         if paths.is_empty() {
             return;
         }
@@ -13054,114 +12843,35 @@ impl TerminalView {
             return;
         };
 
-        let sshed = session.is_ssh_wrapper_session();
-        if sshed && !paths.is_empty() && FeatureFlag::SshDragAndDrop.is_enabled() {
-            self.initiate_ssh_file_upload(paths, ctx);
-        } else {
-            // For long-running commands in MSYS2/Git Bash on Windows, skip
-            // conversion and shell escaping. Executables in git bash
-            // aren't git bash _specific_, they still expect paths in
-            // the native windows format.
-            let is_msys2_long_running = cfg!(windows)
-                && !session.is_wsl()
-                && session.shell_family() == ShellFamily::Posix
-                && is_in_long_running_command;
-            if is_msys2_long_running {
-                let input = warpui::clipboard_utils::escaped_paths_str(paths, None);
-                self.typed_characters_on_terminal(&input, ctx);
-                return;
-            }
-
-            // For WSL sessions on Windows, convert paths to /mnt/<drive>/... format
-            // so the WSL session can read the file at the correct path.
-            let paths_converted;
-            let paths = if session.is_wsl() {
-                paths_converted = paths
-                    .iter()
-                    .map(|p| warp_util::path::convert_windows_path_to_wsl(p))
-                    .collect::<Vec<_>>();
-                paths_converted.as_slice()
-            } else {
-                paths
-            };
-
-            let input =
-                warpui::clipboard_utils::escaped_paths_str(paths, Some(self.shell_family(ctx)));
+        // For long-running commands in MSYS2/Git Bash on Windows, skip
+        // conversion and shell escaping. Executables in git bash
+        // aren't git bash _specific_, they still expect paths in
+        // the native windows format.
+        let is_msys2_long_running = cfg!(windows)
+            && !session.is_wsl()
+            && session.shell_family() == ShellFamily::Posix
+            && is_in_long_running_command;
+        if is_msys2_long_running {
+            let input = warpui::clipboard_utils::escaped_paths_str(paths, None);
             self.typed_characters_on_terminal(&input, ctx);
+            return;
         }
-    }
 
-    pub fn initiate_ssh_file_upload(&self, paths: &[String], ctx: &mut ViewContext<Self>) {
-        let remote_pwd = self.pwd();
-        if let Some(ssh_connection_info) = self.ssh_session_info(ctx) {
-            let Some(ref ssh_host) = ssh_connection_info.host else {
-                return;
-            };
-            self.ssh_file_upload.update(ctx, |file_upload, ctx| {
-                file_upload.start_file_upload(
-                    ssh_host,
-                    paths,
-                    &remote_pwd,
-                    &ssh_connection_info,
-                    ctx,
-                )
-            });
-        }
-    }
+        // For WSL sessions on Windows, convert paths to /mnt/<drive>/... format
+        // so the WSL session can read the file at the correct path.
+        let paths_converted;
+        let paths = if session.is_wsl() {
+            paths_converted = paths
+                .iter()
+                .map(|p| warp_util::path::convert_windows_path_to_wsl(p))
+                .collect::<Vec<_>>();
+            paths_converted.as_slice()
+        } else {
+            paths
+        };
 
-    pub fn propagate_password_request(&mut self, ctx: &mut ViewContext<Self>) {
-        ctx.emit(Event::FileUploadPasswordPending)
-    }
-
-    pub fn propagate_upload_finished_event(
-        &mut self,
-        exit_code: ExitCode,
-        ctx: &mut ViewContext<Self>,
-    ) {
-        ctx.emit(Event::FileUploadFinished(exit_code))
-    }
-
-    fn ssh_session_info(&self, ctx: &ViewContext<Self>) -> Option<InteractiveSshCommand> {
-        let session = self
-            .active_block_session_id()
-            .and_then(|session_id| self.sessions.as_ref(ctx).get(session_id))?;
-        session
-            .as_ref()
-            .subshell_info()
-            .as_ref()
-            .and_then(|info| info.ssh_connection_info.clone())
-    }
-
-    fn handle_detected_end_of_ssh_login(
-        &mut self,
-        check_type: &SshLoginStatus,
-        ctx: &mut ViewContext<TerminalView>,
-    ) {
-        match check_type {
-            SshLoginStatus::RecheckBeforeWarpifying => {
-                // After we receive a line of output from ssh that is NOT prompting for user input (unlike "Enter passphrase: "),
-                // we wait and repeat the check after a small delay in case the state returned to something that's user-input bound.
-                // For example, say the output that kicked off this event was "Permission denied, please try again." and
-                // ssh will subsequently re-prompt for user input. We want to avoid assuming that ssh authentication is completed until
-                // we confirm twice that user input is not currently being requested.
-                //
-                // Note: 100ms is an estimate, not backed by any particular technical happenings.
-                let active_block_id = self.model.lock().block_list().active_block_id().clone();
-                ctx.spawn(
-                    async {
-                        warpui::r#async::Timer::after(Duration::from_secs(3)).await;
-                        active_block_id
-                    },
-                    move |terminal_view, active_block_id, _| {
-                        let mut model = terminal_view.model.lock();
-                        if model.block_list().active_block_id() == &active_block_id {
-                            model.check_for_end_of_ssh_login(true);
-                        }
-                    },
-                );
-            }
-            SshLoginStatus::ReadyToWarpify => {}
-        }
+        let input = warpui::clipboard_utils::escaped_paths_str(paths, Some(self.shell_family(ctx)));
+        self.typed_characters_on_terminal(&input, ctx);
     }
 
     /// Parses the shell launch data and sets the necessary fields so a shell
@@ -13328,10 +13038,7 @@ impl TerminalView {
             WarpifyFooterViewEvent::Warpify => {
                 self.hide_warpify_footer_in_blocklist(ctx);
                 self.handle_action(&TerminalAction::TriggerSubshellBootstrap, ctx);
-                send_telemetry_from_ctx!(
-                    TelemetryEvent::WarpifyFooterAcceptedWarpify { is_ssh: false },
-                    ctx
-                );
+                send_telemetry_from_ctx!(TelemetryEvent::WarpifyFooterAcceptedWarpify, ctx);
             }
             WarpifyFooterViewEvent::Dismiss => {
                 self.hide_warpify_footer_in_blocklist(ctx);
@@ -13382,7 +13089,7 @@ impl TerminalView {
         });
         self.maybe_show_warpify_footer_in_blocklist(ctx);
 
-        send_telemetry_from_ctx!(TelemetryEvent::WarpifyFooterShown { is_ssh: false }, ctx);
+        send_telemetry_from_ctx!(TelemetryEvent::WarpifyFooterShown, ctx);
     }
 
     fn show_initialization_block(&mut self) {
@@ -13659,8 +13366,6 @@ impl TypedActionView for TerminalView {
             | MakeAllParticipantsReaders { .. }
             | ToggleSnackbarInActivePane
             | HyperlinkClick { .. }
-            | StartFileDropTarget
-            | StopFileDropTarget
             | RunNativeShellCompletions { .. }
             | ToggleCodeReviewPane { .. }
             | DismissCodeToolbeltTooltip
@@ -13919,14 +13624,12 @@ impl TypedActionView for TerminalView {
             }
             DismissWarpifyBanner(remember) => {
                 self.dismiss_warpify_banner(remember, ctx);
-                if !remember.is_ssh() {
-                    send_telemetry_from_ctx!(
-                        TelemetryEvent::DeclineSubshellBootstrap {
-                            remember: remember.as_bool()
-                        },
-                        ctx
-                    );
-                }
+                send_telemetry_from_ctx!(
+                    TelemetryEvent::DeclineSubshellBootstrap {
+                        remember: remember.as_bool()
+                    },
+                    ctx
+                );
             }
             InsertMostRecentCommandCorrection => self.insert_most_recent_command_correction(ctx),
             AliasExpansionBanner(action) => self.alias_expansion_banner_action(*action, ctx),
@@ -13965,25 +13668,6 @@ impl TypedActionView for TerminalView {
             HyperlinkClick(hyperlink) => {
                 ctx.notify();
                 ctx.open_url(&hyperlink.url);
-            }
-            StartFileDropTarget => {
-                let Some(session) = self
-                    .active_block_session_id()
-                    .and_then(|session_id| self.sessions.as_ref(ctx).get(session_id))
-                else {
-                    return;
-                };
-                let sshed = session.is_ssh_wrapper_session();
-                if sshed && !self.is_file_drop_target {
-                    self.is_file_drop_target = true;
-                    ctx.notify();
-                }
-            }
-            StopFileDropTarget => {
-                if self.is_file_drop_target {
-                    self.is_file_drop_target = false;
-                    ctx.notify();
-                }
             }
             RunNativeShellCompletions {
                 buffer_text,
@@ -14327,8 +14011,6 @@ impl View for TerminalView {
                 && ContextFlag::ShowSlowShellStartupBanner.is_enabled()
             {
                 stack.add_child(ChildView::new(&self.slow_bootstrap_banner).finish());
-            } else if self.control_master_error_banner_state.is_open {
-                stack.add_child(ChildView::new(&self.control_master_error_banner).finish());
             } else if self.is_incompatible_configuration_banner_open {
                 stack.add_child(ChildView::new(&self.incompatible_configuration_banner).finish());
             } else if self.is_emacs_bindings_banner_open {
@@ -14434,14 +14116,6 @@ impl View for TerminalView {
             }
         }
 
-        if self.ssh_file_upload.as_ref(app).has_upload() {
-            stack.add_child(
-                Align::new(ChildView::new(&self.ssh_file_upload).finish())
-                    .bottom_right()
-                    .finish(),
-            );
-        }
-
         let element = if !did_wrap_terminal_size {
             wrap_in_terminal_size_element(
                 &self.resize_tx,
@@ -14451,20 +14125,12 @@ impl View for TerminalView {
             SavePosition::new(stack.finish(), &self.terminal_position_id()).finish()
         };
         // The bar takes its own row, so the terminal's grid is the rest of the pane.
-        let element = match self.render_remote_bar(&model, appearance) {
+        match self.render_remote_bar(&model, appearance) {
             Some(bar) => Flex::column()
                 .with_child(bar)
                 .with_child(Shrinkable::new(1., element).finish())
                 .finish(),
             None => element,
-        };
-
-        if self.is_file_drop_target && FeatureFlag::SshDragAndDrop.is_enabled() {
-            Container::new(element)
-                .with_foreground_overlay(appearance.theme().accent_overlay())
-                .finish()
-        } else {
-            element
         }
     }
 
@@ -14717,16 +14383,13 @@ impl MenuPositioningProvider for TerminalViewMenuPositioningProvider {
 
 impl Drop for TerminalView {
     fn drop(&mut self) {
-        if let Some((is_bootstrapped, pending_shell, has_pending_ssh_session)) =
-            self.model.try_lock().map(|model| {
-                (
-                    model.block_list().is_bootstrapped(),
-                    model.pending_shell_type(),
-                    model.has_pending_ssh_session(),
-                )
-            })
-        {
-            if has_pending_ssh_session || !is_bootstrapped {
+        if let Some((is_bootstrapped, pending_shell)) = self.model.try_lock().map(|model| {
+            (
+                model.block_list().is_bootstrapped(),
+                model.pending_shell_type(),
+            )
+        }) {
+            if !is_bootstrapped {
                 // Only treat session abandonment as an error if the session was
                 // visible to the user at some point.  This filters out
                 // bootstrap "failures" such as oh-my-zsh prompting the user
@@ -14742,7 +14405,7 @@ impl Drop for TerminalView {
                 };
                 log::log!(
                     log_level,
-                    "Session abandoned before bootstrap for shell {pending_shell:?} on ssh {has_pending_ssh_session}"
+                    "Session abandoned before bootstrap for shell {pending_shell:?}"
                 );
 
                 let was_ever_visible = self.was_ever_visible;
@@ -14755,7 +14418,6 @@ impl Drop for TerminalView {
                         .send_telemetry_event(
                             TelemetryEvent::SessionAbandonedBeforeBootstrap {
                                 pending_shell,
-                                has_pending_ssh_session,
                                 was_ever_visible,
                                 duration_since_start,
                             },

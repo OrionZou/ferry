@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::Arc;
 
@@ -430,7 +429,6 @@ fn test_multiple_machines() {
                 .with_session_type(BootstrapSessionType::WarpifiedRemote)
                 .with_hostname("prod".to_string())
                 .with_user("user".to_string())
-                .with_ssh_socket_path(PathBuf::from("~/.ssh/12345"))
                 .with_home_dir("/users/warpuser".to_owned()),
             Arc::new(TestCommandExecutor::default()),
         ));
@@ -442,7 +440,6 @@ fn test_multiple_machines() {
                 .with_session_type(BootstrapSessionType::WarpifiedRemote)
                 .with_hostname("dev".to_string())
                 .with_user("user2".to_string())
-                .with_ssh_socket_path(PathBuf::from("~/.ssh/12345"))
                 .with_home_dir("/users/warpuser".to_owned()),
             Arc::new(TestCommandExecutor::default()),
         ));

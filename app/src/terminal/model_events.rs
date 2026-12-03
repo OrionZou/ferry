@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_channel::Receiver;
 use warpui::{Entity, ModelContext, ModelHandle};
 
-use super::event::{BootstrappedEvent, SshLoginStatus};
+use super::event::BootstrappedEvent;
 use super::model::ansi;
 use super::model::ansi::FinishUpdateValue;
 use super::model::block::BlockId;
@@ -172,14 +172,8 @@ impl ModelEventDispatcher {
                 ModelEvent::CursorBlinkingChange(is_blinking)
             }
             Event::TerminalClear => ModelEvent::TerminalClear,
-            Event::DetectedEndOfSshLogin(check_type) => {
-                ModelEvent::DetectedEndOfSshLogin(check_type)
-            }
             Event::Bell => ModelEvent::Bell,
             Event::Exit { reason } => ModelEvent::Exit { reason },
-            Event::PreInteractiveSSHSession => ModelEvent::PreInteractiveSSHSession,
-            Event::SSH(ssh) => ModelEvent::SSH(ssh),
-            Event::SSHControlMasterError => ModelEvent::SSHControlMasterError,
             Event::TerminalModeSwapped(terminal_mode) => {
                 ModelEvent::TerminalModeSwapped(terminal_mode)
             }
@@ -291,21 +285,8 @@ pub enum ModelEvent {
     Exit {
         reason: ExitReason,
     },
-    /// An indication that we are about to initiate an interactive SSH session
-    /// (which may or may not use the SSH wrapper).
-    PreInteractiveSSHSession,
-    /// An indication that a successful SSH connection was initiated via the
-    /// SSH wrapper.  The argument is the name of the remote shell.
-    SSH(String),
-    /// Sent when the model detects an SSH ControlMaster error, which means that
-    /// completions reliant on command execution will not work.
-    SSHControlMasterError,
     TerminalModeSwapped(TerminalMode),
     ExecutedInBandCommand(ExecutedExecutorCommandEvent),
-    /// Sent when a line of output from an interactive ssh session indicates login is complete.
-    /// A line such as "Last login: Wed Oct 30" for example indicates login is complete. This is
-    /// useful for detecting when an ssh session becomes ready for warpification.
-    DetectedEndOfSshLogin(SshLoginStatus),
     InitSubshell(InitSubshellEvent),
     /// Emitted when the user's RC file has been executed in a subshell.
     SourcedRcFileInSubshell(SourcedRcFileInSubshellEvent),

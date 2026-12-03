@@ -45,14 +45,14 @@ use crate::terminal::block_filter::BlockFilterQuery;
 use crate::terminal::block_list_element::GridType;
 use crate::terminal::event::{
     BootstrappedEvent, Event, ExecutedExecutorCommandEvent, InitSubshellEvent,
-    SourcedRcFileInSubshellEvent, SshLoginStatus, TerminalMode,
+    SourcedRcFileInSubshellEvent, TerminalMode,
 };
 use crate::terminal::event_listener::ChannelEventListener;
 pub use crate::terminal::history::HistoryEntry;
 use crate::terminal::model::ansi;
 use crate::terminal::model::ansi::{
-    ClearValue, CommandFinishedValue, Handler, InitShellValue, InitSubshellValue,
-    PreInteractiveSSHSessionValue, PrecmdValue, PreexecValue, SSHValue, SourcedRcFileForWarpValue,
+    ClearValue, CommandFinishedValue, Handler, InitShellValue, InitSubshellValue, PrecmdValue,
+    PreexecValue, SourcedRcFileForWarpValue,
 };
 use crate::terminal::model::bootstrap::BootstrapStage;
 use crate::terminal::model::completions::{
@@ -66,10 +66,8 @@ use crate::terminal::model::secrets::ObfuscateSecrets;
 use crate::terminal::model::session::SessionInfo;
 use crate::terminal::shared_session::SharedSessionStatus;
 use crate::terminal::shell::{ShellName, ShellType};
-use crate::terminal::ssh::util::{InteractiveSshCommand, SshLoginState};
 use crate::terminal::{
-    color, ssh, BlockPadding, ShellHost, ShellLaunchData, ShellLaunchState, SizeUpdate,
-    SizeUpdateReason,
+    color, BlockPadding, ShellHost, ShellLaunchData, ShellLaunchState, SizeUpdate, SizeUpdateReason,
 };
 
 /// Max size of the window title stack.
@@ -381,11 +379,6 @@ pub struct TerminalModel {
 
     pub(crate) event_proxy: ChannelEventListener,
 
-    /// The pending `SSHValue`, if any, of the active session. This is a temporary value that's
-    /// stored between when an SSH connection is initiated (the `SSH` hook executed on the local
-    /// machine) and when the remote shell sends the `InitShell` DCS.
-    pending_ssh_wrapper_session: Option<SSHValue>,
-
     /// The path of the shell binary used for the pending shell session, if any. This is
     /// temporarily stored between the spawning of the child shell process and bootstrap completion.
     /// After bootstrapping, this is set to None.
@@ -470,10 +463,6 @@ pub struct TerminalModel {
     /// This field is only [`Some`] if this session is shared.
     write_to_pty_events_for_shared_session_tx: Option<Sender<Vec<u8>>>,
 
-    /// When some, the TerminalModel emits the event [Event::DetectedEndOfSshLogin]. This
-    /// event is emitted either as the initial check or the confirmation check.
-    notify_on_end_of_ssh_login: Option<SshLogin>,
-
     pub image_id_to_metadata: HashMap<u32, StoredImageMetadata>,
 
     /// Next ID to use for images where the ID is not explicitly specified
@@ -492,23 +481,6 @@ pub struct TerminalModel {
     adopted_command_running: bool,
 }
 
-#[derive(Clone, Debug)]
-pub struct SshLogin {
-    /// The block id of the ssh session we're tracking
-    block_id: BlockId,
-    notification_state: SshLoginNotificationState,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum SshLoginNotificationState {
-    /// Read all pty output to see if ssh login is complete.
-    Monitoring,
-    /// Read all pty output but don't send another initial notification.
-    SentInitialNotification,
-    /// The final notification has been sent. No need to monitor anymore.
-    Completed,
-}
-
 /// This struct contains metadata for a subshell, and its presence in the SessionInfo indicates
 /// that a session is in a bootstrapped subshell.
 #[derive(Clone, Debug)]
@@ -522,11 +494,6 @@ pub struct SubshellInitializationInfo {
 
     /// The subshell was triggered from an EVC invocation
     pub env_var_collection_name: Option<String>,
-
-    /// If the subshell is from an SSH command, store the connection details.
-    /// Note that these details come from parsing the ssh command, not from retrieving
-    /// any actual state on the remote host.
-    pub ssh_connection_info: Option<InteractiveSshCommand>,
 }
 
 /// Since a SelectedBlockRange is a range of blocks, it is possible that
@@ -1025,7 +992,6 @@ impl TerminalModel {
             colors,
             override_colors: color::OverrideList::empty(),
             event_proxy,
-            pending_ssh_wrapper_session: None,
             pending_shell_launch_data: None,
             active_shell_launch_data: None,
             pending_session_info: None,
@@ -1045,7 +1011,6 @@ impl TerminalModel {
             shared_session_status,
             ordered_terminal_events_for_shared_session_tx: None,
             write_to_pty_events_for_shared_session_tx: None,
-            notify_on_end_of_ssh_login: None,
             is_receiving_hook: IsReceivingHook::No,
             image_id_to_metadata: HashMap::new(),
             // Start mid-way through the u32 range to avoid collisions
@@ -1289,10 +1254,6 @@ impl TerminalModel {
 
     pub fn active_block_id(&self) -> &BlockId {
         self.block_list.active_block_id()
-    }
-
-    pub fn has_pending_ssh_session(&self) -> bool {
-        self.pending_ssh_wrapper_session.is_some()
     }
 
     pub fn pending_shell_type(&self) -> Option<ShellType> {
@@ -1846,100 +1807,6 @@ impl TerminalModel {
     pub fn set_env_var_collection_name(&mut self, value: Option<String>) {
         self.env_var_collection_name = value;
     }
-
-    /// Informs the terminal model to start watching for ssh output that indicates the session
-    /// has progressed past authentication/login. When login is complete, emit Event::DetectedEndOfSshLogin.
-    pub fn start_notify_on_end_of_ssh_login(&mut self) {
-        let id_of_ssh_block = self.active_block_id().clone();
-        self.notify_on_end_of_ssh_login = Some(SshLogin {
-            block_id: id_of_ssh_block,
-            notification_state: SshLoginNotificationState::Monitoring,
-        });
-    }
-
-    /// Stop monitoring for the end of ssh login.
-    pub fn end_notify_on_ssh_login_complete(&mut self) {
-        self.notify_on_end_of_ssh_login = None;
-    }
-
-    /// Emits the event [Event::DetectedEndOfSshLogin] if the last line of output in the
-    /// ssh session indicates login is complete. The check_type parameter specifies whether
-    /// this is the initial check or a confirmation check (i.e., a previous check has already
-    /// succeeded).
-    ///
-    /// Overall, the heuristic waits for the line "Last login:" to appear in a line of output,
-    /// indicating that login is complete. However, this isn't enough. Users might have a .hushlogin
-    /// that suppresses that output line, so we also have a backup check. When we receive
-    /// a line of output that is not a known SSH output, we consider that to be some mild evidence that
-    /// login is complete. Though, because that output line might be a false alarm (i.e., it could be
-    /// an SSH banner OR a line like "Permission denied."), we wait some amount of time and check again
-    /// before indicating we're ready for warpification.
-    pub fn check_for_end_of_ssh_login(&mut self, confirmation_check: bool) {
-        let Some(mut ssh_login_state) = self.notify_on_end_of_ssh_login.clone() else {
-            return;
-        };
-
-        // Only check for the end of ssh login if it was specifically enabled for the current active block.
-        let active_block = self.block_list().active_block();
-        if &ssh_login_state.block_id != active_block.id() {
-            return;
-        }
-
-        // Only check for the end of ssh login if it wasn't already detected and notified.
-        if ssh_login_state.notification_state == SshLoginNotificationState::Completed {
-            return;
-        }
-
-        let is_initial_check = !confirmation_check;
-        let block_output = active_block.output_to_string();
-        match ssh::util::check_ssh_login_state(&block_output) {
-            SshLoginState::LastLogin | SshLoginState::PromptDetected => {
-                self.event_proxy
-                    .send_terminal_event(Event::DetectedEndOfSshLogin(
-                        SshLoginStatus::ReadyToWarpify,
-                    ));
-
-                ssh_login_state.notification_state = SshLoginNotificationState::Completed;
-            }
-            SshLoginState::NonSshOutput => {
-                // If we detect non-SSH output AND we haven't already notified, send a notification.
-                if is_initial_check {
-                    if ssh_login_state.notification_state == SshLoginNotificationState::Monitoring {
-                        self.event_proxy
-                            .send_terminal_event(Event::DetectedEndOfSshLogin(
-                                SshLoginStatus::RecheckBeforeWarpifying,
-                            ));
-
-                        // We want to avoid emitting redundant events for the initial check.
-                        ssh_login_state.notification_state =
-                            SshLoginNotificationState::SentInitialNotification;
-                    }
-                } else {
-                    self.event_proxy
-                        .send_terminal_event(Event::DetectedEndOfSshLogin(
-                            SshLoginStatus::ReadyToWarpify,
-                        ));
-
-                    ssh_login_state.notification_state = SshLoginNotificationState::Completed;
-                }
-            }
-            SshLoginState::Authenticating => {
-                // False alarm case. If this is the confirmation check and it's detected that
-                // we have NOT completed login, then we should start over and go back to monitoring
-                // each output chunk for lines indicating login completion.
-                if !is_initial_check {
-                    ssh_login_state.notification_state = SshLoginNotificationState::Monitoring;
-                }
-            }
-        }
-
-        // Update the notification state.
-        self.notify_on_end_of_ssh_login = Some(ssh_login_state);
-    }
-
-    pub fn is_ssh_block(&self) -> bool {
-        self.notify_on_end_of_ssh_login.is_some()
-    }
 }
 
 /// Used in the ansi::Handler implementation for TerminalModel below. Performs
@@ -2432,15 +2299,6 @@ impl ansi::Handler for TerminalModel {
     }
 
     fn set_current_working_directory(&mut self, path: String) {
-        // OSC 7 is honor-system: the parser only accepts payloads whose host
-        // matches our local hostname, but a wrapper SSH session streams the
-        // remote shell's bytes through this same Performer, so a remote box
-        // with a coincident hostname could still slip through. Drop the
-        // update entirely while we know we're inside an SSH-launching block.
-        if self.is_ssh_block() {
-            log::debug!("Ignoring OSC 7 CWD update inside SSH session: {path:?}");
-            return;
-        }
         // Always route OSC 7 to the block list, not through `delegate!` —
         // the alt-screen handler has no `set_current_working_directory`
         // override, so a TUI program running on the alt screen (vim, htop,
@@ -2512,38 +2370,6 @@ impl ansi::Handler for TerminalModel {
         }));
     }
 
-    fn pre_interactive_ssh_session(&mut self, _value: PreInteractiveSSHSessionValue) {
-        self.event_proxy
-            .send_terminal_event(Event::PreInteractiveSSHSession);
-    }
-
-    fn ssh(&mut self, value: SSHValue) {
-        if !self.ignore_bootstrapping_messages {
-            let remote_shell = value.remote_shell.clone();
-            let Some(remote_session_id) = value.remote_session_id.map(SessionId::from) else {
-                log::warn!("Rejected SSH hook without remote_session_id");
-                return;
-            };
-            // The value `0` is the legacy/default session ID, not a client-generated
-            // integrity token.
-            if remote_session_id.as_u64() == 0 {
-                log::warn!("Rejected SSH hook with zero remote_session_id");
-                return;
-            }
-            self.register_session_id(remote_session_id);
-            if value.external_control_master {
-                log::info!(
-                    "SSH wrapper attached to an external ControlMaster at {}; \
-                     Warp will not tear it down on session exit",
-                    value.socket_path.display()
-                );
-            }
-            self.pending_ssh_wrapper_session = Some(value);
-            self.event_proxy
-                .send_terminal_event(Event::SSH(remote_shell));
-        }
-    }
-
     fn init_shell(&mut self, data: InitShellValue) {
         if !self.ignore_bootstrapping_messages {
             let subshell_info = if data.is_subshell {
@@ -2552,14 +2378,10 @@ impl ansi::Handler for TerminalModel {
                 let env_var_collection_name = self.env_var_collection_name.take();
                 let spawning_command = self.block_list().active_block().command_to_string();
 
-                let ssh_connection_info =
-                    ssh::util::parse_interactive_ssh_command(&spawning_command);
-
                 Some(SubshellInitializationInfo {
                     spawning_command,
                     was_triggered_by_rc_file_snippet,
                     env_var_collection_name,
-                    ssh_connection_info,
                 })
             } else {
                 None
@@ -2573,7 +2395,6 @@ impl ansi::Handler for TerminalModel {
                 data,
                 subshell_info,
                 self.pending_shell_launch_data.take(),
-                self.pending_ssh_wrapper_session.take(),
                 self.block_list().active_block().session_id(),
             );
             self.pending_session_info = Some(pending_session_info.clone());
@@ -2695,19 +2516,6 @@ impl ansi::Handler for TerminalModel {
     }
 
     fn on_finish_byte_processing(&mut self, input: &ansi::ProcessorInput<'_>) {
-        if let Some(SshLogin {
-            notification_state, ..
-        }) = &self.notify_on_end_of_ssh_login
-        {
-            if matches!(
-                notification_state,
-                SshLoginNotificationState::Monitoring
-                    | SshLoginNotificationState::SentInitialNotification
-            ) {
-                self.check_for_end_of_ssh_login(false);
-            }
-        }
-
         let bytes = input.bytes();
 
         // Send a copy of the bytes to subscribers.

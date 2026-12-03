@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 use std::io;
-use std::path::PathBuf;
 
 use hex;
 use warp_core::command::ExitCode;
@@ -200,15 +199,6 @@ impl Handler for MockHandler {
         self.d_proto_hooks.push(DProtoHook::Bootstrapped {
             value: Box::new(data),
         });
-    }
-
-    fn pre_interactive_ssh_session(&mut self, data: PreInteractiveSSHSessionValue) {
-        self.d_proto_hooks
-            .push(DProtoHook::PreInteractiveSSHSession { value: data })
-    }
-
-    fn ssh(&mut self, data: SSHValue) {
-        self.d_proto_hooks.push(DProtoHook::SSH { value: data });
     }
 
     fn init_shell(&mut self, data: InitShellValue) {
@@ -509,69 +499,6 @@ fn named_color_to_ansi_escape_invalid() {
     assert!(NamedColor::Background.to_ansi_fg_escape_code().is_err());
     assert!(NamedColor::Foreground.to_ansi_bg_escape_code().is_err());
     assert!(NamedColor::Cursor.to_ansi_bg_escape_code().is_err());
-}
-
-#[test]
-fn parse_dcs_ssh() {
-    let bytes = hex_encoded_dcs_string(
-        r#"{
-                "hook": "SSH",
-                "value": {
-                    "socket_path": "~/.ssh/9001",
-                    "remote_shell": "zsh",
-                    "session_id": 167303092612201,
-                    "remote_session_id": 167303092612202
-                }
-            }"#,
-    );
-    let (_, handler) = parse_bytes(&bytes);
-
-    assert_eq!(handler.d_proto_hooks.len(), 1);
-    match handler.d_proto_hooks.first().unwrap() {
-        DProtoHook::SSH { value } => assert_eq!(
-            *value,
-            SSHValue {
-                socket_path: PathBuf::from("~/.ssh/9001"),
-                remote_shell: "zsh".to_string(),
-                session_id: Some(167303092612201),
-                remote_session_id: Some(167303092612202),
-                external_control_master: false,
-            }
-        ),
-        _ => panic!("incorrect dcs value"),
-    };
-}
-
-#[test]
-fn parse_dcs_ssh_with_external_control_master() {
-    let bytes = hex_encoded_dcs_string(
-        r#"{
-                "hook": "SSH",
-                "value": {
-                    "socket_path": "/home/user/.ssh/cm-user@host:22",
-                    "remote_shell": "zsh",
-                    "session_id": 167303092612201,
-                    "remote_session_id": 167303092612202,
-                    "external_control_master": true
-                }
-            }"#,
-    );
-    let (_, handler) = parse_bytes(&bytes);
-
-    assert_eq!(handler.d_proto_hooks.len(), 1);
-    match handler.d_proto_hooks.first().unwrap() {
-        DProtoHook::SSH { value } => assert_eq!(
-            *value,
-            SSHValue {
-                socket_path: PathBuf::from("/home/user/.ssh/cm-user@host:22"),
-                remote_shell: "zsh".to_string(),
-                session_id: Some(167303092612201),
-                remote_session_id: Some(167303092612202),
-                external_control_master: true,
-            }
-        ),
-        _ => panic!("incorrect dcs value"),
-    };
 }
 
 #[test]

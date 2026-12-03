@@ -7,8 +7,6 @@ mod msys2_command_executor;
 mod wsl_command_executor;
 use std::collections::HashMap;
 mod noop_command_executor;
-#[cfg(feature = "local_tty")]
-mod remote_command_executor;
 mod shared;
 
 use std::any::Any;
@@ -25,8 +23,6 @@ pub use in_band_command_executor::{
 #[cfg(feature = "local_tty")]
 pub use local_command_executor::LocalCommandExecutor;
 pub use noop_command_executor::NoOpCommandExecutor;
-#[cfg(feature = "local_tty")]
-pub use remote_command_executor::RemoteCommandExecutor;
 pub use shared::{shell_escape_single_quotes, shell_quote_arg, ExecutorCommandEvent};
 use warp_completer::completer::CommandOutput;
 use warpui::ModelContext;
@@ -92,12 +88,11 @@ pub fn new_command_executor_for_session(
     session_info: &SessionInfo,
     executor_command_tx: &Sender<ExecutorCommandEvent>,
     in_band_command_output_rx: Receiver<ExecutedExecutorCommandEvent>,
-    parent_session_info: Option<&SessionInfo>,
     ctx: &mut ModelContext<Sessions>,
 ) -> Arc<dyn CommandExecutor> {
     cfg_if::cfg_if! {
         if #[cfg(feature = "local_tty")] {
-            new_command_executor_for_local_tty_session(session_info, executor_command_tx, in_band_command_output_rx, parent_session_info, ctx)
+            new_command_executor_for_local_tty_session(session_info, executor_command_tx, in_band_command_output_rx, ctx)
         } else if  #[cfg(feature = "remote_tty")]{
             new_command_executor_for_network_backed_pty(executor_command_tx, in_band_command_output_rx, ctx)
         } else {
@@ -141,7 +136,6 @@ fn new_command_executor_for_local_tty_session(
     session_info: &SessionInfo,
     executor_command_tx: &Sender<ExecutorCommandEvent>,
     in_band_command_output_rx: Receiver<ExecutedExecutorCommandEvent>,
-    parent_session_info: Option<&SessionInfo>,
     ctx: &mut ModelContext<Sessions>,
 ) -> Arc<dyn CommandExecutor> {
     use msys2_command_executor::MSYS2CommandExecutor;
@@ -149,8 +143,6 @@ fn new_command_executor_for_local_tty_session(
     use warpui::SingletonEntity as _;
     use wsl_command_executor::WslCommandExecutor;
 
-    use super::IsSSHWrapperSession;
-    use crate::features::FeatureFlag;
     use crate::settings::DebugSettings;
     use crate::terminal::available_shells::AvailableShells;
     use crate::terminal::model::session::{BootstrapSessionType, ShellLaunchData};
@@ -162,11 +154,6 @@ fn new_command_executor_for_local_tty_session(
         .value();
     let should_force_disable_in_band_generators =
         debug_settings.force_disable_in_band_generators.value();
-
-    let is_ssh_wrapper_session = matches!(
-        &session_info.is_ssh_wrapper_session,
-        IsSSHWrapperSession::Yes { .. }
-    );
 
     let shell_needs_in_band_executor = session_info.shell.force_in_band_command_executor();
     // Docker sandbox sessions run commands inside the container; the host-side
@@ -254,23 +241,6 @@ fn new_command_executor_for_local_tty_session(
                         Arc::new(LocalCommandExecutor::new(None, shell_type))
                     }
                 }
-            }
-        }
-        BootstrapSessionType::WarpifiedRemote
-            if is_ssh_wrapper_session
-                && !FeatureFlag::InBandGeneratorsForSSH.is_enabled()
-                && !force_use_in_band_generators =>
-        {
-            if let IsSSHWrapperSession::Yes { socket_path, .. } =
-                &session_info.is_ssh_wrapper_session
-            {
-                let wsl_distro = parent_session_info
-                    .and_then(|session| session.wsl_name())
-                    .map(ToOwned::to_owned);
-                log::info!("creating a ControlMaster-based ssh executor!");
-                Arc::new(RemoteCommandExecutor::new(socket_path.clone(), wsl_distro))
-            } else {
-                unreachable!("Unreachable because of match! above. Unfortunately if let guards in rust are still experimental.")
             }
         }
         _ => {

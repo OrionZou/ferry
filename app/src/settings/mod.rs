@@ -30,7 +30,6 @@ mod privacy;
 mod same_line_prompt_block;
 mod scroll;
 mod select;
-mod ssh;
 mod theme;
 mod vim_banner;
 
@@ -63,7 +62,6 @@ pub use privacy::*;
 pub use same_line_prompt_block::*;
 pub use scroll::*;
 pub use select::*;
-pub use ssh::*;
 pub use theme::*;
 pub use vim_banner::*;
 use warp_core::user_preferences::GetUserPreferences as _;

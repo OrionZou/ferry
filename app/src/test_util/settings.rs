@@ -36,7 +36,7 @@ pub fn initialize_settings_for_tests_with_mode(
         CodeSettings, DebugSettings, EmacsBindingsSettings, FontSettings, GPUSettings,
         InputModeSettings, InputSettings, LanguageSettings, LocalControlSettings,
         NativePreferenceSettings, PaneSettings, SameLinePromptBlockSettings, ScrollSettings,
-        SelectionSettings, SshSettings, ThemeSettings, VimBannerSettings,
+        SelectionSettings, ThemeSettings, VimBannerSettings,
     };
     use crate::terminal::general_settings::GeneralSettings;
     use crate::terminal::keys_settings::KeysSettings;
@@ -105,7 +105,6 @@ pub fn initialize_settings_for_tests_with_mode(
         WarpifySettings::register(ctx);
     });
     SessionSettings::register(app);
-    SshSettings::register(app);
     TabSettings::register(app);
     TerminalSettings::register(app);
     PaneSettings::register(app);
