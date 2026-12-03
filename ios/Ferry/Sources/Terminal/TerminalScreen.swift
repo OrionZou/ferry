@@ -33,6 +33,8 @@ struct TerminalScreen: View {
             statusBar
             TerminalHost(controller: controller)
                 .background(SwiftUI.Color(Theme.terminalBackground))
+                // Tapping the terminal puts the keyboard away.
+                .simultaneousGesture(TapGesture().onEnded { hideKeyboard() })
             KeyRow(
                 controller: controller,
                 quickCommands: quickCommands.commands(for: target, hostname: hostname)
@@ -179,6 +181,24 @@ private struct KeyRow: View {
     ]
 
     var body: some View {
+        HStack(spacing: 0) {
+            keys
+            // Always at hand, outside the scrolling keys: puts the keyboard away.
+            Button(action: hideKeyboard) {
+                Image(systemName: "keyboard.chevron.compact.down")
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 44, height: 34)
+                    .background(SwiftUI.Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
+            }
+            .foregroundStyle(.white)
+            .padding(.trailing, 8)
+            .accessibilityLabel(Text("Hide keyboard"))
+        }
+        .padding(.vertical, 5)
+        .background(SwiftUI.Color.white.opacity(0.04))
+    }
+
+    private var keys: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 if !quickCommands.isEmpty {
@@ -220,9 +240,12 @@ private struct KeyRow: View {
             .padding(.horizontal, 8)
         }
         .foregroundStyle(.white)
-        .padding(.vertical, 5)
-        .background(SwiftUI.Color.white.opacity(0.04))
     }
+}
+
+/// Puts away whatever keyboard is up.
+private func hideKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }
 
 /// Typing with the system keyboard: Chinese input methods, the keyboard's dictation, and a
