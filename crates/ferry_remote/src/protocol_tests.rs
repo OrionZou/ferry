@@ -99,12 +99,14 @@ fn messages_round_trip() {
             exit_code: None,
             ended_unix: None,
             integrated: false,
+            reclaim_at_unix: Some(3),
         }]),
         ServerMessage::History(b"earlier\r\n".to_vec()),
         ServerMessage::Info(DaemonInfo {
             version: "0.3.0".into(),
             running_sessions: 2,
             pid: 42,
+            config: Some(crate::config::Config::default()),
         }),
         ServerMessage::Error("nope".into()),
         ServerMessage::Skipped {

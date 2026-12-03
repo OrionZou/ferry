@@ -15,6 +15,7 @@ fn sessions_table_lines_up() {
             exit_code: None,
             ended_unix: None,
             integrated: false,
+            reclaim_at_unix: None,
         },
         SessionInfo {
             name: "build-long".into(),
@@ -27,6 +28,7 @@ fn sessions_table_lines_up() {
             exit_code: None,
             ended_unix: None,
             integrated: false,
+            reclaim_at_unix: None,
         },
     ];
     assert_eq!(
@@ -50,6 +52,7 @@ build-long  running  0         1h ago   30s ago      /bin/bash
         exit_code: Some(129),
         ended_unix: Some(60),
         integrated: false,
+        reclaim_at_unix: None,
     }];
     assert!(sessions_table(&ended, 120).contains("old      exited (129)"));
 }

@@ -128,6 +128,27 @@ fn daemon_info(run_dir: &Path) -> Option<DaemonInfo> {
     }
 }
 
+/// What the daemon running on this host says about itself, if one runs.
+pub fn running_daemon_info() -> Option<DaemonInfo> {
+    daemon_info(&crate::daemon::run_dir().ok()?)
+}
+
+/// Stops this host's daemon, so that the next client starts a new one that reads the current
+/// settings. Refused while it runs sessions: they would end with it.
+pub fn restart_daemon() -> Result<bool> {
+    let run_dir = crate::daemon::run_dir()?;
+    let Some(info) = daemon_info(&run_dir) else {
+        return Ok(false);
+    };
+    anyhow::ensure!(
+        running_sessions(&run_dir).unwrap_or(info.running_sessions) == 0,
+        "the daemon runs sessions; end them first"
+    );
+    stop_process(info.pid);
+    ipc::remove(&run_dir);
+    Ok(true)
+}
+
 fn running_sessions(run_dir: &Path) -> Option<usize> {
     match ask(run_dir, Request::List)? {
         ServerMessage::Sessions(sessions) => {

@@ -16,6 +16,7 @@
 
 pub mod client;
 pub mod clipboard;
+pub mod config;
 #[cfg(windows)]
 mod conpty;
 pub mod daemon;

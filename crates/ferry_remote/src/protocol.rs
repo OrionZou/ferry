@@ -59,6 +59,9 @@ pub struct DaemonInfo {
     pub version: String,
     pub running_sessions: usize,
     pub pid: u32,
+    /// The settings the daemon started with; daemons before 0.5.8 do not say.
+    #[serde(default)]
+    pub config: Option<crate::config::Config>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -171,6 +174,10 @@ pub struct SessionInfo {
     /// Ferry attaching takes it over as it is.
     #[serde(default)]
     pub integrated: bool,
+    /// When the session will be ended for having had no client attached, if it has none now
+    /// and the host ends such sessions (see [`crate::config::Config::reclaim_after`]).
+    #[serde(default)]
+    pub reclaim_at_unix: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

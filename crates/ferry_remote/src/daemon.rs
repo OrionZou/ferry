@@ -18,6 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context as _, Result};
 use base64::Engine as _;
 
+use crate::config::Config;
 use crate::ipc::{self, Stream};
 use crate::output_log::OutputLog;
 use crate::protocol::{
@@ -25,16 +26,10 @@ use crate::protocol::{
     Request, ServerMessage, SessionInfo, MAX_DATA_CHUNK, PROTOCOL_VERSION,
 };
 use crate::terminal::AltScreenTracker;
-use crate::{datagram, history, integration, pty, skip, udp_server};
-
-/// How much output each session keeps for clients that reconnect or attach later.
-const OUTPUT_LOG_CAPACITY: usize = 10 << 20;
+use crate::{config, datagram, history, integration, pty, skip, udp_server};
 
 /// How long the daemon stays without sessions and connections before it exits.
 const IDLE_EXIT_AFTER: Duration = Duration::from_secs(60);
-
-/// The most sessions one daemon runs.
-const MAX_SESSIONS: usize = 16;
 
 /// How many ended sessions are remembered, and for how long.
 const MAX_ENDED_SESSIONS: usize = 32;
@@ -149,6 +144,10 @@ pub(crate) struct SessionState {
     fresh_attach_offset: u64,
     /// The shell's exit code, once it has exited.
     pub(crate) exit_code: Option<i32>,
+    /// Since when no client has been attached, as last checked (see [`reclaim_detached`]).
+    detached_since: Option<SystemTime>,
+    /// The session is being ended for having had no client attached for too long.
+    reclaiming: bool,
 }
 
 /// What wakes an attached client's sender.
@@ -294,6 +293,8 @@ struct EndedSession {
 }
 
 struct Daemon {
+    /// The settings the daemon started with (see [`crate::config`]).
+    config: Config,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     /// Ended sessions, oldest first.
     ended: Mutex<Vec<EndedSession>>,
@@ -320,8 +321,14 @@ pub fn run() -> Result<()> {
     let listener = ipc::Listener::bind(&run_dir)
         .with_context(|| format!("could not listen in {}", run_dir.display()))?;
     log(&format!("daemon {} listening", std::process::id()));
+    let (config, warnings) = config::load();
+    for warning in warnings {
+        log(&format!("{}: {warning}", config::FILE_NAME));
+    }
+    log(&format!("settings: {config:?}"));
 
     let daemon = Arc::new(Daemon {
+        config,
         sessions: Mutex::new(HashMap::new()),
         ended: Mutex::new(Vec::new()),
         connections: AtomicUsize::new(0),
@@ -359,10 +366,11 @@ pub fn run() -> Result<()> {
     }
 }
 
-fn exit_when_idle(daemon: &Daemon, run_dir: &Path) {
+fn exit_when_idle(daemon: &Arc<Daemon>, run_dir: &Path) {
     let mut idle_since = Instant::now();
     loop {
         thread::sleep(Duration::from_secs(5));
+        reclaim_detached(daemon);
         // Remembered ended sessions keep the daemon running too, until they expire.
         let is_idle = daemon.connections.load(Ordering::SeqCst) == 0
             && daemon.sessions.lock().expect("sessions lock").is_empty()
@@ -373,6 +381,62 @@ fn exit_when_idle(daemon: &Daemon, run_dir: &Path) {
             log("idle, exiting");
             ipc::remove(run_dir);
             std::process::exit(0);
+        }
+    }
+}
+
+/// Notes when sessions lost their last client, and ends those that have had none for longer
+/// than the settings allow.
+fn reclaim_detached(daemon: &Arc<Daemon>) {
+    let limit = daemon.config.reclaim_after();
+    let now = SystemTime::now();
+    let sessions: Vec<Arc<Session>> = daemon
+        .sessions
+        .lock()
+        .expect("sessions lock")
+        .values()
+        .cloned()
+        .collect();
+    for session in sessions {
+        let expired = {
+            let mut state = session.state();
+            let attached = state
+                .clients
+                .values()
+                .any(|client| client.heard_within(UDP_ATTACHED_WITHIN_MS));
+            if attached {
+                state.detached_since = None;
+                false
+            } else {
+                let since = *state.detached_since.get_or_insert(now);
+                let expired = !state.reclaiming
+                    && limit.is_some_and(|limit| {
+                        now.duration_since(since).is_ok_and(|idle| idle >= limit)
+                    });
+                if expired {
+                    state.reclaiming = true;
+                    let hours = daemon.config.reclaim_detached_after_hours;
+                    state.log.push(
+                        format!(
+                            "\r\n[ferry-remote] Ended after {hours} h with no client attached.\r\n"
+                        )
+                        .as_bytes(),
+                    );
+                }
+                expired
+            }
+        };
+        if expired {
+            let daemon = daemon.clone();
+            let name = session.name.clone();
+            thread::spawn(move || {
+                log(&format!(
+                    "session {name:?} had no client attached for too long"
+                ));
+                if let Err(error) = kill_session(&daemon, &name) {
+                    log(&format!("{error:#}"));
+                }
+            });
         }
     }
 }
@@ -420,6 +484,7 @@ fn serve_connection(daemon: &Arc<Daemon>, stream: Stream) -> Result<()> {
                 version: env!("CARGO_PKG_VERSION").to_owned(),
                 running_sessions: daemon.sessions.lock().expect("sessions lock").len(),
                 pid: std::process::id(),
+                config: Some(daemon.config.clone()),
             };
             write_frame(&mut writer, &ServerMessage::Info(info).encode())?;
             Ok(())
@@ -491,6 +556,7 @@ fn prune_ended(ended: &mut Vec<EndedSession>) -> usize {
 }
 
 fn list_sessions(daemon: &Daemon) -> Vec<SessionInfo> {
+    let reclaim_after = daemon.config.reclaim_after();
     let mut list: Vec<SessionInfo> = {
         let sessions = daemon.sessions.lock().expect("sessions lock");
         sessions
@@ -512,6 +578,10 @@ fn list_sessions(daemon: &Daemon) -> Vec<SessionInfo> {
                     exit_code: None,
                     ended_unix: None,
                     integrated: state.integration.is_some(),
+                    reclaim_at_unix: state
+                        .detached_since
+                        .zip(reclaim_after)
+                        .map(|(since, after)| unix_seconds(since + after)),
                 }
             })
             .collect()
@@ -529,6 +599,7 @@ fn list_sessions(daemon: &Daemon) -> Vec<SessionInfo> {
         exit_code: Some(session.code),
         ended_unix: Some(unix_seconds(session.ended)),
         integrated: false,
+        reclaim_at_unix: None,
     }));
     list.sort_by(|a, b| a.name.cmp(&b.name));
     list
@@ -586,9 +657,10 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
         "session {:?} has ended",
         request.session
     );
+    let max_sessions = daemon.config.max_sessions;
     anyhow::ensure!(
-        sessions.len() < MAX_SESSIONS,
-        "too many sessions ({MAX_SESSIONS})"
+        sessions.len() < max_sessions,
+        "too many sessions ({max_sessions})"
     );
     // A Ferry gets a shell with its integration loaded from the start.
     let shell =
@@ -623,7 +695,7 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
     .context("could not start the shell")?;
     let reader = pty.output;
     // A session started again under the name of an ended one carries on from its output.
-    let mut log_start = OutputLog::new(OUTPUT_LOG_CAPACITY);
+    let mut log_start = OutputLog::new(daemon.config.output_log_bytes());
     {
         let mut ended = daemon.ended.lock().expect("ended lock");
         if let Some(index) = ended.iter().position(|ended| ended.name == request.session) {
@@ -657,6 +729,8 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
             clients: HashMap::new(),
             fresh_attach_offset: 0,
             exit_code: None,
+            detached_since: None,
+            reclaiming: false,
         }),
         input_received: Mutex::new(HashMap::new()),
         client_sizes: Mutex::new(ClientSizes::default()),
