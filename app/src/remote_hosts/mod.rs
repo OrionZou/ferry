@@ -7,6 +7,7 @@
 //! installation to the account's device list. [`view::RemoteHostsPanel`] shows it in the left
 //! panel.
 
+pub mod pairing;
 pub mod view;
 
 use std::collections::HashMap;
@@ -744,7 +745,7 @@ fn save_hostnames(hostnames: &HashMap<String, String>) {
 
 /// The installation's device id, created on first use. It lives in the data directory, not
 /// in `~/.ferry`, so that copying dotfiles to another machine does not copy it.
-fn load_or_create_device_id(data_dir: &Path) -> String {
+pub(crate) fn load_or_create_device_id(data_dir: &Path) -> String {
     let path = data_dir.join("device_id");
     if let Ok(id) = std::fs::read_to_string(&path) {
         let id = id.trim();

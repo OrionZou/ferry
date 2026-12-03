@@ -37,13 +37,16 @@ pub struct SshConfig {
     pub port: u16,
     pub user: String,
     pub private_key: Arc<PrivateKey>,
-    /// The SHA256 fingerprint the host's key must have; any key is accepted (and noted in
-    /// [`SshLink::host_key`]) without one.
-    pub expected_host_key: Option<String>,
+    /// The SHA256 fingerprints the host's key must have one of; any key is accepted (and noted
+    /// in [`SshLink::host_key`]) when empty.
+    pub expected_host_keys: Vec<String>,
 }
 
+/// Said when the host refuses the password.
+pub const PASSWORD_REJECTED: &str = "Permission denied (password).";
+
 struct HostKeyCheck {
-    expected: Option<String>,
+    expected: Vec<String>,
     seen: Arc<StdMutex<Option<String>>>,
 }
 
@@ -58,10 +61,7 @@ impl client::Handler for HostKeyCheck {
             return Ok(false);
         };
         let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
-        let accepted = self
-            .expected
-            .as_ref()
-            .is_none_or(|expected| *expected == fingerprint);
+        let accepted = self.expected.is_empty() || self.expected.contains(&fingerprint);
         *self.seen.lock().expect("host key lock") = Some(fingerprint);
         Ok(accepted)
     }
@@ -121,6 +121,78 @@ impl SshLink {
 
     async fn connect(&self) -> Result<Handle<HostKeyCheck>> {
         let config = &self.config;
+        let mut handle = self.handshake().await?;
+        let key = PrivateKeyWithHashAlg::new(config.private_key.clone(), None);
+        let auth = handle
+            .authenticate_publickey(config.user.clone(), key)
+            .await
+            .context("SSH authentication failed")?;
+        if !auth.success() {
+            bail!(
+                "{AUTH_FAILED} {}@{} does not accept this device's key",
+                config.user,
+                config.host
+            );
+        }
+        Ok(handle)
+    }
+
+    /// Logs in once with the user's password and adds `public_key` (this device's) to their
+    /// `~/.ssh/authorized_keys`, so that the key works from then on. The password is not kept.
+    pub async fn install_key_with_password(&self, password: &str, public_key: &str) -> Result<()> {
+        let mut handle = self.handshake().await?;
+        let auth = handle
+            .authenticate_password(self.config.user.clone(), password)
+            .await
+            .context("SSH authentication failed")?;
+        if !auth.success() {
+            bail!("{PASSWORD_REJECTED}");
+        }
+        let line = public_key.trim();
+        let body: String = line
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let script = format!(
+            "umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && \\
+             (grep -qF {body} ~/.ssh/authorized_keys || printf '%s\\n' {line} >> ~/.ssh/authorized_keys) && \\
+             chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys",
+            body = remote::quote(&body),
+            line = remote::quote(line),
+        );
+        let channel = handle.channel_open_session().await?;
+        channel
+            .exec(true, format!("sh -c {}", remote::quote(&script)))
+            .await?;
+        let (mut read, write) = channel.split();
+        let _ = write.eof().await;
+        let mut code = None;
+        let mut stderr = Vec::new();
+        let collect = async {
+            while let Some(message) = read.wait().await {
+                match message {
+                    ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
+                    ChannelMsg::ExtendedData { data, ext: 1 } => stderr.extend_from_slice(&data),
+                    ChannelMsg::Close => break,
+                    _ => {}
+                }
+            }
+        };
+        let finished = tokio::time::timeout(RUN_TIMEOUT, collect).await.is_ok();
+        let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
+        if !finished || code != Some(0) {
+            bail!(
+                "could not add this device's key on the host: {}",
+                String::from_utf8_lossy(&stderr).trim()
+            );
+        }
+        Ok(())
+    }
+
+    /// Reaches the host and checks its key, without logging in.
+    async fn handshake(&self) -> Result<Handle<HostKeyCheck>> {
+        let config = &self.config;
         let addresses: Vec<SocketAddr> =
             tokio::net::lookup_host((config.host.as_str(), config.port))
                 .await
@@ -161,10 +233,10 @@ impl SshLink {
             ..client::Config::default()
         });
         let check = HostKeyCheck {
-            expected: config.expected_host_key.clone(),
+            expected: config.expected_host_keys.clone(),
             seen: self.host_key.clone(),
         };
-        let mut handle = match tokio::time::timeout(
+        let handle = match tokio::time::timeout(
             CONNECT_TIMEOUT * 2,
             client::connect_stream(ssh_config, stream, check),
         )
@@ -173,27 +245,20 @@ impl SshLink {
             Ok(Ok(handle)) => handle,
             Ok(Err(error)) => {
                 let seen = self.host_key();
-                if let (Some(expected), Some(seen)) = (&config.expected_host_key, &seen) {
-                    if expected != seen {
-                        bail!("{HOST_KEY_CHANGED}: the host's key is now {seen}, not {expected}");
+                if let Some(seen) = &seen {
+                    if !config.expected_host_keys.is_empty()
+                        && !config.expected_host_keys.contains(seen)
+                    {
+                        bail!(
+                            "{HOST_KEY_CHANGED}: the host's key is now {seen}, not {}",
+                            config.expected_host_keys.join(" or ")
+                        );
                     }
                 }
                 return Err(anyhow!(error).context("SSH handshake failed"));
             }
             Err(_) => bail!("SSH handshake timed out"),
         };
-        let key = PrivateKeyWithHashAlg::new(config.private_key.clone(), None);
-        let auth = handle
-            .authenticate_publickey(config.user.clone(), key)
-            .await
-            .context("SSH authentication failed")?;
-        if !auth.success() {
-            bail!(
-                "{AUTH_FAILED} {}@{} does not accept this device's key",
-                config.user,
-                config.host
-            );
-        }
         Ok(handle)
     }
 

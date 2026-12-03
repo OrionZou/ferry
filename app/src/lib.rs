@@ -1095,6 +1095,7 @@ pub(crate) fn initialize_app(
 
     #[cfg(not(target_family = "wasm"))]
     ctx.add_singleton_model(remote_hosts::RemoteHosts::new);
+    ctx.add_singleton_model(remote_hosts::pairing::DevicePairings::new);
     ctx.add_singleton_model(terminal::remote_clipboard_sync::ClipboardSync::new);
     #[cfg(not(target_family = "wasm"))]
     ctx.add_singleton_model(quick_commands::QuickCommandsModel::new);

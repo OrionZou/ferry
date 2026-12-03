@@ -4,6 +4,7 @@ struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingNewKey = false
+    @AppStorage(AppearanceMode.storageKey) private var appearance = AppearanceMode.system
 
     var body: some View {
         NavigationStack {
@@ -19,15 +20,24 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Appearance") {
+                    Picker("Theme", selection: $appearance) {
+                        ForEach(AppearanceMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
                 Section {
                     DeviceKeyView()
                     Button("Make a new key", role: .destructive) {
                         confirmingNewKey = true
                     }
                 } header: {
-                    Text("This device's key")
+                    Text("Advanced: this iPhone's key")
                 } footer: {
-                    Text("Hosts let this iPhone in once its public key is in ~/.ssh/authorized_keys. The private key never leaves the device.")
+                    Text("Pairing adds this key to a computer for you. The private key never leaves this iPhone.")
                 }
 
                 Section {

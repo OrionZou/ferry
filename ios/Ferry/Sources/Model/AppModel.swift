@@ -12,6 +12,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var devicesError: String?
     @Published private(set) var loadingDevices = false
     @Published private(set) var savedHosts: [SavedHost] = []
+    @Published private(set) var recentSessions: [RecentSession] = []
+    /// How many sessions each host had when last checked, by target id.
+    @Published private(set) var sessionCounts: [String: Int] = [:]
     /// A host and session to open at launch (debug test runs, see `TestHooks`).
     @Published var autoOpen: (target: HostTarget, session: String?)?
 
@@ -25,6 +28,7 @@ final class AppModel: ObservableObject {
 
     init() {
         savedHosts = store.savedHosts
+        recentSessions = store.recentSessions
         #if DEBUG
         if let key = TestHooks.privateKey {
             Keychain.write(Self.keyAccount, key)
@@ -74,6 +78,9 @@ final class AppModel: ObservableObject {
         privateKey = pair.privateOpenssh
         publicKey = pair.publicOpenssh
         connections.removeAll()
+        // Hosts let the old key in, not this one.
+        store.forgetPairings()
+        objectWillChange.send()
     }
 
     func regenerateKey() {
@@ -142,7 +149,7 @@ final class AppModel: ObservableObject {
 
     /// Forgets the host key remembered for `target`, to accept the one it presents now.
     func trustNewHostKey(for target: HostTarget) {
-        store.setHostKey(nil, for: target)
+        store.setHostKeys([], for: target)
         connections[target.id] = nil
     }
 
@@ -168,13 +175,17 @@ final class AppModel: ObservableObject {
                 port: target.port,
                 user: target.user,
                 privateKey: privateKey,
-                expectedHostKey: store.hostKey(for: target)
+                expectedHostKeys: store.hostKeys(for: target)
             )
             do {
                 let host = try FerryHost(config: config)
                 let status = try await Task.detached(operation: { try host.check() }).value
-                if store.hostKey(for: target) == nil, let key = host.hostKey() {
-                    store.setHostKey(key, for: target)
+                if store.hostKeys(for: target).isEmpty, let key = host.hostKey() {
+                    store.setHostKeys([key], for: target)
+                }
+                if !store.isPaired(target) {
+                    store.setPaired(true, target)
+                    objectWillChange.send()
                 }
                 store.setLastAddress(address, for: target)
                 connections[target.id] = (address, host)
@@ -182,7 +193,13 @@ final class AppModel: ObservableObject {
             } catch let error as FerryError {
                 switch error {
                 // The host was reached: other addresses would answer the same.
-                case .AuthFailed, .HostKeyChanged, .WorkerMissing:
+                case .AuthFailed:
+                    if store.isPaired(target) {
+                        store.setPaired(false, target)
+                        objectWillChange.send()
+                    }
+                    throw error
+                case .HostKeyChanged, .WorkerMissing, .PasswordRejected:
                     throw error
                 case .Failed:
                     if firstError == nil { firstError = error }
@@ -198,13 +215,152 @@ final class AppModel: ObservableObject {
     func connection(for target: HostTarget) -> FerryHost? {
         connections[target.id]?.host
     }
+
+    // MARK: Pairing
+
+    func isPaired(_ target: HostTarget) -> Bool {
+        store.isPaired(target)
+    }
+
+    /// The device of the account a target stands for.
+    func device(for target: HostTarget) -> Device? {
+        devices.first { "device:\($0.id)" == target.id }
+    }
+
+    /// How this phone is named to the computers it asks.
+    var requesterName: String {
+        "iPhone (\(UIDevice.current.name))"
+    }
+
+    /// Asks the computer to let this phone in. Returns the request's id and the code shown.
+    func requestPairing(with target: HostTarget) async throws -> (id: String, code: String) {
+        guard let device = device(for: target) else {
+            throw Supabase.Failure.server(String(localized: "This computer is not one of the account's devices."))
+        }
+        let code = String(format: "%04d", Int.random(in: 0...9999))
+        let id = try await supabase.requestPairing(
+            deviceID: device.id,
+            requesterName: requesterName,
+            publicKey: publicKey,
+            code: code
+        )
+        return (id, code)
+    }
+
+    /// The computer allowed the pairing: its host keys are what to expect from now on.
+    func pairingApproved(_ target: HostTarget, id: String, state: Supabase.PairingState) {
+        if !state.host_keys.isEmpty {
+            store.setHostKeys(state.host_keys, for: target)
+        }
+        store.setPairing(Pairing(id: id, username: state.username), for: target)
+        store.setPaired(true, target)
+        connections[target.id] = nil
+        objectWillChange.send()
+    }
+
+    /// Asks the computer to take this phone's key out, and forgets the host.
+    func unpair(_ target: HostTarget) async {
+        if let pairing = store.pairing(for: target) {
+            try? await supabase.requestUnpair(id: pairing.id)
+        }
+        store.setPairing(nil, for: target)
+        store.setPaired(false, target)
+        connections[target.id] = nil
+        objectWillChange.send()
+    }
+
+    /// Lets this phone's key in on a host without Ferry, logging in once with a password.
+    func installKey(on target: HostTarget, password: String) async throws {
+        var lastError: Error?
+        for address in target.addresses {
+            let config = HostConfig(
+                host: address,
+                port: target.port,
+                user: target.user,
+                privateKey: privateKey,
+                expectedHostKeys: store.hostKeys(for: target)
+            )
+            do {
+                let host = try FerryHost(config: config)
+                try await Task.detached { try host.installKeyWithPassword(password: password) }.value
+                if store.hostKeys(for: target).isEmpty, let key = host.hostKey() {
+                    store.setHostKeys([key], for: target)
+                }
+                store.setLastAddress(address, for: target)
+                connections[target.id] = nil
+                return
+            } catch let error as FerryError {
+                if case .Failed = error { lastError = error; continue }
+                throw error
+            }
+        }
+        throw lastError ?? FerryError.Failed(message: String(localized: "The host has no address."))
+    }
+
+    // MARK: Recent sessions
+
+    func noteOpened(_ target: HostTarget, session: String) {
+        var recent = recentSessions.filter { !($0.targetID == target.id && $0.session == session) }
+        let old = recentSessions.first { $0.targetID == target.id && $0.session == session }
+        recent.append(RecentSession(
+            targetID: target.id,
+            targetName: target.name,
+            session: session,
+            lastOpened: Date(),
+            preview: old?.preview ?? [],
+            busy: old?.busy ?? false,
+            exited: old?.exited ?? false
+        ))
+        store.recentSessions = recent
+        recentSessions = store.recentSessions
+    }
+
+    /// Notes what a host's sessions look like now, for the recent sessions shown.
+    func noteSessions(_ target: HostTarget, _ sessions: [SessionSummary], previews: [String: [String]]) {
+        sessionCounts[target.id] = sessions.filter { !$0.exited }.count
+        var changed = false
+        let recent = recentSessions.compactMap { item -> RecentSession? in
+            guard item.targetID == target.id else { return item }
+            guard let summary = sessions.first(where: { $0.name == item.session }) else {
+                // Ended and gone from the host.
+                changed = true
+                return nil
+            }
+            var item = item
+            item.busy = summary.busy
+            item.exited = summary.exited
+            if let preview = previews[item.session] { item.preview = preview }
+            changed = true
+            return item
+        }
+        if changed {
+            store.recentSessions = recent
+            recentSessions = store.recentSessions
+        }
+    }
+
+    func removeRecent(_ item: RecentSession) {
+        store.recentSessions = recentSessions.filter { $0.id != item.id }
+        recentSessions = store.recentSessions
+    }
+
+    /// The target a recent session is on, if it is still known.
+    func target(id: String) -> HostTarget? {
+        (targets.devices + targets.manual).first { $0.id == id }
+    }
+
+    /// The last lines of a host's sessions.
+    func previews(on host: FerryHost, names: [String]) async -> [String: [String]] {
+        let previews = (try? await Task.detached { try host.sessionPreviews(names: names, lineCount: 2) }.value) ?? []
+        return Dictionary(previews.map { ($0.name, $0.lines) }, uniquingKeysWith: { first, _ in first })
+    }
 }
 
 extension FerryError {
     var message: String {
         switch self {
         case .AuthFailed(let message), .HostKeyChanged(let message), .WorkerMissing(let message),
-             .Failed(let message):
+             .PasswordRejected(let message), .Failed(let message):
             return message
         }
     }

@@ -2,7 +2,7 @@ name: Ferry
 options:
   bundleIdPrefix: dev.ferry
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "18.0"
   developmentLanguage: en
 settings:
   base:
@@ -20,7 +20,7 @@ targets:
   Ferry:
     type: application
     platform: iOS
-    deploymentTarget: "17.0"
+    deploymentTarget: "18.0"
     sources:
       - path: Sources
       - path: Core/FerryCore.swift

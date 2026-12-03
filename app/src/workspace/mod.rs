@@ -10,6 +10,7 @@ pub mod header_toolbar_item;
 mod home;
 mod lightbox_view;
 mod native_modal;
+mod pairing_dialog;
 mod registry;
 pub mod sync_inputs;
 pub mod tab_group;

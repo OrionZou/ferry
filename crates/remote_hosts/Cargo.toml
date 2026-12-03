@@ -7,11 +7,13 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+base64.workspace = true
 dirs.workspace = true
 gethostname = "1.1.0"
 log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 toml = "0.8.13"
 
 [target.'cfg(unix)'.dependencies]

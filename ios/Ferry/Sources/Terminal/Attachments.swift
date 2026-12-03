@@ -99,8 +99,8 @@ private struct SelectableText: UIViewRepresentable {
         view.isEditable = false
         view.isSelectable = true
         view.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        view.backgroundColor = Theme.terminalBackground
-        view.textColor = Theme.terminalForeground
+        view.backgroundColor = .systemBackground
+        view.textColor = .label
         view.text = text
         view.textContainerInset = UIEdgeInsets(top: 8, left: 6, bottom: 8, right: 6)
         DispatchQueue.main.async {

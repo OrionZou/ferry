@@ -83,31 +83,75 @@ struct HostTarget: Identifiable, Hashable {
     }
 }
 
-/// Hosts added by hand, the host keys seen, and the address that worked last, in
-/// UserDefaults.
+/// A session opened lately, for the home screen's "Recent sessions".
+struct RecentSession: Codable, Identifiable, Hashable {
+    var id: String { "\(targetID)/\(session)" }
+    var targetID: String
+    var targetName: String
+    var session: String
+    var lastOpened: Date
+    /// The last lines it showed when last looked at.
+    var preview: [String] = []
+    var busy = false
+    var exited = false
+}
+
+/// What the app remembers about hosts, in UserDefaults: hosts added by hand, the host keys to
+/// expect, pairings, the address that worked last, and recent sessions.
 struct HostStore {
     private let defaults = UserDefaults.standard
 
     var savedHosts: [SavedHost] {
-        get {
-            guard let data = defaults.data(forKey: "savedHosts"),
-                  let hosts = try? JSONDecoder().decode([SavedHost].self, from: data)
-            else { return [] }
-            return hosts
-        }
-        nonmutating set {
-            defaults.set(try? JSONEncoder().encode(newValue), forKey: "savedHosts")
-        }
+        get { decode([SavedHost].self, "savedHosts") ?? [] }
+        nonmutating set { encode(newValue, "savedHosts") }
     }
 
-    func hostKey(for target: HostTarget) -> String? {
-        (defaults.dictionary(forKey: "hostKeys") as? [String: String])?[target.id]
+    /// The host key fingerprints the host must present: from pairing, or the first seen.
+    func hostKeys(for target: HostTarget) -> [String] {
+        if let keys = (defaults.dictionary(forKey: "hostKeyLists") as? [String: [String]])?[target.id] {
+            return keys
+        }
+        // Before pairing existed one key was kept.
+        if let key = (defaults.dictionary(forKey: "hostKeys") as? [String: String])?[target.id] {
+            return [key]
+        }
+        return []
     }
 
-    func setHostKey(_ key: String?, for target: HostTarget) {
-        var keys = (defaults.dictionary(forKey: "hostKeys") as? [String: String]) ?? [:]
-        keys[target.id] = key
-        defaults.set(keys, forKey: "hostKeys")
+    func setHostKeys(_ keys: [String], for target: HostTarget) {
+        var all = (defaults.dictionary(forKey: "hostKeyLists") as? [String: [String]]) ?? [:]
+        all[target.id] = keys.isEmpty ? nil : keys
+        defaults.set(all, forKey: "hostKeyLists")
+        var old = (defaults.dictionary(forKey: "hostKeys") as? [String: String]) ?? [:]
+        old[target.id] = nil
+        defaults.set(old, forKey: "hostKeys")
+    }
+
+    /// The pairing that let this device in, when it came from one.
+    func pairing(for target: HostTarget) -> Pairing? {
+        decode([String: Pairing].self, "pairings")?[target.id]
+    }
+
+    func setPairing(_ pairing: Pairing?, for target: HostTarget) {
+        var all = decode([String: Pairing].self, "pairings") ?? [:]
+        all[target.id] = pairing
+        encode(all, "pairings")
+    }
+
+    /// Hosts that let this device's current key in.
+    func isPaired(_ target: HostTarget) -> Bool {
+        (defaults.array(forKey: "pairedTargets") as? [String] ?? []).contains(target.id)
+    }
+
+    func setPaired(_ paired: Bool, _ target: HostTarget) {
+        var ids = Set(defaults.array(forKey: "pairedTargets") as? [String] ?? [])
+        if paired { ids.insert(target.id) } else { ids.remove(target.id) }
+        defaults.set(Array(ids), forKey: "pairedTargets")
+    }
+
+    func forgetPairings() {
+        defaults.removeObject(forKey: "pairedTargets")
+        defaults.removeObject(forKey: "pairings")
     }
 
     func lastAddress(for target: HostTarget) -> String? {
@@ -119,4 +163,23 @@ struct HostStore {
         addresses[target.id] = address
         defaults.set(addresses, forKey: "lastAddresses")
     }
+
+    var recentSessions: [RecentSession] {
+        get { decode([RecentSession].self, "recentSessions") ?? [] }
+        nonmutating set { encode(Array(newValue.sorted { $0.lastOpened > $1.lastOpened }.prefix(12)), "recentSessions") }
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, _ key: String) -> T? {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(type, from: $0) }
+    }
+
+    private func encode<T: Encodable>(_ value: T, _ key: String) {
+        defaults.set(try? JSONEncoder().encode(value), forKey: key)
+    }
+}
+
+/// A pairing request answered by one of the account's computers.
+struct Pairing: Codable, Hashable {
+    var id: String
+    var username: String
 }

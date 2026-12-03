@@ -18,7 +18,7 @@ use russh::keys::PrivateKey;
 
 mod ssh;
 
-use ssh::{RusshTransport, SshConfig, SshLink, AUTH_FAILED, HOST_KEY_CHANGED};
+use ssh::{RusshTransport, SshConfig, SshLink, AUTH_FAILED, HOST_KEY_CHANGED, PASSWORD_REJECTED};
 
 uniffi::setup_scaffolding!();
 
@@ -48,13 +48,18 @@ pub enum FerryError {
     /// The host has no compatible ferry-remote; a desktop Ferry connecting once installs it.
     #[error("{message}")]
     WorkerMissing { message: String },
+    /// The host refused the password given to install this device's key.
+    #[error("{message}")]
+    PasswordRejected { message: String },
     #[error("{message}")]
     Failed { message: String },
 }
 
 impl FerryError {
     fn from_message(message: String) -> Self {
-        if message.contains(AUTH_FAILED) {
+        if message.contains(PASSWORD_REJECTED) {
+            Self::PasswordRejected { message }
+        } else if message.contains(AUTH_FAILED) {
             Self::AuthFailed { message }
         } else if message.contains(HOST_KEY_CHANGED) {
             Self::HostKeyChanged { message }
@@ -156,9 +161,16 @@ pub struct HostConfig {
     pub user: String,
     /// This device's private key, in OpenSSH format.
     pub private_key: String,
-    /// The SHA256 fingerprint the host's key must have, once known (see
-    /// [`FerryHost::host_key`]).
-    pub expected_host_key: Option<String>,
+    /// SHA256 fingerprints the host's key must have one of, once known (from pairing, or
+    /// [`FerryHost::host_key`] on first use). Empty accepts any key.
+    pub expected_host_keys: Vec<String>,
+}
+
+/// The last lines a session showed, for a glance without opening it.
+#[derive(uniffi::Record)]
+pub struct SessionPreview {
+    pub name: String,
+    pub lines: Vec<String>,
 }
 
 #[derive(uniffi::Record)]
@@ -250,6 +262,7 @@ pub trait SessionListener: Send + Sync {
 #[derive(uniffi::Object)]
 pub struct FerryHost {
     link: Arc<SshLink>,
+    private_key: PrivateKey,
     /// What the last check found.
     info: Mutex<Option<RemoteInfo>>,
 }
@@ -258,14 +271,16 @@ pub struct FerryHost {
 impl FerryHost {
     #[uniffi::constructor]
     pub fn new(config: HostConfig) -> Result<Arc<Self>, FerryError> {
-        let private_key = Arc::new(parse_key(&config.private_key)?);
+        let parsed = parse_key(&config.private_key)?;
+        let private_key = Arc::new(parsed.clone());
         Ok(Arc::new(Self {
+            private_key: parsed,
             link: SshLink::new(SshConfig {
                 host: config.host,
                 port: config.port,
                 user: config.user,
                 private_key,
-                expected_host_key: config.expected_host_key,
+                expected_host_keys: config.expected_host_keys,
             }),
             info: Mutex::new(None),
         }))
@@ -386,6 +401,96 @@ printf "%s
             return Ok(Vec::new());
         }
         parse_quick_commands(text.into_owned())
+    }
+
+    /// Logs in once with the user's password and adds this device's key to their
+    /// `authorized_keys`, for hosts without Ferry to pair through. The password is not kept.
+    /// Blocks; call it off the main thread.
+    pub fn install_key_with_password(&self, password: String) -> Result<(), FerryError> {
+        let public_key = key_pair(&self.private_key)?.public_openssh;
+        runtime()
+            .block_on(self.link.install_key_with_password(&password, &public_key))
+            .map_err(|error| self.error(error))
+    }
+
+    /// The last `line_count` lines each named session showed. Blocks; call it off the main
+    /// thread.
+    pub fn session_previews(
+        &self,
+        names: Vec<String>,
+        line_count: u32,
+    ) -> Result<Vec<SessionPreview>, FerryError> {
+        const MARK: &str = "FERRY-PREVIEW";
+        let cached = self.info.lock().expect("info lock").clone();
+        let info = match cached {
+            Some(info) => info,
+            None => remote::probe_with(|command| self.link.run_blocking(command))
+                .map_err(|error| self.error(error))?,
+        };
+        let Some(worker) = info.worker.clone() else {
+            return Ok(Vec::new());
+        };
+        if info.is_windows() || names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut script = String::new();
+        for name in &names {
+            script.push_str(&format!(
+                "echo {MARK} {quoted_name}; {} 2>/dev/null; echo; ",
+                info.worker_command(
+                    &worker,
+                    &["history", "--session", name, "--max-bytes", "6000"]
+                ),
+                quoted_name = remote::quote(name),
+            ));
+        }
+        let output = self
+            .link
+            .run_blocking(&format!("sh -c {}", remote::quote(&script)))
+            .map_err(|error| self.error(error))?;
+        let mut previews = Vec::new();
+        let marker = format!("{MARK} ");
+        let text = output.stdout;
+        let mut start = 0;
+        let mut parts: Vec<(String, &[u8])> = Vec::new();
+        let mut current: Option<String> = None;
+        let mut index = 0;
+        while index < text.len() {
+            let line_end = text[index..]
+                .iter()
+                .position(|&byte| byte == b'\n')
+                .map_or(text.len(), |at| index + at + 1);
+            let line = &text[index..line_end];
+            if line.starts_with(marker.as_bytes()) {
+                if let Some(name) = current.take() {
+                    parts.push((name, &text[start..index]));
+                }
+                current = Some(
+                    String::from_utf8_lossy(&line[marker.len()..])
+                        .trim()
+                        .to_owned(),
+                );
+                start = line_end;
+            }
+            index = line_end;
+        }
+        if let Some(name) = current {
+            parts.push((name, &text[start..]));
+        }
+        for (name, bytes) in parts {
+            let rendered = ferry_remote::screen::Screen::render_text(bytes, 120, 60);
+            let mut lines: Vec<String> = rendered
+                .lines()
+                .map(|line| line.trim_end().to_owned())
+                .filter(|line| !line.trim().is_empty())
+                .collect();
+            let keep = line_count as usize;
+            if lines.len() > keep {
+                lines.drain(..lines.len() - keep);
+            }
+            previews.push(SessionPreview { name, lines });
+        }
+        Ok(previews)
     }
 
     /// The SHA256 fingerprint of the key the host presented last, to remember for it.

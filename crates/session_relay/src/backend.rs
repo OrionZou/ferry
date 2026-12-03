@@ -298,6 +298,56 @@ impl Backend {
         }
     }
 
+    /// Pairing requests (rows of `device_pairings`) addressed to the device `device_id` with
+    /// one of `statuses`, oldest first. Pending ones that expired before `now` (RFC 3339) are
+    /// left out.
+    pub async fn device_pairings(
+        &self,
+        device_id: &str,
+        statuses: &[&str],
+        now: &str,
+    ) -> anyhow::Result<Vec<Value>> {
+        let rows = self
+            .request(
+                Method::Get,
+                &format!(
+                    "/rest/v1/device_pairings?select=id,requester_name,public_key,code,status,expires_at\
+                     &target_device_id=eq.{}&status=in.({})&order=created_at.asc&limit=20",
+                    checked_uuid(device_id)?,
+                    statuses.join(",")
+                ),
+                None,
+            )
+            .await?;
+        let Value::Array(rows) = rows else {
+            bail!("the pairing requests came back as {rows}");
+        };
+        Ok(rows
+            .into_iter()
+            .filter(|row| {
+                row["status"] != "pending"
+                    || row["expires_at"].as_str().is_none_or(|expires| {
+                        chrono::DateTime::parse_from_rfc3339(expires)
+                            .ok()
+                            .zip(chrono::DateTime::parse_from_rfc3339(now).ok())
+                            .is_none_or(|(expires, now)| expires > now)
+                    })
+            })
+            .collect())
+    }
+
+    /// Answers a pairing request: its new `status`, and when approved the login name and host
+    /// key fingerprints.
+    pub async fn update_device_pairing(&self, id: &str, update: Value) -> anyhow::Result<()> {
+        self.request(
+            Method::Patch,
+            &format!("/rest/v1/device_pairings?id=eq.{}", checked_uuid(id)?),
+            Some(update),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// Makes a request, repeating it a few times when it did not get through: proxies and
     /// flaky networks fail requests now and then before they reach the service.
     pub(crate) async fn request(
@@ -455,3 +505,12 @@ fn parse_role(name: &str) -> Option<Role> {
 #[cfg(test)]
 #[path = "backend_tests.rs"]
 mod tests;
+
+/// `id` when it looks like a UUID, so that it can go into a query string as it is.
+fn checked_uuid(id: &str) -> anyhow::Result<&str> {
+    let valid = id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    if !valid {
+        bail!("{id:?} is not an id");
+    }
+    Ok(id)
+}

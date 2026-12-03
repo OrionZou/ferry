@@ -11,8 +11,10 @@ struct TerminalScreen: View {
     let hostname: String?
     @StateObject private var controller: TerminalController
     @EnvironmentObject private var quickCommands: QuickCommandStore
+    @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("terminalFontSize") private var fontSize = 11.0
     @State private var selectingText: String?
 
@@ -32,7 +34,7 @@ struct TerminalScreen: View {
         VStack(spacing: 0) {
             statusBar
             TerminalHost(controller: controller)
-                .background(SwiftUI.Color(Theme.terminalBackground))
+                .background(SwiftUI.Color(controller.palette.background))
                 // Tapping the terminal puts the keyboard away.
                 .simultaneousGesture(TapGesture().onEnded { hideKeyboard() })
             KeyRow(
@@ -41,8 +43,12 @@ struct TerminalScreen: View {
             )
             InputBar(controller: controller, target: target, hostname: hostname)
         }
-        .background(SwiftUI.Color(Theme.terminalBackground).ignoresSafeArea())
+        .background(SwiftUI.Color(controller.palette.background).ignoresSafeArea())
+        .onChange(of: colorScheme, initial: true) { _, scheme in
+            controller.applyPalette(dark: scheme == .dark)
+        }
         .onAppear {
+            model.noteOpened(target, session: session)
             // Attach once the terminal has its size.
             DispatchQueue.main.async { controller.start() }
         }
@@ -125,7 +131,7 @@ struct TerminalScreen: View {
         switch controller.link {
         case .down: return Theme.linkDown.opacity(0.35)
         case .up: return Theme.linkUp.opacity(0.12)
-        case .connecting, .ended: return SwiftUI.Color.white.opacity(0.06)
+        case .connecting, .ended: return SwiftUI.Color(uiColor: .secondarySystemFill)
         }
     }
 
@@ -188,14 +194,14 @@ private struct KeyRow: View {
                 Image(systemName: "keyboard.chevron.compact.down")
                     .font(.system(size: 15, weight: .medium))
                     .frame(width: 44, height: 34)
-                    .background(SwiftUI.Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
+                    .background(SwiftUI.Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 7))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .padding(.trailing, 8)
             .accessibilityLabel(Text("Hide keyboard"))
         }
         .padding(.vertical, 5)
-        .background(SwiftUI.Color.white.opacity(0.04))
+        .background(SwiftUI.Color(uiColor: .systemBackground).opacity(0.001))
     }
 
     private var keys: some View {
@@ -233,13 +239,13 @@ private struct KeyRow: View {
                         .font(.system(size: 14, weight: .medium, design: .monospaced))
                         .frame(minWidth: 40, minHeight: 34)
                         .padding(.horizontal, 2)
-                        .background(SwiftUI.Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
+                        .background(SwiftUI.Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 7))
                     }
                 }
             }
             .padding(.horizontal, 8)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(.primary)
     }
 }
 
@@ -299,7 +305,7 @@ private struct InputBar: View {
                 .autocorrectionDisabled()
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
-                .background(SwiftUI.Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18))
+                .background(SwiftUI.Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 18))
                 .onChange(of: text) { _, value in
                     // Return on the keyboard sends (a vertical field would insert a newline).
                     if value.hasSuffix("\n") && !speech.listening {
@@ -322,7 +328,7 @@ private struct InputBar: View {
         .padding(.horizontal, 8)
         .padding(.top, 6)
         .padding(.bottom, 6)
-        .background(SwiftUI.Color.white.opacity(0.04))
+        .background(SwiftUI.Color(uiColor: .systemBackground).opacity(0.001))
         .onChange(of: speech.transcript) { _, heard in
             text = beforeSpeech + heard
         }
@@ -385,10 +391,10 @@ private struct InputBar: View {
             .symbolEffect(.variableColor.iterative, isActive: speech.listening)
             .frame(width: 38, height: 38)
             .background(
-                speech.listening ? Theme.linkDown : SwiftUI.Color.white.opacity(0.12),
+                speech.listening ? Theme.linkDown : SwiftUI.Color(uiColor: .tertiarySystemFill),
                 in: Circle()
             )
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { _ in
@@ -437,8 +443,8 @@ private struct InputBar: View {
             Image(systemName: "paperclip")
                 .font(.body.weight(.semibold))
                 .frame(width: 38, height: 38)
-                .background(SwiftUI.Color.white.opacity(0.12), in: Circle())
-                .foregroundStyle(.white)
+                .background(SwiftUI.Color(uiColor: .tertiarySystemFill), in: Circle())
+                .foregroundStyle(.primary)
         }
     }
 

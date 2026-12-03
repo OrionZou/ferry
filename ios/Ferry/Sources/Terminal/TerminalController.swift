@@ -31,16 +31,29 @@ final class TerminalController: NSObject, ObservableObject, TerminalViewDelegate
         terminalView = TerminalView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         super.init()
         terminalView.terminalDelegate = self
-        terminalView.nativeBackgroundColor = Theme.terminalBackground
-        terminalView.nativeForegroundColor = Theme.terminalForeground
-        terminalView.caretColor = UIColor(Theme.accent)
-        terminalView.keyboardAppearance = .dark
+        applyPalette(dark: true)
         // No keyboard comes up for the terminal: typing goes through the input bar below it
         // (system keyboard, input methods, dictation). The terminal still takes focus, so that
         // long-pressing selects text to copy.
         terminalView.inputView = UIView(frame: .zero)
         terminalView.inputAccessoryView = nil
         setFontSize(fontSize)
+    }
+
+    /// The terminal's colors, which follow the app's light or dark appearance.
+    @MainActor @Published private(set) var palette = Theme.darkTerminal
+
+    @MainActor
+    func applyPalette(dark: Bool) {
+        let palette = Theme.terminal(dark: dark)
+        self.palette = palette
+        terminalView.nativeBackgroundColor = palette.background
+        terminalView.nativeForegroundColor = palette.foreground
+        terminalView.caretColor = palette.caret
+        terminalView.keyboardAppearance = dark ? .dark : .light
+        terminalView.installColors(palette.ansi.map { red, green, blue in
+            SwiftTerm.Color(red: UInt16(red) * 257, green: UInt16(green) * 257, blue: UInt16(blue) * 257)
+        })
     }
 
     func setFontSize(_ size: CGFloat) {

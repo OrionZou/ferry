@@ -13,7 +13,7 @@ if [[ "${1:-}" == "--debug" ]]; then
   profile=debug
   cargo_profile=()
 fi
-export IPHONEOS_DEPLOYMENT_TARGET=17.0
+export IPHONEOS_DEPLOYMENT_TARGET=18.0
 
 for target in aarch64-apple-ios aarch64-apple-ios-sim; do
   cargo build "${cargo_profile[@]}" --lib --target "$target"

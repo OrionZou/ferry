@@ -104,6 +104,62 @@ actor Supabase {
         try Self.check(rowResponse, rowData)
     }
 
+    struct PairingState: Decodable {
+        var status: String
+        var username: String
+        var host_keys: [String]
+    }
+
+    /// Asks the computer `deviceID` to let this phone's `publicKey` in; it shows `code`.
+    /// Returns the request's id.
+    func requestPairing(deviceID: String, requesterName: String, publicKey: String, code: String) async throws -> String {
+        let body: [String: Any] = [
+            "target_device_id": deviceID,
+            "requester_name": requesterName,
+            "public_key": publicKey,
+            "code": code,
+        ]
+        let rows = try await rest("POST", "device_pairings?select=id", body: body)
+        guard let id = (rows.first?["id"] as? String) else {
+            throw Failure.server("The pairing request was not saved.")
+        }
+        return id
+    }
+
+    /// Where a pairing request stands.
+    func pairingState(id: String) async throws -> PairingState? {
+        let rows = try await rest("GET", "device_pairings?select=status,username,host_keys&id=eq.\(id)")
+        guard let row = rows.first,
+              let data = try? JSONSerialization.data(withJSONObject: row)
+        else { return nil }
+        return try JSONDecoder().decode(PairingState.self, from: data)
+    }
+
+    /// Withdraws a request not answered yet.
+    func cancelPairing(id: String) async throws {
+        _ = try await rest("DELETE", "device_pairings?id=eq.\(id)&status=eq.pending")
+    }
+
+    /// Asks the computer to take this phone's key out again.
+    func requestUnpair(id: String) async throws {
+        _ = try await rest("PATCH", "device_pairings?id=eq.\(id)", body: ["status": "revoke_requested"])
+    }
+
+    private func rest(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> [[String: Any]] {
+        var request = URLRequest(url: URL(string: "\(Self.projectURL.absoluteString)/rest/v1/\(path)")!)
+        request.httpMethod = method
+        request.setValue(Self.publishableKey, forHTTPHeaderField: "apikey")
+        request.setValue("Bearer \(try await accessToken())", forHTTPHeaderField: "Authorization")
+        request.setValue("return=representation", forHTTPHeaderField: "Prefer")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        try Self.check(response, data)
+        return (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+    }
+
     /// The user id (`sub`) in an access token.
     private static func userID(fromToken token: String) -> String? {
         let parts = token.split(separator: ".")

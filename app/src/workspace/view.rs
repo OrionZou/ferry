@@ -104,6 +104,7 @@ use super::close_session_confirmation_dialog::{
 };
 use super::lightbox_view::{LightboxParams, LightboxView, LightboxViewEvent};
 use super::native_modal::{NativeModal, NativeModalEvent};
+use super::pairing_dialog::PairingDialog;
 use super::tab_settings::{
     HeaderToolbarChipSelection, NewTabPlacement, TabSettings, TabSettingsChangedEvent,
     VerticalTabsDisplayGranularity, WorkspaceDecorationVisibility,
@@ -188,6 +189,7 @@ use crate::prompt::editor_modal::{
 use crate::quick_commands::view::{QuickCommandsModal, QuickCommandsModalEvent};
 use crate::quit_warning::UnsavedStateSummary;
 use crate::referral_theme_status::ReferralThemeEvent;
+use crate::remote_hosts::pairing::{DevicePairings, DevicePairingsEvent};
 use crate::remote_hosts::view::{RemoteHostsPanel, RemoteHostsPanelEvent};
 use crate::resource_center::{
     mark_feature_used_and_write_to_user_defaults, skip_tips_and_write_to_user_defaults,
@@ -740,6 +742,8 @@ pub struct Workspace {
     pending_session_config_replacement: Option<PendingSessionConfigReplacement>,
     new_worktree_modal: ModalViewState<Modal<NewWorktreeModal>>,
     close_session_confirmation_dialog: ViewHandle<CloseSessionConfirmationDialog>,
+    /// Asks whether a phone of the account may connect to this computer.
+    pairing_dialog: ViewHandle<PairingDialog>,
     resource_center_view: ViewHandle<ResourceCenterView>,
     command_search_view: ViewHandle<CommandSearchView>,
     autoupdate_unable_to_update_banner_dismissed: bool,
@@ -1444,6 +1448,33 @@ impl Workspace {
         theme_deletion_modal
     }
 
+    fn build_pairing_dialog(ctx: &mut ViewContext<Self>) -> ViewHandle<PairingDialog> {
+        let dialog = ctx.add_typed_action_view(|_| PairingDialog::new());
+        ctx.subscribe_to_model(&DevicePairings::handle(ctx), |me, pairings, event, ctx| {
+            match event {
+                DevicePairingsEvent::Requested => {
+                    if let Some(request) = pairings.as_ref(ctx).pending() {
+                        let title = i18n::tr!(
+                            "{name} wants to connect to this computer",
+                            name = request.requester_name
+                        );
+                        let body = i18n::tr!("Code: {code}", code = request.code);
+                        ctx.send_desktop_notification(
+                            UserNotification::new(title, body, None),
+                            |_, error, _| {
+                                log::info!("Could not show the pairing notification: {error:?}");
+                            },
+                        );
+                    }
+                    ctx.focus(&me.pairing_dialog);
+                }
+                DevicePairingsEvent::Answered => {}
+            }
+            ctx.notify();
+        });
+        dialog
+    }
+
     fn build_close_session_confirmation_dialog(
         ctx: &mut ViewContext<Self>,
     ) -> ViewHandle<CloseSessionConfirmationDialog> {
@@ -2134,6 +2165,7 @@ impl Workspace {
         let session_config_modal = Self::build_session_config_modal(ctx);
 
         let close_session_confirmation_dialog = Self::build_close_session_confirmation_dialog(ctx);
+        let pairing_dialog = Self::build_pairing_dialog(ctx);
         let command_search_view = ctx.add_typed_action_view(CommandSearchView::new);
         ctx.subscribe_to_view(&command_search_view, |me, _, event, ctx| {
             me.handle_command_search_event(event, ctx);
@@ -2273,6 +2305,7 @@ impl Workspace {
             pending_session_config_replacement: None,
             new_worktree_modal,
             close_session_confirmation_dialog,
+            pairing_dialog,
             resource_center_view,
             command_search_view,
             autoupdate_unable_to_update_banner_dismissed: false,
@@ -17684,6 +17717,18 @@ impl View for Workspace {
         {
             stack.add_positioned_overlay_child(
                 ChildView::new(&self.close_session_confirmation_dialog).finish(),
+                OffsetPositioning::offset_from_parent(
+                    Vector2F::zero(),
+                    ParentOffsetBounds::WindowByPosition,
+                    ParentAnchor::Center,
+                    ChildAnchor::Center,
+                ),
+            );
+        }
+
+        if DevicePairings::as_ref(app).pending().is_some() {
+            stack.add_positioned_overlay_child(
+                ChildView::new(&self.pairing_dialog).finish(),
                 OffsetPositioning::offset_from_parent(
                     Vector2F::zero(),
                     ParentOffsetBounds::WindowByPosition,

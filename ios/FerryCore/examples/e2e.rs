@@ -69,6 +69,7 @@ fn main() {
         Some("run") => run(&args[1..]),
         Some("focus") => focus(&args[1..]),
         Some("upload") => upload(&args[1..]),
+        Some("password") => password(&args[1..]),
         _ => eprintln!("usage: e2e keygen KEYFILE | run HOST PORT USER KEYFILE [SESSION]"),
     }
 }
@@ -79,7 +80,7 @@ fn run(args: &[String]) {
         port: args[1].parse().unwrap(),
         user: args[2].clone(),
         private_key: std::fs::read_to_string(&args[3]).unwrap(),
-        expected_host_key: None,
+        expected_host_keys: Vec::new(),
     })
     .unwrap();
     let session = args.get(4).cloned().unwrap_or_else(|| "ios-e2e".to_owned());
@@ -171,6 +172,12 @@ fn run(args: &[String]) {
         found.map(|s| (&s.name, s.attached_clients, s.busy))
     );
     assert!(found.is_some(), "session not kept");
+    let previews = host
+        .session_previews(vec!["ios-e2e".to_owned()], 2)
+        .expect("previews");
+    for preview in &previews {
+        println!("preview {}: {:?}", preview.name, preview.lines);
+    }
     println!("OK");
 }
 
@@ -180,7 +187,7 @@ fn host_of(args: &[String]) -> Arc<FerryHost> {
         port: args[1].parse().unwrap(),
         user: args[2].clone(),
         private_key: std::fs::read_to_string(&args[3]).unwrap(),
-        expected_host_key: None,
+        expected_host_keys: Vec::new(),
     })
     .unwrap()
 }
@@ -268,6 +275,33 @@ fn upload(args: &[String]) {
     println!(
         "quick commands: {:?}",
         rows.iter().map(|r| (&r.name, &r.host)).collect::<Vec<_>>()
+    );
+    println!("OK");
+}
+
+/// Installs a fresh key with a password (HOST PORT USER PASSWORD), then logs in with the key.
+fn password(args: &[String]) {
+    let pair = generate_key("ferry-e2e-password".to_owned()).unwrap();
+    let config = |key: String| HostConfig {
+        host: args[0].clone(),
+        port: args[1].parse().unwrap(),
+        user: args[2].clone(),
+        private_key: key,
+        expected_host_keys: Vec::new(),
+    };
+    let host = FerryHost::new(config(pair.private_openssh.clone())).unwrap();
+    assert!(host.check().is_err(), "the new key should not work yet");
+    let wrong = host.install_key_with_password("wrong-password".to_owned());
+    println!("wrong password: {wrong:?}");
+    host.install_key_with_password(args[3].clone())
+        .expect("install");
+    host.install_key_with_password(args[3].clone())
+        .expect("install again");
+    let fresh = FerryHost::new(config(pair.private_openssh)).unwrap();
+    let status = fresh.check().expect("check with the installed key");
+    println!(
+        "logged in with the new key: {} sessions",
+        status.sessions.len()
     );
     println!("OK");
 }
