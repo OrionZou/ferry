@@ -180,6 +180,10 @@ pub struct ClientPacket {
     /// The client shows predicted echoes it cannot confirm from the output alone, so it wants
     /// each new [`EchoAck`] even when no output comes with it.
     pub wants_echo: bool,
+    /// How many times the user turned to this client, when the daemon agreed to
+    /// [`crate::protocol::feature::FOCUS`]: a higher count than before makes the session take
+    /// this client's size.
+    pub focus: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -322,6 +326,8 @@ const SEGMENT_SKIP: u8 = 1 << 3;
 const SEGMENT_DEFLATED: u8 = 1 << 4;
 const WANT_REPLY: u8 = 1 << 5;
 const WANTS_ECHO: u8 = 1 << 6;
+/// A client packet carries a focus count (only to daemons that agreed to it).
+const HAS_FOCUS: u8 = 1 << 7;
 
 /// The most acknowledged ranges a client packet carries.
 pub const MAX_SACKS: usize = 16;
@@ -342,6 +348,9 @@ impl Body {
                 if packet.wants_echo {
                     flags |= WANTS_ECHO;
                 }
+                if packet.focus.is_some() {
+                    flags |= HAS_FOCUS;
+                }
                 out.push(flags);
                 put_timing(&mut out, &packet.timing);
                 put_varint(&mut out, packet.output_received);
@@ -354,6 +363,9 @@ impl Body {
                 }
                 put_varint(&mut out, u64::from(packet.cols));
                 put_varint(&mut out, u64::from(packet.rows));
+                if let Some(focus) = packet.focus {
+                    put_varint(&mut out, u64::from(focus));
+                }
                 put_varint(&mut out, packet.input_offset);
                 out.extend_from_slice(&packet.input);
             }
@@ -412,12 +424,20 @@ impl Body {
                     let len = reader.varint()?;
                     sacks.push((start, start.checked_add(len)?));
                 }
+                let cols = u16::try_from(reader.varint()?).ok()?;
+                let rows = u16::try_from(reader.varint()?).ok()?;
+                let focus = if flags & HAS_FOCUS != 0 {
+                    Some(u32::try_from(reader.varint()?).ok()?)
+                } else {
+                    None
+                };
                 Some(Body::Client(ClientPacket {
                     timing,
                     output_received,
                     sacks,
-                    cols: u16::try_from(reader.varint()?).ok()?,
-                    rows: u16::try_from(reader.varint()?).ok()?,
+                    cols,
+                    rows,
+                    focus,
                     input_offset: reader.varint()?,
                     input: reader.rest(),
                     want_reply: flags & WANT_REPLY != 0,

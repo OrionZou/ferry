@@ -45,6 +45,16 @@ fn bodies_round_trip() {
         input: b"ls\r".to_vec(),
         want_reply: true,
         wants_echo: true,
+        focus: None,
+    });
+    assert_eq!(Body::decode(&client.encode()), Some(client));
+    let client = Body::Client(ClientPacket {
+        cols: 50,
+        rows: 20,
+        focus: Some(3),
+        input_offset: 9,
+        input: b"q".to_vec(),
+        ..ClientPacket::default()
     });
     assert_eq!(Body::decode(&client.encode()), Some(client));
 

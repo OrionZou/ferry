@@ -82,6 +82,9 @@ pub struct ClientState<'a> {
     pub rows: u16,
     /// The client shows predicted echoes not confirmed yet.
     pub wants_echo: bool,
+    /// How many times the user turned to this client, when the daemon agreed to
+    /// [`crate::protocol::feature::FOCUS`].
+    pub focus: Option<u32>,
 }
 
 /// What a datagram from the daemon brought.
@@ -467,6 +470,7 @@ impl UdpLink {
             input: input.to_vec(),
             want_reply,
             wants_echo: state.wants_echo,
+            focus: state.focus,
         });
         crate::trace!(
             "C tx out={} sacks={:?} in={}+{} want={want_reply} rtt={:.0}",

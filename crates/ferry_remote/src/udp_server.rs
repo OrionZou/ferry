@@ -375,6 +375,8 @@ struct Channel {
     /// Ctrl-C just arrived: plan a skip at once, whatever the window.
     skip_now: bool,
     size: Option<(u16, u16)>,
+    /// The highest focus count the client sent (see `ClientPacket::focus`).
+    focus: u32,
     reply_due: Option<Instant>,
 
     exit: Option<(i32, u64, Instant)>,
@@ -431,6 +433,7 @@ impl Channel {
             skip_now: false,
             last_input_at: None,
             size: None,
+            focus: 0,
             reply_due: None,
             exit: None,
             closed: false,
@@ -566,7 +569,12 @@ impl Channel {
             self.client_wants_echo = packet.wants_echo;
         }
 
-        if packet.cols > 0 && self.size != Some((packet.cols, packet.rows)) {
+        // The user turned to this client: its size goes to the session even when unchanged.
+        let focused = packet.focus.is_some_and(|focus| focus > self.focus);
+        if let Some(focus) = packet.focus.filter(|_| focused) {
+            self.focus = focus;
+        }
+        if packet.cols > 0 && (focused || self.size != Some((packet.cols, packet.rows))) {
             self.size = Some((packet.cols, packet.rows));
             self.session
                 .resize(&self.client_id, packet.cols, packet.rows);

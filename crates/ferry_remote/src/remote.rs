@@ -353,19 +353,36 @@ pub fn probe(target: &SshTarget, batch: bool) -> Result<RemoteInfo> {
     if batch {
         options.extend(["-o", "BatchMode=yes"]);
     }
-    let output = run_to_completion(&mut target.command(&options, &single_quoted(&probe_script())))
-        .with_context(|| format!("could not run {}", target.program))?;
+    probe_with(|command| {
+        let output = run_to_completion(&mut target.command(&options, command))
+            .with_context(|| format!("could not run {}", target.program))?;
+        Ok(CommandOutput {
+            code: output.status.code(),
+            stdout: output.stdout,
+            stderr: output.stderr,
+        })
+    })
+}
+
+/// What a command run on the remote host printed, and how it ended.
+pub struct CommandOutput {
+    /// The exit code; 255 (as from ssh) when the host could not be reached or logged into.
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+/// Checks the remote host, running commands on it with `run`.
+pub fn probe_with(mut run: impl FnMut(&str) -> Result<CommandOutput>) -> Result<RemoteInfo> {
+    let output = run(&single_quoted(&probe_script()))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     if let Some(info) = parse_probe(&stdout) {
         return Ok(info);
     }
     // Logged in, but without `sh`: perhaps a Windows host. `ssh` ends with 255 when it could
     // not log in at all.
-    if output.status.code() != Some(255) {
-        let windows = run_to_completion(
-            &mut target.command(&options, &powershell_command(&windows_probe_script())),
-        )
-        .with_context(|| format!("could not run {}", target.program))?;
+    if output.code != Some(255) {
+        let windows = run(&powershell_command(&windows_probe_script()))?;
         if let Some(info) = parse_probe(&String::from_utf8_lossy(&windows.stdout)) {
             return Ok(info);
         }
@@ -376,6 +393,11 @@ pub fn probe(target: &SshTarget, batch: bool) -> Result<RemoteInfo> {
         .rfind(|line| !line.trim().is_empty())
         .unwrap_or("ssh ended without output");
     bail!("{detail}")
+}
+
+/// What the first connection's check printed (see [`bootstrap_command`]), when it ran.
+pub fn parse_checked(stdout: &str) -> Option<RemoteInfo> {
+    parse_probe(stdout)
 }
 
 pub(crate) fn parse_probe(stdout: &str) -> Option<RemoteInfo> {

@@ -781,6 +781,7 @@ fn agreed_features(request: &AttachRequest) -> Vec<String> {
         feature::ECHO,
         feature::UDP,
         feature::INTEGRATION,
+        feature::FOCUS,
     ];
     request
         .features

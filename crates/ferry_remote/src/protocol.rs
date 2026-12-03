@@ -100,6 +100,10 @@ pub mod feature {
     /// loaded, and attaching to such a session hands the integration over
     /// ([`super::Attached::integration`]; see [`crate::integration`]).
     pub const INTEGRATION: &str = "integration";
+    /// The client says when the user turned to it (a window got focus, an app came to the
+    /// front), so that the session takes its size even when that did not change and nothing
+    /// was typed yet (see `ClientPacket::focus`; over SSH a `Resize` does it).
+    pub const FOCUS: &str = "focus";
 }
 
 /// What a Ferry needs to adopt a session's integrated shell (see [`crate::integration`]).

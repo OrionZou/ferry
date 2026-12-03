@@ -24,6 +24,7 @@ pub mod firewall;
 pub mod history;
 pub mod integration;
 pub mod ipc;
+pub mod local;
 pub mod output_log;
 pub mod predict;
 pub mod protocol;
