@@ -265,6 +265,7 @@ use crate::terminal::session_settings::{
     DEFAULT_THRESHOLD_FOR_LONG_RUNNING_NOTIFICATION,
 };
 use crate::terminal::settings::{TerminalSettings, TerminalSettingsChangedEvent};
+use crate::terminal::shared_session::render_util::shared_session_indicator_color;
 use crate::terminal::shared_session::role_change_modal::{
     RoleChangeCloseSource, RoleChangeOpenSource,
 };
@@ -11305,11 +11306,13 @@ impl TerminalView {
 
     /// The bar shown over a remote ferry-remote session for as long as it is attached: it
     /// says whether the connection is up (green) or lost and being restored (red), and has the
-    /// buttons to share the session and to open the pane's menu.
+    /// buttons to share the session and to open the pane's menu. While the session is shared
+    /// it also shows that, with the viewers, and takes the place of the pane header (which
+    /// only a split pane keeps, and then the header has the buttons).
     fn render_remote_bar(
         &self,
         model: &TerminalModel,
-        appearance: &Appearance,
+        app: &AppContext,
     ) -> Option<Box<dyn Element>> {
         const ICON_SIZE: f32 = 14.;
         const BUTTON_ICON_SIZE: f32 = 18.;
@@ -11317,6 +11320,7 @@ impl TerminalView {
         if model.shared_session_status().is_viewer() {
             return None;
         }
+        let appearance = Appearance::as_ref(app);
         let theme = appearance.theme();
         let green = theme.ui_green_color();
         let (background, text_color, accent, icon) = if is_up {
@@ -11375,6 +11379,25 @@ impl TerminalView {
             .with_child(status_icon)
             .with_child(Shrinkable::new(1., Align::new(text).left().finish()).finish());
 
+        let is_sharing = model.shared_session_status().is_active_sharer();
+        if is_sharing {
+            row.add_child(
+                ConstrainedBox::new(
+                    icons::Icon::Sharing
+                        .to_warpui_icon(shared_session_indicator_color(appearance).into())
+                        .finish(),
+                )
+                .with_width(ICON_SIZE)
+                .with_height(ICON_SIZE)
+                .finish(),
+            );
+            if let Some(viewers) = self.render_shared_session_header_content(app) {
+                row.add_child(viewers);
+            }
+        }
+        // A split pane keeps its header, which has these buttons.
+        let in_split_pane = self.split_pane_state(app).is_in_split_pane();
+
         let button_icon = |icon: icons::Icon, color: ColorU| {
             Container::new(
                 ConstrainedBox::new(icon.to_warpui_icon(color.into()).finish())
@@ -11391,8 +11414,7 @@ impl TerminalView {
         };
         let can_share = FeatureFlag::CreatingSharedSessions.is_enabled()
             && ContextFlag::CreateSharedSession.is_enabled();
-        if can_share {
-            let is_sharing = model.shared_session_status().is_active_sharer();
+        if can_share && !in_split_pane {
             row.add_child(render_hoverable_block_button(
                 button_icon(
                     icons::Icon::Share,
@@ -11428,22 +11450,24 @@ impl TerminalView {
                 },
             ));
         }
-        row.add_child(
-            SavePosition::new(
-                render_hoverable_block_button(
-                    button_icon(icons::Icon::DotsVertical, button_color),
-                    None,
-                    false,
-                    true,
-                    self.mouse_states.remote_bar_menu_button.clone(),
-                    theme,
-                    appearance.ui_builder(),
-                    |ctx, _, _| ctx.dispatch_typed_action(TerminalAction::RemoteBarMenu),
-                ),
-                &self.remote_bar_menu_position_id(),
-            )
-            .finish(),
-        );
+        if !in_split_pane {
+            row.add_child(
+                SavePosition::new(
+                    render_hoverable_block_button(
+                        button_icon(icons::Icon::DotsVertical, button_color),
+                        None,
+                        false,
+                        true,
+                        self.mouse_states.remote_bar_menu_button.clone(),
+                        theme,
+                        appearance.ui_builder(),
+                        |ctx, _, _| ctx.dispatch_typed_action(TerminalAction::RemoteBarMenu),
+                    ),
+                    &self.remote_bar_menu_position_id(),
+                )
+                .finish(),
+            );
+        }
 
         Some(
             Container::new(row.finish())
@@ -14125,7 +14149,7 @@ impl View for TerminalView {
             SavePosition::new(stack.finish(), &self.terminal_position_id()).finish()
         };
         // The bar takes its own row, so the terminal's grid is the rest of the pane.
-        match self.render_remote_bar(&model, appearance) {
+        match self.render_remote_bar(&model, app) {
             Some(bar) => Flex::column()
                 .with_child(bar)
                 .with_child(Shrinkable::new(1., element).finish())

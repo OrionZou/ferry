@@ -10785,6 +10785,7 @@ dependencies = [
  "http_client",
  "instant",
  "log",
+ "lz4_flex 0.11.6",
  "serde",
  "serde_json",
  "session-sharing-protocol",

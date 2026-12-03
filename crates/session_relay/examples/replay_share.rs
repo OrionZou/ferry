@@ -194,10 +194,13 @@ async fn main() {
     }
 }
 
+/// A piece of pty output, LZ4-compressed as the app's sharer sends it.
 fn pty(event_no: usize, bytes: Vec<u8>) -> sharer::UpstreamMessage {
     sharer::UpstreamMessage::OrderedTerminalEvent(OrderedTerminalEvent {
         event_no,
-        event_type: OrderedTerminalEventType::PtyBytesRead { bytes },
+        event_type: OrderedTerminalEventType::PtyBytesRead {
+            bytes: lz4_flex::block::compress_prepend_size(&bytes),
+        },
     })
 }
 
