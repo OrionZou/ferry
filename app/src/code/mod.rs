@@ -34,8 +34,6 @@ pub enum ImmediateSaveError {
     FailedToSave(#[from] FileSaveError),
     #[error("There is no file tab currently selected")]
     NoActiveFileTab,
-    #[error("Remote session disconnected")]
-    RemoteDisconnected,
 }
 
 /// Trait to determine whether we should show the find references card based on state held

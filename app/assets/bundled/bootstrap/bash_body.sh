@@ -82,38 +82,6 @@ if [ -z "$WARP_BOOTSTRAPPED" ]; then
         fi
     }
 
-    # Emit the ExitShell hook right before the remote shell exits so the Warp
-    # client can drop per-session resources (specifically the
-    # `ssh … remote-server-proxy` child that holds a multiplexed channel on
-    # the foreground ssh ControlMaster). This avoids a hang where the master
-    # waits on orphaned slave channels when the user ends their interactive
-    # session.
-    #
-    # Only relevant for remote SSH shells. WARP_IS_SSH is exported to "1"
-    # by `warp_ssh_helper` on the remote side of a Warp-managed SSH session
-    # and is unset everywhere else (local shells, subshells, docker
-    # sandboxes, etc.), so the hook only fires where a remote-server-proxy
-    # actually needs tearing down.
-    #
-    # Installed after warp_send_json_message is defined so the handler is
-    # callable the moment the trap is registered.
-    if [[ "$WARP_IS_SSH" == "1" ]]; then
-        __warp_emit_exit_shell() {
-            if [[ -n "$WARP_SESSION_ID" ]]; then
-                warp_send_json_message \
-                    "{\"hook\": \"ExitShell\", \"value\": {\"session_id\": $WARP_SESSION_ID}}"
-            fi
-        }
-        # Bash allows only one handler per signal, so compose with the
-        # already-installed generator cleanup. Cover both normal exit (exit,
-        # logout, Ctrl-D) and SIGHUP (connection drop).
-        __warp_on_exit() {
-            __warp_emit_exit_shell
-            __warp_generator_pid_file_cleanup
-        }
-        trap __warp_on_exit EXIT HUP
-    fi
-
     warp_maybe_send_reset_grid_osc () {
         if [ "$WARP_USING_WINDOWS_CON_PTY" = true ]; then
             printf $RESET_GRID_OSC
@@ -1060,10 +1028,6 @@ if [ -z "$WARP_BOOTSTRAPPED" ]; then
             -t "${@:1}" \
 "
 export TERM_PROGRAM='WarpTerminal'
-# Mark the remote side of a Warp-managed SSH session so the bootstrap
-# body can distinguish it from local shells. Used to gate the ExitShell
-# hook which tears down the remote-server-proxy subprocess.
-export WARP_IS_SSH='1'
 test -n '$WARP_CLIENT_VERSION' && export WARP_CLIENT_VERSION='$WARP_CLIENT_VERSION'
 
 hook="'$(printf "{\"hook\": \"SSH\", \"value\": {\"socket_path\": \"'$control_path'\", \"remote_shell\": \"%s\", \"session_id\": '"$WARP_SESSION_ID"', \"remote_session_id\": '"$remote_session_id"', \"external_control_master\": '"$external_control_master"'}}" "${SHELL##*/}" | command -p od -An -v -tx1 | command -p tr -d " \n")'"

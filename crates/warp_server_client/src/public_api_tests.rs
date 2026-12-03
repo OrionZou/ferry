@@ -75,7 +75,7 @@ fn public_api_get_sends_bearer_auth() {
             .create()
     };
     let auth_state = AuthState::new_logged_out_for_test();
-    auth_state.set_remote_server_bearer_token("bearer-token".to_string());
+    auth_state.set_bearer_token("bearer-token".to_string());
     let (base_client, _) = base_client_with_auth(auth_state, None, false);
 
     block_on(base_client.get_public_api::<serde_json::Value>("test/bearer-auth")).unwrap();

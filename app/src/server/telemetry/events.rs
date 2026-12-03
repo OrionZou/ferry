@@ -618,9 +618,7 @@ pub enum TelemetryEvent {
     /// We attempted to bootstrap an SSH session via the SSH wrapper.  The
     /// argument is the name of the remote shell.
     SSHBootstrapAttempt(String),
-    SSHControlMasterError {
-        has_remote_server: bool,
-    },
+    SSHControlMasterError,
     KeybindingChanged {
         action: String,
         keystroke: Keystroke,
@@ -868,15 +866,6 @@ pub enum TelemetryEvent {
     ReceivedSubshellRcFileDcs,
     ToggleSshWarpification {
         enabled: bool,
-    },
-    /// User changed the SSH extension install mode.
-    SetSshExtensionInstallMode {
-        mode: &'static str,
-    },
-    /// User toggled the "Don't ask me this again" checkbox on the SSH
-    /// remote-server choice block.
-    SshRemoteServerChoiceDoNotAskAgainToggled {
-        checked: bool,
     },
     WarpifyFooterShown {
         is_ssh: bool,
@@ -1144,101 +1133,6 @@ pub enum TelemetryEvent {
     /// Detected that Warp is running in an isolated sandbox.
     DetectedIsolationPlatform {
         platform: warp_isolation_platform::IsolationPlatformType,
-    },
-    /// Emitted when the remote server binary check completes.
-    RemoteServerBinaryCheck {
-        found: bool,
-        error: Option<String>,
-        remote_os: Option<String>,
-        remote_arch: Option<String>,
-    },
-    /// Emitted when the remote server binary installation completes.
-    /// `error` is `None` on success, `Some(reason)` on failure.
-    RemoteServerInstallation {
-        error: Option<String>,
-        install_source: Option<remote_server::transport::InstallSource>,
-        remote_os: Option<String>,
-        remote_arch: Option<String>,
-    },
-    /// Emitted when the remote server connection + initialization completes.
-    /// `error` is `None` on success, `Some(reason)` on failure.
-    RemoteServerInitialization {
-        phase: remote_server::manager::RemoteServerInitPhase,
-        error: Option<String>,
-        remote_os: Option<String>,
-        remote_arch: Option<String>,
-        /// Exit code of the SSH subprocess, if available.
-        /// Helps distinguish proxy crashes from transport failures.
-        exit_code: Option<i32>,
-        /// Whether the SSH subprocess was killed by a signal.
-        signal_killed: Option<bool>,
-        /// Last lines from the proxy's stderr, if available.
-        /// Provides server-side context for why the proxy exited.
-        proxy_stderr: Option<String>,
-    },
-    /// Emitted when an established remote server connection drops.
-    RemoteServerDisconnection {
-        remote_os: Option<String>,
-        remote_arch: Option<String>,
-    },
-    /// Emitted when a client request to the remote server fails.
-    RemoteServerClientRequestError {
-        operation: remote_server::manager::RemoteServerOperation,
-        error_type: remote_server::manager::RemoteServerErrorKind,
-        remote_os: Option<String>,
-        remote_arch: Option<String>,
-    },
-    /// Emitted when a server message cannot be decoded (no parseable request_id).
-    RemoteServerMessageDecodingError {
-        remote_os: Option<String>,
-        remote_arch: Option<String>,
-    },
-    /// Emitted when the full remote server setup flow completes successfully.
-    RemoteServerSetupDuration {
-        duration_ms: u64,
-        installed_binary: bool,
-        remote_os: Option<String>,
-        remote_arch: Option<String>,
-        /// Short description of the remote libc (e.g. "glibc 2.35",
-        /// "musl", "unknown"). `None` when the preinstall check did
-        /// not run (e.g. macOS hosts).
-        remote_libc: Option<String>,
-    },
-    /// Emitted when the preinstall check classifies the remote host as
-    /// unsupported by the prebuilt remote-server binary, so the controller
-    /// silently falls back to the wrapper-only SSH/`RemoteCommandExecutor`
-    /// flow without surfacing an install prompt.
-    RemoteServerHostUnsupported {
-        remote_os: Option<String>,
-        remote_arch: Option<String>,
-        /// Typed unsupported reason. Converted into stable telemetry
-        /// fields in `payload()`.
-        unsupported_reason: remote_server::setup::UnsupportedReason,
-        /// Detected libc on the remote host, e.g. `"glibc 2.28"`,
-        /// `"musl"`, `"unknown"`.
-        detected_libc: String,
-    },
-    /// Emitted when a reconnection attempt succeeds after a spontaneous disconnect.
-    RemoteServerReconnection {
-        attempt: u32,
-        remote_os: Option<String>,
-        remote_arch: Option<String>,
-    },
-    /// Emitted when the remote server daemon process finishes startup and
-    /// binds its Unix domain socket.  Reports the same `IntervalTimer`
-    /// data that `AppStartup` reports for the GUI, but from the headless
-    /// daemon process on the remote host.  Only emitted on success — if
-    /// the daemon crashes before binding, no event is sent.
-    RemoteServerDaemonStartup {
-        timing_data: Vec<warp_core::interval_timer::TimingDataPoint>,
-    },
-    /// Emitted when all reconnection attempts are exhausted.
-    RemoteServerReconnectExhausted {
-        attempts: u32,
-        remote_os: Option<String>,
-        remote_arch: Option<String>,
-        exit_code: Option<i32>,
-        signal_killed: Option<bool>,
     },
 }
 
@@ -1636,10 +1530,6 @@ impl TelemetryEvent {
                 Some(json!({"enabled": enabled}))
             }
             TelemetryEvent::ToggleSshWarpification { enabled } => Some(json!({"enabled": enabled})),
-            TelemetryEvent::SetSshExtensionInstallMode { mode } => Some(json!({"mode": mode})),
-            TelemetryEvent::SshRemoteServerChoiceDoNotAskAgainToggled { checked } => {
-                Some(json!({"checked": checked}))
-            }
             TelemetryEvent::JoinedSharedSession { session_id } => Some(json!({
                 "session_id": session_id,
             })),
@@ -1860,6 +1750,7 @@ impl TelemetryEvent {
             | TelemetryEvent::AddAddedSubshellCommand
             | TelemetryEvent::RemoveAddedSubshellCommand
             | TelemetryEvent::ReceivedSubshellRcFileDcs
+            | TelemetryEvent::SSHControlMasterError
             | TelemetryEvent::ShowAliasExpansionBanner
             | TelemetryEvent::EnableAliasExpansionFromBanner
             | TelemetryEvent::DismissAliasExpansionBanner
@@ -1882,142 +1773,6 @@ impl TelemetryEvent {
             | TelemetryEvent::SettingsImportInitiated
             | TelemetryEvent::UserMenuUpgradeClicked
             | TelemetryEvent::GetStartedSkipToTerminal => None,
-            TelemetryEvent::SSHControlMasterError { has_remote_server } => Some(json!({
-                "has_remote_server": has_remote_server,
-            })),
-            TelemetryEvent::RemoteServerBinaryCheck {
-                found,
-                error,
-                remote_os,
-                remote_arch,
-            } => Some(json!({
-                "found": found,
-                "error": error,
-                "remote_os": remote_os,
-                "remote_arch": remote_arch,
-            })),
-            TelemetryEvent::RemoteServerInstallation {
-                error,
-                install_source,
-                remote_os,
-                remote_arch,
-            } => Some(json!({
-                "error": error,
-                "install_source": install_source,
-                "remote_os": remote_os,
-                "remote_arch": remote_arch,
-            })),
-            TelemetryEvent::RemoteServerInitialization {
-                phase,
-                error,
-                remote_os,
-                remote_arch,
-                exit_code,
-                signal_killed,
-                proxy_stderr,
-            } => Some(json!({
-                "phase": phase,
-                "error": error,
-                "remote_os": remote_os,
-                "remote_arch": remote_arch,
-                "exit_code": exit_code,
-                "signal_killed": signal_killed,
-                "proxy_stderr": proxy_stderr,
-            })),
-            TelemetryEvent::RemoteServerDisconnection {
-                remote_os,
-                remote_arch,
-            } => Some(json!({
-                "remote_os": remote_os,
-                "remote_arch": remote_arch,
-            })),
-            TelemetryEvent::RemoteServerReconnection {
-                attempt,
-                remote_os,
-                remote_arch,
-            } => Some(json!({
-                "attempt": attempt,
-                "remote_os": remote_os,
-                "remote_arch": remote_arch,
-            })),
-            TelemetryEvent::RemoteServerReconnectExhausted {
-                attempts,
-                remote_os,
-                remote_arch,
-                exit_code,
-                signal_killed,
-            } => Some(json!({
-                "attempts": attempts,
-                "remote_os": remote_os,
-                "remote_arch": remote_arch,
-                "exit_code": exit_code,
-                "signal_killed": signal_killed,
-            })),
-            TelemetryEvent::RemoteServerClientRequestError {
-                operation,
-                error_type,
-                remote_os,
-                remote_arch,
-            } => Some(json!({
-                "operation": operation,
-                "error_type": error_type,
-                "remote_os": remote_os,
-                "remote_arch": remote_arch,
-            })),
-            TelemetryEvent::RemoteServerMessageDecodingError {
-                remote_os,
-                remote_arch,
-            } => Some(json!({
-                "remote_os": remote_os,
-                "remote_arch": remote_arch,
-            })),
-            TelemetryEvent::RemoteServerDaemonStartup { timing_data } => {
-                Some(json!({ "timing_data": timing_data }))
-            }
-            TelemetryEvent::RemoteServerSetupDuration {
-                duration_ms,
-                installed_binary,
-                remote_os,
-                remote_arch,
-                remote_libc,
-            } => Some(json!({
-                "duration_ms": duration_ms,
-                "installed_binary": installed_binary,
-                "remote_os": remote_os,
-                "remote_arch": remote_arch,
-                "remote_libc": remote_libc,
-            })),
-            TelemetryEvent::RemoteServerHostUnsupported {
-                remote_os,
-                remote_arch,
-                unsupported_reason,
-                detected_libc,
-            } => {
-                let unsupported_os = match unsupported_reason {
-                    remote_server::setup::UnsupportedReason::UnsupportedOs { os } => {
-                        Some(os.clone())
-                    }
-                    remote_server::setup::UnsupportedReason::GlibcTooOld { .. }
-                    | remote_server::setup::UnsupportedReason::NonGlibc { .. }
-                    | remote_server::setup::UnsupportedReason::UnsupportedArch { .. } => None,
-                };
-                let unsupported_arch = match unsupported_reason {
-                    remote_server::setup::UnsupportedReason::UnsupportedArch { arch } => {
-                        Some(arch.clone())
-                    }
-                    remote_server::setup::UnsupportedReason::GlibcTooOld { .. }
-                    | remote_server::setup::UnsupportedReason::NonGlibc { .. }
-                    | remote_server::setup::UnsupportedReason::UnsupportedOs { .. } => None,
-                };
-                Some(json!({
-                    "remote_os": remote_os,
-                    "remote_arch": remote_arch,
-                    "reason": unsupported_reason.as_telemetry_reason(),
-                    "detected_libc": detected_libc,
-                    "unsupported_os": unsupported_os,
-                    "unsupported_arch": unsupported_arch,
-                }))
-            }
             TelemetryEvent::SlashCommandAccepted { command_name } => Some(json!({
                 "command_name": command_name,
             })),
@@ -2098,7 +1853,7 @@ impl TelemetryEvent {
             | TelemetryEvent::LoggedOutStartup
             | TelemetryEvent::DownloadSource(_)
             | TelemetryEvent::SSHBootstrapAttempt(_)
-            | TelemetryEvent::SSHControlMasterError { .. }
+            | TelemetryEvent::SSHControlMasterError
             | TelemetryEvent::KeybindingChanged { .. }
             | TelemetryEvent::KeybindingResetToDefault { .. }
             | TelemetryEvent::KeybindingRemoved { .. }
@@ -2269,8 +2024,6 @@ impl TelemetryEvent {
             | TelemetryEvent::WorkflowAliasEnvVarsAttached { .. }
             | TelemetryEvent::WorkflowAliasArgumentEdited { .. }
             | TelemetryEvent::ToggleSshWarpification { .. }
-            | TelemetryEvent::SetSshExtensionInstallMode { .. }
-            | TelemetryEvent::SshRemoteServerChoiceDoNotAskAgainToggled { .. }
             | TelemetryEvent::SettingsImportInitiated
             | TelemetryEvent::ImageReceived { .. }
             | TelemetryEvent::ShellTerminatedPrematurely { .. }
@@ -2281,18 +2034,7 @@ impl TelemetryEvent {
             | TelemetryEvent::SlashCommandAccepted { .. }
             | TelemetryEvent::GetStartedSkipToTerminal
             | TelemetryEvent::OpenRepoFolderSubmitted { .. }
-            | TelemetryEvent::DetectedIsolationPlatform { .. }
-            | TelemetryEvent::RemoteServerBinaryCheck { .. }
-            | TelemetryEvent::RemoteServerInstallation { .. }
-            | TelemetryEvent::RemoteServerInitialization { .. }
-            | TelemetryEvent::RemoteServerDaemonStartup { .. }
-            | TelemetryEvent::RemoteServerDisconnection { .. }
-            | TelemetryEvent::RemoteServerClientRequestError { .. }
-            | TelemetryEvent::RemoteServerMessageDecodingError { .. }
-            | TelemetryEvent::RemoteServerSetupDuration { .. }
-            | TelemetryEvent::RemoteServerHostUnsupported { .. }
-            | TelemetryEvent::RemoteServerReconnection { .. }
-            | TelemetryEvent::RemoteServerReconnectExhausted { .. } => false,
+            | TelemetryEvent::DetectedIsolationPlatform { .. } => false,
             #[cfg(feature = "local_fs")]
             TelemetryEvent::CodePaneOpened { .. }
             | TelemetryEvent::CodePanelsFileOpened { .. }
@@ -2507,8 +2249,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::AddDenylistedSubshellCommand => EnablementState::Always,
             Self::RemoveDenylistedSubshellCommand => EnablementState::Always,
             Self::ToggleSshWarpification => EnablementState::Always,
-            Self::SetSshExtensionInstallMode => EnablementState::Always,
-            Self::SshRemoteServerChoiceDoNotAskAgainToggled => EnablementState::Always,
             Self::WarpifyFooterShown | Self::WarpifyFooterAcceptedWarpify => {
                 EnablementState::Always
             }
@@ -2596,19 +2336,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::SlashCommandAccepted { .. } => EnablementState::Always,
             Self::OpenRepoFolderSubmitted => EnablementState::Always,
             Self::DetectedIsolationPlatform { .. } => EnablementState::Always,
-            Self::RemoteServerBinaryCheck
-            | Self::RemoteServerInstallation
-            | Self::RemoteServerInitialization
-            | Self::RemoteServerDaemonStartup
-            | Self::RemoteServerDisconnection
-            | Self::RemoteServerClientRequestError
-            | Self::RemoteServerMessageDecodingError
-            | Self::RemoteServerSetupDuration
-            | Self::RemoteServerHostUnsupported
-            | Self::RemoteServerReconnection
-            | Self::RemoteServerReconnectExhausted => {
-                EnablementState::Flag(FeatureFlag::SshRemoteServer)
-            }
         }
     }
 
@@ -2784,10 +2511,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::RemoveAddedSubshellCommand => "Remove Added Subshell Command",
             Self::ReceivedSubshellRcFileDcs => "Received Subshell RC File DCS",
             Self::ToggleSshWarpification => "Toggle SSH Warpification",
-            Self::SetSshExtensionInstallMode => "Set SSH Extension Install Mode",
-            Self::SshRemoteServerChoiceDoNotAskAgainToggled => {
-                "SSH Remote Server Choice Do Not Ask Again Toggled"
-            }
             Self::WarpifyFooterShown => "Warpify Footer Shown",
             Self::WarpifyFooterAcceptedWarpify => "Warpify Footer Accepted Warpify",
             Self::ShowAliasExpansionBanner => "Show Alias Expansion Banner",
@@ -2857,17 +2580,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::WorkflowAliasRemoved => "Removed Workflow Alias",
             Self::WorkflowAliasArgumentEdited => "Edited Workflow Alias Argument",
             Self::WorkflowAliasEnvVarsAttached => "Attached Workflow Alias Environment Variables",
-            Self::RemoteServerBinaryCheck => "RemoteServer.BinaryCheck",
-            Self::RemoteServerInstallation => "RemoteServer.Installation",
-            Self::RemoteServerInitialization => "RemoteServer.Initialization",
-            Self::RemoteServerDaemonStartup => "RemoteServer.DaemonStartup",
-            Self::RemoteServerDisconnection => "RemoteServer.Disconnection",
-            Self::RemoteServerClientRequestError => "RemoteServer.ClientRequestError",
-            Self::RemoteServerMessageDecodingError => "RemoteServer.MessageDecodingError",
-            Self::RemoteServerSetupDuration => "RemoteServer.SetupDuration",
-            Self::RemoteServerHostUnsupported => "RemoteServer.HostUnsupported",
-            Self::RemoteServerReconnection => "RemoteServer.Reconnection",
-            Self::RemoteServerReconnectExhausted => "RemoteServer.ReconnectExhausted",
             #[cfg(windows)]
             Self::WSLRegistryError => "WSL Distribution Registry Error",
             #[cfg(windows)]
@@ -3197,12 +2909,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             }
             Self::ReceivedSubshellRcFileDcs => "Spawned a subshell to be automatically Warpified",
             Self::ToggleSshWarpification => "Changed the setting for SSH sessions to be warified",
-            Self::SetSshExtensionInstallMode => {
-                "Changed the SSH extension install mode (always ask / always allow / always skip)"
-            }
-            Self::SshRemoteServerChoiceDoNotAskAgainToggled => {
-                "Toggled the 'Don't ask me this again' checkbox on the SSH remote-server choice block"
-            }
             Self::WarpifyFooterShown => {
                 "Displayed the warpify footer for a detected subshell or SSH session"
             }
@@ -3364,40 +3070,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             }
             Self::DetectedIsolationPlatform { .. } => {
                 "Detected that Warp is running in an isolated sandbox"
-            }
-            Self::RemoteServerBinaryCheck => {
-                "Remote server binary check completed (found, not found, or error)"
-            }
-            Self::RemoteServerInstallation => {
-                "Remote server binary installation completed (success or failure)"
-            }
-            Self::RemoteServerInitialization => {
-                "Remote server connection and initialization completed (success or failure)"
-            }
-            Self::RemoteServerDaemonStartup => {
-                "Remote server daemon startup completed and socket bound"
-            }
-            Self::RemoteServerDisconnection => {
-                "An established remote server connection was dropped"
-            }
-            Self::RemoteServerClientRequestError => {
-                "A client request to the remote server failed"
-            }
-            Self::RemoteServerMessageDecodingError => {
-                "A server message could not be decoded (no parseable request_id)"
-            }
-            Self::RemoteServerSetupDuration => {
-                "End-to-end duration of the remote server setup flow"
-            }
-            Self::RemoteServerHostUnsupported => {
-                "Preinstall check classified the remote host as unsupported, \
-                 falling back to the wrapper-only SSH flow"
-            }
-            Self::RemoteServerReconnection => {
-                "A reconnection attempt succeeded after a spontaneous disconnect"
-            }
-            Self::RemoteServerReconnectExhausted => {
-                "All reconnection attempts were exhausted after a spontaneous disconnect"
             }
         }
     }

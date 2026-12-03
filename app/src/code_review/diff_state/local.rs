@@ -1520,30 +1520,6 @@ impl LocalDiffStateModel {
         })
     }
 
-    /// Load diff data for a given mode without requiring an existing model instance.
-    /// Always loads fresh data from disk.
-    #[cfg(feature = "local_fs")]
-    pub async fn load_diff_data_for_mode(
-        mode: DiffMode,
-        repo_path: PathBuf,
-    ) -> Option<GitDiffData> {
-        let diffs = Self::load_diffs_for_repo(repo_path, mode, false).await;
-        diffs.changes.ok().map(|diff| diff.into())
-    }
-
-    /// Load diff data with `content_at_head` for a given mode without
-    /// requiring an existing model instance. Used by the remote server to
-    /// serve late-joining subscribers that need `content_at_head` for editor
-    /// rendering, without disturbing the model's state.
-    #[cfg(feature = "local_fs")]
-    pub async fn load_diffs_with_content_for_mode(
-        mode: DiffMode,
-        repo_path: PathBuf,
-    ) -> Option<GitDiffWithBaseContent> {
-        let diffs = Self::load_diffs_for_repo(repo_path, mode, false).await;
-        diffs.changes.ok()
-    }
-
     async fn load_diffs_for_repo(
         repo_path: PathBuf,
         mode: DiffMode,

@@ -219,7 +219,6 @@
 /app/src/ai/mcp/templatable_manager/oauth.rs @Legoben @jefflloyd @vorporeal @bnavetta
 
 # Self-hosted agents
-/crates/remote_server/ @kevinyang372 @alokedesai
 
 # Scheduled agents / Warp CLI / cloud and ambient agents
 /app/src/ai/ambient_agents/ @bnavetta

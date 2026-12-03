@@ -12,8 +12,6 @@ pub enum FileSaveError {
         error: io::Error,
         path: PathBuf,
     },
-    #[error("Remote file operation failed: {0}")]
-    RemoteError(String),
 }
 
 #[derive(thiserror::Error, Debug)]

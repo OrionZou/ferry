@@ -83,7 +83,6 @@ pub struct HeaderConfig {
     pub interaction_mode: Option<InteractionMode>,
     pub is_text_selectable: bool,
     pub font_color_override: Option<ColorU>,
-    pub corner_radius_override: Option<CornerRadius>,
     pub soft_wrap_title: bool,
 }
 
@@ -98,7 +97,6 @@ impl HeaderConfig {
             interaction_mode: None,
             is_text_selectable: false,
             font_color_override: None,
-            corner_radius_override: None,
             soft_wrap_title: false,
         }
     }
@@ -115,11 +113,6 @@ impl HeaderConfig {
 
     pub fn with_selectable_text(mut self) -> Self {
         self.is_text_selectable = true;
-        self
-    }
-
-    pub fn with_corner_radius_override(mut self, corner_radius: CornerRadius) -> Self {
-        self.corner_radius_override = Some(corner_radius);
         self
     }
 
@@ -235,15 +228,11 @@ impl HeaderConfig {
             .with_padding_right(INLINE_ACTION_HORIZONTAL_PADDING)
             .with_vertical_padding(INLINE_ACTION_HEADER_VERTICAL_PADDING)
             .with_background(header_background)
-            .with_corner_radius(
-                if let Some(corner_radius_override) = self.corner_radius_override {
-                    corner_radius_override
-                } else if looks_expanded_downwards {
-                    CornerRadius::with_top(Radius::Pixels(8.))
-                } else {
-                    CornerRadius::with_all(Radius::Pixels(8.))
-                },
-            )
+            .with_corner_radius(if looks_expanded_downwards {
+                CornerRadius::with_top(Radius::Pixels(8.))
+            } else {
+                CornerRadius::with_all(Radius::Pixels(8.))
+            })
             .finish();
 
         if let Some(InteractionMode::ManuallyExpandable(expansion_config)) = &self.interaction_mode

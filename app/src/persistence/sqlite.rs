@@ -53,7 +53,7 @@ use super::model::{
     SETTINGS_PANE_KIND, TERMINAL_PANE_KIND, WORKFLOW_PANE_KIND,
 };
 use super::{
-    schema, BlockCompleted, FinishedCommandMetadata, ModelEvent, PersistedData, PersistenceScope,
+    schema, BlockCompleted, FinishedCommandMetadata, ModelEvent, PersistedData,
     StartedCommandMetadata, WriterHandles,
 };
 use crate::app_state::{
@@ -111,16 +111,13 @@ const WARP_SQLITE_FILE_NAME: &str = "warp.sqlite";
 /// Runs any migrations and creates the Sqlite database if it doesn't exist.
 /// Reads from the sqlite database to get the app state for session restoration.
 /// Starts a writer thread that listens for ModelEvents and processes them.
-pub fn initialize(
-    ctx: &mut AppContext,
-    scope: PersistenceScope,
-) -> (Option<Box<PersistedData>>, Option<WriterHandles>) {
+pub fn initialize(ctx: &mut AppContext) -> (Option<Box<PersistedData>>, Option<WriterHandles>) {
     unsafe {
         // Set up logging before any SQLite calls.
         init_logging();
     }
-    let database_path = database_file_path_for_scope(&scope);
-    match init_db(&scope) {
+    let database_path = database_file_path();
+    match init_db() {
         Ok(mut conn) => {
             let persisted_data = read_persisted_data(&mut conn, ctx);
 
@@ -296,10 +293,10 @@ unsafe fn init_logging() {
 }
 
 /// Determines the db path, establishes a connection and runs any migrations.
-pub(super) fn init_db(scope: &PersistenceScope) -> Result<SqliteConnection> {
+pub(super) fn init_db() -> Result<SqliteConnection> {
     // First, make sure the parent directory of the file exists, otherwise
     // we'll get an error if the file doesn't already exist.
-    let db_path = database_file_path_for_scope(scope);
+    let db_path = database_file_path();
     // If we fail to create the necessary directories, log a warning and
     // continue; we'll return a sqlite error if it actually fails to initialize
     // a database connection.
@@ -311,19 +308,9 @@ pub(super) fn init_db(scope: &PersistenceScope) -> Result<SqliteConnection> {
             "Encountered an error while creating parent directories for sqlite database: {err:#}"
         );
     }
-    if matches!(scope, PersistenceScope::RemoteServerDaemon { .. }) {
-        ensure_owner_only_dir(db_parent)?;
-    }
+    migrate_old_sqlite_into_secure_container_if_needed(&db_path);
 
-    if matches!(scope, PersistenceScope::App) {
-        migrate_old_sqlite_into_secure_container_if_needed(&db_path);
-    }
-
-    let conn = setup_database(&db_path)?;
-    if matches!(scope, PersistenceScope::RemoteServerDaemon { .. }) {
-        ensure_owner_only_file(&db_path)?;
-    }
-    Ok(conn)
+    setup_database(&db_path)
 }
 
 fn migrate_old_sqlite_into_secure_container_if_needed(db_path: &Path) {
@@ -387,60 +374,14 @@ fn setup_database(database_path: &Path) -> Result<SqliteConnection> {
     Ok(conn)
 }
 
-/// The path at which the sqlite database is located for the given scope.
+/// The path at which the sqlite database is located.
 ///
 /// Integration tests that initialize the database with known data should use
 /// this function to determine where to create the database file.
-pub fn database_file_path_for_scope(scope: &PersistenceScope) -> PathBuf {
-    match scope {
-        PersistenceScope::App => app_database_file_path(),
-        PersistenceScope::RemoteServerDaemon { identity_key } => {
-            remote_server_daemon_database_file_path(identity_key)
-        }
-    }
-}
-
-fn app_database_file_path() -> PathBuf {
+pub fn database_file_path() -> PathBuf {
     warp_core::paths::secure_state_dir()
         .unwrap_or_else(warp_core::paths::state_dir)
         .join(WARP_SQLITE_FILE_NAME)
-}
-
-fn remote_server_daemon_database_file_path(identity_key: &str) -> PathBuf {
-    let data_dir = remote_server::setup::remote_server_daemon_data_dir(identity_key);
-    let expanded_data_dir = shellexpand::tilde(&data_dir).into_owned();
-    PathBuf::from(expanded_data_dir).join(WARP_SQLITE_FILE_NAME)
-}
-
-#[cfg(unix)]
-fn ensure_owner_only_dir(path: &Path) -> Result<()> {
-    use std::fs::Permissions;
-    use std::os::unix::fs::PermissionsExt;
-
-    std::fs::set_permissions(path, Permissions::from_mode(0o700))
-        .with_context(|| format!("setting permissions on directory {}", path.display()))
-}
-
-#[cfg(not(unix))]
-fn ensure_owner_only_dir(_path: &Path) -> Result<()> {
-    Ok(())
-}
-
-#[cfg(unix)]
-fn ensure_owner_only_file(path: &Path) -> Result<()> {
-    use std::fs::Permissions;
-    use std::os::unix::fs::PermissionsExt;
-
-    if path.exists() {
-        std::fs::set_permissions(path, Permissions::from_mode(0o600))
-            .with_context(|| format!("setting permissions on file {}", path.display()))?;
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn ensure_owner_only_file(_path: &Path) -> Result<()> {
-    Ok(())
 }
 
 pub(super) fn remove(sender: SyncSender<ModelEvent>) {
