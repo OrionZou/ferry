@@ -17,9 +17,9 @@ final class TerminalController: NSObject, ObservableObject, TerminalViewDelegate
     @MainActor @Published private(set) var link = Link.connecting
     @MainActor @Published private(set) var notice: String?
 
-    let terminalView: PassiveTerminalView
+    let terminalView: TerminalView
     let sessionName: String
-    private let host: FerryHost
+    let host: FerryHost
     private var session: FerrySession?
     private var pendingOutput = Data()
     private var flushScheduled = false
@@ -28,14 +28,17 @@ final class TerminalController: NSObject, ObservableObject, TerminalViewDelegate
     init(host: FerryHost, sessionName: String, fontSize: CGFloat) {
         self.host = host
         self.sessionName = sessionName
-        terminalView = PassiveTerminalView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        terminalView = TerminalView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         super.init()
         terminalView.terminalDelegate = self
         terminalView.nativeBackgroundColor = Theme.terminalBackground
         terminalView.nativeForegroundColor = Theme.terminalForeground
         terminalView.caretColor = UIColor(Theme.accent)
         terminalView.keyboardAppearance = .dark
-        // Typing goes through the input bar below the terminal (see `InputBar`).
+        // No keyboard comes up for the terminal: typing goes through the input bar below it
+        // (system keyboard, input methods, dictation). The terminal still takes focus, so that
+        // long-pressing selects text to copy.
+        terminalView.inputView = UIView(frame: .zero)
         terminalView.inputAccessoryView = nil
         setFontSize(fontSize)
     }
@@ -85,6 +88,12 @@ final class TerminalController: NSObject, ObservableObject, TerminalViewDelegate
         }
         if submit { bytes.append(13) }
         session?.sendInput(data: Data(bytes))
+    }
+
+    /// The session's text so far: its history and the screen.
+    @MainActor
+    func bufferText() -> String {
+        String(decoding: terminalView.getBufferAsData(), as: UTF8.self)
     }
 
     func sendKey(_ bytes: [UInt8]) {
@@ -184,11 +193,4 @@ final class TerminalController: NSObject, ObservableObject, TerminalViewDelegate
     func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
 
     func notification(source: TerminalView, title: String, body: String) {}
-}
-
-/// A terminal that shows the session but does not take the keyboard: typing goes through the
-/// app's input bar, with the system keyboard (input methods, dictation). Taps still select text
-/// and scroll.
-final class PassiveTerminalView: TerminalView {
-    override var canBecomeFirstResponder: Bool { false }
 }

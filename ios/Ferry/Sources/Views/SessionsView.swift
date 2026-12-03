@@ -4,6 +4,7 @@ import SwiftUI
 struct SessionsView: View {
     let target: HostTarget
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var quickCommands: QuickCommandStore
 
     private enum Phase {
         case connecting
@@ -35,7 +36,9 @@ struct SessionsView: View {
             .task { await load() }
             .refreshable { await load() }
             .fullScreenCover(item: $opened, onDismiss: { Task { await load() } }) { session in
-                TerminalScreen(target: target, host: session.host, session: session.name)
+                TerminalScreen(target: target, host: session.host, session: session.name, hostname: session.hostname)
+                    .environmentObject(model)
+                    .environmentObject(quickCommands)
             }
             .alert("New session", isPresented: $askingName) {
                 TextField("Name", text: $newName)
@@ -140,7 +143,9 @@ struct SessionsView: View {
     private func open(_ name: String) {
         let name = name.trimmingCharacters(in: .whitespaces)
         guard isValidSessionName(name: name), let host = model.connection(for: target) else { return }
-        opened = OpenedSession(name: name, host: host)
+        var hostname: String?
+        if case .ready(let status, _) = phase { hostname = status.hostname }
+        opened = OpenedSession(name: name, host: host, hostname: hostname)
     }
 
     private func kill(_ name: String) {
@@ -160,6 +165,7 @@ struct OpenedSession: Identifiable {
     var id: String { name }
     let name: String
     let host: FerryHost
+    let hostname: String?
 }
 
 extension SessionSummary: Identifiable {

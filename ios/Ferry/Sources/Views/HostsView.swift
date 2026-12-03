@@ -3,6 +3,7 @@ import SwiftUI
 /// The first screen: the account's devices and the hosts added by hand.
 struct HostsView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var quickCommands: QuickCommandStore
     @State private var showingAdd = false
     @State private var showingSettings = false
     @State private var path: [HostTarget] = []
@@ -74,7 +75,11 @@ struct HostsView: View {
                 }
             }
             .sheet(isPresented: $showingAdd) { AddHostView() }
-            .sheet(isPresented: $showingSettings) { SettingsView() }
+            .sheet(isPresented: $showingSettings) {
+                SettingsView()
+                    .environmentObject(model)
+                    .environmentObject(quickCommands)
+            }
         }
     }
 

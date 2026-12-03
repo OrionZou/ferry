@@ -68,6 +68,7 @@ fn main() {
         }
         Some("run") => run(&args[1..]),
         Some("focus") => focus(&args[1..]),
+        Some("upload") => upload(&args[1..]),
         _ => eprintln!("usage: e2e keygen KEYFILE | run HOST PORT USER KEYFILE [SESSION]"),
     }
 }
@@ -248,5 +249,25 @@ fn focus(args: &[String]) {
     b.detach();
     std::thread::sleep(Duration::from_millis(500));
     host.kill_session(session).expect("kill");
+    println!("OK");
+}
+
+/// Sends a file to the host's clipboard folder and reads its quick commands.
+fn upload(args: &[String]) {
+    let host = host_of(args);
+    let data = b"hello from the phone".to_vec();
+    let path = host
+        .upload_clipboard("20261204-test-note.txt".to_owned(), data)
+        .expect("upload");
+    println!("uploaded to {path}");
+    assert!(path.ends_with("/.ferry-remote/clipboard/iphone/20261204-test-note.txt"));
+    assert!(host
+        .upload_clipboard("../escape".to_owned(), b"x".to_vec())
+        .is_err());
+    let rows = host.quick_commands().expect("quick commands");
+    println!(
+        "quick commands: {:?}",
+        rows.iter().map(|r| (&r.name, &r.host)).collect::<Vec<_>>()
+    );
     println!("OK");
 }

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// The Ferry account, on the same Supabase project as the desktop app: email and password
@@ -67,6 +68,53 @@ actor Supabase {
         let (data, response) = try await URLSession.shared.data(for: request)
         try Self.check(response, data)
         return try JSONDecoder().decode([Device].self, from: data)
+    }
+
+    /// Adds a file to the account's clipboard, which the account's computers running Ferry
+    /// download and pass on to the hosts they attach to (same storage as the desktop app: an
+    /// object `<user id>/<name>` in the `clipboard` bucket and a `clipboard_items` row).
+    func uploadClipboard(name: String, data: Data) async throws {
+        let token = try await accessToken()
+        guard let userID = Self.userID(fromToken: token) else { throw Failure.signedOut }
+        let encodedName = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+        var upload = URLRequest(url: URL(string:
+            "\(Self.projectURL.absoluteString)/storage/v1/object/clipboard/\(userID)/\(encodedName)")!)
+        upload.httpMethod = "POST"
+        upload.setValue(Self.publishableKey, forHTTPHeaderField: "apikey")
+        upload.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        upload.setValue("true", forHTTPHeaderField: "x-upsert")
+        upload.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        upload.httpBody = data
+        let (uploadData, uploadResponse) = try await URLSession.shared.data(for: upload)
+        try Self.check(uploadResponse, uploadData)
+
+        var row = URLRequest(url: URL(string:
+            "\(Self.projectURL.absoluteString)/rest/v1/clipboard_items?on_conflict=user_id,name")!)
+        row.httpMethod = "POST"
+        row.setValue(Self.publishableKey, forHTTPHeaderField: "apikey")
+        row.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        row.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        row.setValue("resolution=merge-duplicates", forHTTPHeaderField: "Prefer")
+        let sha256 = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let now = ISO8601DateFormatter().string(from: Date())
+        row.httpBody = try JSONSerialization.data(withJSONObject: [
+            "name": name, "size": data.count, "sha256": sha256, "last_used": now,
+        ])
+        let (rowData, rowResponse) = try await URLSession.shared.data(for: row)
+        try Self.check(rowResponse, rowData)
+    }
+
+    /// The user id (`sub`) in an access token.
+    private static func userID(fromToken token: String) -> String? {
+        let parts = token.split(separator: ".")
+        guard parts.count >= 2 else { return nil }
+        var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        while payload.count % 4 != 0 { payload += "=" }
+        guard let data = Data(base64Encoded: payload),
+              let claims = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        return claims["sub"] as? String
     }
 
     private func accessToken() async throws -> String {

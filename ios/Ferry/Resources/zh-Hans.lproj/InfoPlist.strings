@@ -1,3 +1,4 @@
 "NSLocalNetworkUsageDescription" = "Ferry 通过 SSH 连接这个网络中你的电脑。";
 "NSMicrophoneUsageDescription" = "按住麦克风按钮时，Ferry 会听你说话并转成文字。";
 "NSSpeechRecognitionUsageDescription" = "Ferry 把你说的话转成文字，输入到终端。";
+"NSCameraUsageDescription" = "Ferry 拍照后发送到主机的剪贴板。";

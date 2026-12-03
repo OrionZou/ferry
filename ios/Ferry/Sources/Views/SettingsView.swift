@@ -30,6 +30,14 @@ struct SettingsView: View {
                     Text("Hosts let this iPhone in once its public key is in ~/.ssh/authorized_keys. The private key never leaves the device.")
                 }
 
+                Section {
+                    NavigationLink {
+                        QuickCommandsView()
+                    } label: {
+                        Label("Quick commands", systemImage: "bolt")
+                    }
+                }
+
                 Section("About") {
                     LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
                 }

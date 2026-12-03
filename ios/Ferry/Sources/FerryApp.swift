@@ -3,11 +3,13 @@ import SwiftUI
 @main
 struct FerryApp: App {
     @StateObject private var model = AppModel()
+    @StateObject private var quickCommands = QuickCommandStore()
 
     var body: some Scene {
         WindowGroup {
             HostsView()
                 .environmentObject(model)
+                .environmentObject(quickCommands)
                 .preferredColorScheme(.dark)
                 .tint(Theme.accent)
         }

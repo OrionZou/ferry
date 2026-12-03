@@ -76,3 +76,32 @@
 "Allow speech recognition for Ferry in Settings." = "请在“设置”里允许 Ferry 使用语音识别。";
 "Allow the microphone for Ferry in Settings." = "请在“设置”里允许 Ferry 使用麦克风。";
 "Speech recognition is not available right now." = "语音识别暂时不可用。";
+
+/* Quick commands */
+"Quick commands" = "快捷命令";
+"No quick commands yet." = "还没有快捷命令。";
+"Any host" = "所有主机";
+"Typing a quick command (with any arguments) in a session on its host runs the full command instead; ⚡ above the keyboard lists them. Host “*” means every host without a row of its own." = "在对应主机的会话里输入快捷命令（可带参数），会改为运行完整命令；键盘上方的 ⚡ 也会列出它们。主机为“*”表示所有没有单独设置的主机。";
+"Add quick command" = "添加快捷命令";
+"Import from a computer's Ferry" = "从电脑上的 Ferry 导入";
+"Import quick commands from" = "从哪台电脑导入快捷命令";
+"Reading quick commands on %@…" = "正在读取 %@ 上的快捷命令…";
+"%@ has no quick commands." = "%@ 上没有快捷命令。";
+"Imported %lld quick commands from %@." = "已从 %2$@ 导入 %1$lld 条快捷命令。";
+"Short command, such as cc" = "短命令，例如 cc";
+"Host" = "主机";
+"Full command" = "完整命令";
+"Quick command" = "快捷命令";
+"Save" = "保存";
+
+/* Attachments and text */
+"Photos" = "照片";
+"Take photo" = "拍照";
+"Files" = "文件";
+"Paste image" = "粘贴图片";
+"Sending to the host…" = "正在发送到主机…";
+"This photo could not be read." = "无法读取这张照片。";
+"This file could not be read." = "无法读取这个文件。";
+"Files up to 20 MB can be sent." = "只能发送 20 MB 以内的文件。";
+"Select text" = "选择文本";
+"Copy all" = "全部复制";

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 
 use ferry_remote::client::{Frontend, Outcome, Session, SessionControl, SessionOptions};
+use ferry_remote::clipboard;
 use ferry_remote::remote::{self, RemoteInfo};
 use ferry_remote::terminal::LinkState;
 use russh::keys::ssh_key::private::Ed25519Keypair;
@@ -121,6 +122,31 @@ pub fn is_valid_session_name(name: String) -> bool {
         && name
             .chars()
             .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// A row of Ferry's quick commands: typing `name` on `host` runs `command` instead. `host` is
+/// `Host` (the computer the file is on), an SSH name, or `*` for every other host.
+#[derive(uniffi::Record, serde::Deserialize, serde::Serialize, Clone)]
+pub struct QuickCommandRow {
+    pub name: String,
+    pub host: String,
+    pub command: String,
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Default)]
+struct QuickCommandsFile {
+    #[serde(default, rename = "quick_command")]
+    rows: Vec<QuickCommandRow>,
+}
+
+/// Reads quick commands in the format of Ferry's `quick_commands.toml`.
+#[uniffi::export]
+pub fn parse_quick_commands(text: String) -> Result<Vec<QuickCommandRow>, FerryError> {
+    toml::from_str::<QuickCommandsFile>(&text)
+        .map(|file| file.rows)
+        .map_err(|error| FerryError::Failed {
+            message: format!("the quick commands file cannot be read: {error}"),
+        })
 }
 
 #[derive(uniffi::Record)]
@@ -278,6 +304,88 @@ impl FerryHost {
             });
         }
         Ok(())
+    }
+
+    /// Copies a file (a photo, a screenshot, a document) into the host's clipboard folder,
+    /// where programs there such as an AI agent can read it, and returns its path on the host.
+    /// Blocks; call it off the main thread.
+    ///
+    /// The files go to `~/.ferry-remote/clipboard/iphone/`: Ferry on a computer mirrors its
+    /// own clipboard to the folder itself and removes other files there, not subfolders. The
+    /// subfolder keeps to the clipboard's size limit, dropping the oldest files.
+    pub fn upload_clipboard(&self, name: String, data: Vec<u8>) -> Result<String, FerryError> {
+        if !clipboard::is_valid_name(&name) {
+            return Err(FerryError::Failed {
+                message: format!("{name:?} cannot name a file"),
+            });
+        }
+        if data.is_empty() || data.len() as u64 > clipboard::MAX_FILE_BYTES {
+            return Err(FerryError::Failed {
+                message: format!(
+                    "files up to {} MB can be sent",
+                    clipboard::MAX_FILE_BYTES >> 20
+                ),
+            });
+        }
+        let cached = self.info.lock().expect("info lock").clone();
+        let info = match cached {
+            Some(info) => info,
+            None => remote::probe_with(|command| self.link.run_blocking(command))
+                .map_err(|error| self.error(error))?,
+        };
+        if info.is_windows() {
+            return Err(FerryError::Failed {
+                message: "sending files to Windows hosts is not supported yet".to_owned(),
+            });
+        }
+        let script = format!(
+            r#"set -e
+umask 077
+d="$HOME/.ferry-remote/clipboard/iphone"
+mkdir -p "$d"
+t="$d/.upload.$$"
+cat > "$t"
+mv -f "$t" "$d/"{name}
+total=0
+for f in $(ls -t "$d"); do
+  s=$(wc -c < "$d/$f")
+  total=$((total + s))
+  if [ "$total" -gt {limit} ]; then rm -f "$d/$f"; fi
+done
+printf "%s
+" "$d/"{name}"#,
+            name = remote::quote(&name),
+            limit = clipboard::MAX_TOTAL_BYTES,
+        );
+        let command = format!("sh -c {}", remote::quote(&script));
+        let output = self
+            .link
+            .run_with_input_blocking(&command, data)
+            .map_err(|error| self.error(error))?;
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if output.code != Some(0) || path.is_empty() {
+            return Err(FerryError::Failed {
+                message: format!(
+                    "could not save the file on the host: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ),
+            });
+        }
+        Ok(path)
+    }
+
+    /// The quick commands defined by Ferry on this host (`~/.ferry/quick_commands.toml`),
+    /// none when it has no such file. Blocks; call it off the main thread.
+    pub fn quick_commands(&self) -> Result<Vec<QuickCommandRow>, FerryError> {
+        let output = self
+            .link
+            .run_blocking("cat ~/.ferry/quick_commands.toml 2>/dev/null")
+            .map_err(|error| self.error(error))?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        if text.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        parse_quick_commands(text.into_owned())
     }
 
     /// The SHA256 fingerprint of the key the host presented last, to remember for it.

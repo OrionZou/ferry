@@ -239,8 +239,23 @@ impl SshLink {
 
     /// Runs `command` with no input and collects what it prints.
     pub async fn run(self: &Arc<Self>, command: &str) -> Result<CommandOutput> {
+        self.run_with_input(command, Vec::new()).await
+    }
+
+    /// Runs `command` with `input` on its stdin and collects what it prints.
+    pub async fn run_with_input(
+        self: &Arc<Self>,
+        command: &str,
+        input: Vec<u8>,
+    ) -> Result<CommandOutput> {
         let (mut read, write) = self.exec(command).await?;
         self.channel_opened();
+        if !input.is_empty() {
+            if let Err(error) = write.data_bytes(input).await {
+                self.channel_closed();
+                return Err(anyhow!(error).context("could not send the file to the host"));
+            }
+        }
         let _ = write.eof().await;
         let collect = async {
             let mut output = CommandOutput {
@@ -271,6 +286,15 @@ impl SshLink {
     /// Runs `command` to completion from a thread outside the runtime.
     pub fn run_blocking(self: &Arc<Self>, command: &str) -> Result<CommandOutput> {
         runtime().block_on(self.run(command))
+    }
+
+    /// Runs `command` with `input` to completion from a thread outside the runtime.
+    pub fn run_with_input_blocking(
+        self: &Arc<Self>,
+        command: &str,
+        input: Vec<u8>,
+    ) -> Result<CommandOutput> {
+        runtime().block_on(self.run_with_input(command, input))
     }
 }
 
