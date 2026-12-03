@@ -17,6 +17,13 @@ fn messages_round_trip() {
                 env: vec![("TERM".into(), "xterm-256color".into())],
                 cwd: Some("~/repos".into()),
                 features: vec![feature::FLOW.into(), feature::UDP.into()],
+                client: Some(Box::new(ClientIdentity {
+                    machine_hash: Some("0123456789abcdef0123456789abcdef".into()),
+                    hostname: "mac".into(),
+                    username: "me".into(),
+                    app: "ferry".into(),
+                    device_id: Some("d1".into()),
+                })),
             }),
         }),
         ClientMessage::Hello(Hello {
@@ -106,7 +113,7 @@ fn messages_round_trip() {
             version: "0.3.0".into(),
             running_sessions: 2,
             pid: 42,
-            config: Some(crate::config::Config::default()),
+            config: Some(Box::new(crate::config::Config::default())),
         }),
         ServerMessage::Error("nope".into()),
         ServerMessage::Skipped {

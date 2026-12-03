@@ -86,6 +86,7 @@ fn record_round_trips_without_sending_last_seen() {
         ssh_listening: true,
         addresses: vec!["192.168.0.2".into()],
         app_version: "v0.1.0".into(),
+        machine_hash: "03bdd797b7f5f109df8d7f0eec1463ac".into(),
         last_seen: Some("2026-11-30T00:00:00Z".into()),
     };
     let json = serde_json::to_value(&record).unwrap();
@@ -93,6 +94,7 @@ fn record_round_trips_without_sending_last_seen() {
     let mut read: DeviceRecord = serde_json::from_value(serde_json::json!({
         "id": "id", "name": "box", "os": "Linux", "username": "me", "ssh_port": 22,
         "ssh_listening": true, "addresses": ["192.168.0.2"], "app_version": "v0.1.0",
+        "machine_hash": "03bdd797b7f5f109df8d7f0eec1463ac",
         "last_seen": "2026-11-30T00:00:00Z", "user_id": "u"
     }))
     .unwrap();

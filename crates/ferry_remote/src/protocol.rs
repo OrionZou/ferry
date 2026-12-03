@@ -61,7 +61,7 @@ pub struct DaemonInfo {
     pub pid: u32,
     /// The settings the daemon started with; daemons before 0.5.8 do not say.
     #[serde(default)]
-    pub config: Option<crate::config::Config>,
+    pub config: Option<Box<crate::config::Config>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +85,28 @@ pub struct AttachRequest {
     /// they do not know and answer with what they agreed to in [`Attached::features`].
     #[serde(default)]
     pub features: Vec<String>,
+    /// Who is attaching, which the host records for the account's device graph. Daemons
+    /// before 0.5.9 ignore it.
+    #[serde(default)]
+    pub client: Option<Box<ClientIdentity>>,
+}
+
+/// The machine and account of a client (see [`crate::identity`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientIdentity {
+    /// Hash of the client machine's id.
+    #[serde(default)]
+    pub machine_hash: Option<String>,
+    #[serde(default)]
+    pub hostname: String,
+    #[serde(default)]
+    pub username: String,
+    /// `ferry` when the client runs in Ferry, `cli` otherwise.
+    #[serde(default)]
+    pub app: String,
+    /// The Ferry installation's id in its account's device list, when it runs in Ferry.
+    #[serde(default)]
+    pub device_id: Option<String>,
 }
 
 /// Optional parts of the protocol, agreed on when attaching. Older daemons and clients know

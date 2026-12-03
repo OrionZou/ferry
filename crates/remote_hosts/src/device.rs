@@ -22,6 +22,10 @@ pub struct DeviceRecord {
     pub addresses: Vec<String>,
     #[serde(default)]
     pub app_version: String,
+    /// The hash of the machine's id (see ferry-remote's `identity`), which tells the account's
+    /// devices apart from the hosts they reach.
+    #[serde(default)]
+    pub machine_hash: String,
     /// When the device last reported, as written by the database.
     #[serde(default, skip_serializing)]
     pub last_seen: Option<String>,

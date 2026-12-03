@@ -47,6 +47,12 @@ pub struct RemoteInfo {
     /// What `hostname` says on the host, as shells there report it to the terminal.
     #[serde(default)]
     pub hostname: String,
+    /// The login name on the host.
+    #[serde(default)]
+    pub user: String,
+    /// The hash of the host's machine id (see [`crate::identity`]); the id itself is not kept.
+    #[serde(default)]
+    pub machine_hash: Option<String>,
     /// A compatible `ferry-remote` on the host.
     pub worker: Option<String>,
     /// The version of that worker.
@@ -215,6 +221,8 @@ echo "arch=$(uname -m)"
 echo "home=$HOME"
 echo "shell=$SHELL"
 echo "hostname=$(hostname 2>/dev/null || uname -n)"
+echo "user=$(id -un 2>/dev/null || whoami)"
+echo "machineid=$( (cat /etc/machine-id || cat /var/lib/dbus/machine-id) 2>/dev/null | head -n 1)$(ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | sed -n "s/.*\"IOPlatformUUID\" = \"\([^\"]*\)\".*/\1/p")"
 echo "sshconn=$SSH_CONNECTION"
 found=
 foundv=
@@ -281,6 +289,8 @@ $shell = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell).De
 if (-not $shell) {{ $shell = 'cmd.exe' }}
 "shell=$shell"
 "hostname=$([System.Net.Dns]::GetHostName())"
+"user=$env:USERNAME"
+"machineid=$((Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid -ErrorAction SilentlyContinue).MachineGuid)"
 "sshconn=$env:SSH_CONNECTION"
 $found = $null
 $candidates = @(
@@ -396,6 +406,8 @@ pub(crate) fn parse_probe(stdout: &str) -> Option<RemoteInfo> {
             "home" => info.home = value.to_owned(),
             "shell" => info.login_shell = value.to_owned(),
             "hostname" => info.hostname = value.to_owned(),
+            "user" => info.user = value.trim().to_owned(),
+            "machineid" => info.machine_hash = crate::identity::hash_machine_id(value),
             "sshconn" if !value.trim().is_empty() => {
                 info.ssh_connection = Some(value.trim().to_owned())
             }

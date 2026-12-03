@@ -1,8 +1,8 @@
 //! The device graph of the remote sessions settings: which devices can control which.
 //!
 //! Three groups, left to right:
-//! * devices not signed in to the account that control the account's devices (not known yet:
-//!   it takes the daemons recording who connects to them);
+//! * devices not signed in to the account that control the account's devices: those that
+//!   attached to sessions on them, as their daemons recorded (`device_visitors`);
 //! * the account's devices (the `devices` table), with arrows between those that reach each
 //!   other;
 //! * hosts outside the account that the account's devices reach (`device_links`), merged by
@@ -28,6 +28,34 @@ pub struct DeviceRow {
     pub username: String,
     #[serde(default)]
     pub last_seen: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub machine_hash: String,
+}
+
+impl DeviceRow {
+    /// Whether a machine and login name are this device's.
+    fn is(&self, machine_hash: &str, username: &str) -> bool {
+        !machine_hash.is_empty()
+            && self.machine_hash == machine_hash
+            && (username.is_empty() || self.username == username)
+    }
+}
+
+/// A row of the `device_visitors` table: a client that attached to sessions on `device`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct VisitorRow {
+    pub device: String,
+    #[serde(default)]
+    pub visitor_device_id: String,
+    #[serde(default)]
+    pub machine_hash: String,
+    #[serde(default)]
+    pub hostname: String,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub app: String,
+    pub last_seen: DateTime<Utc>,
 }
 
 /// A row of the `device_links` table.
@@ -48,6 +76,10 @@ pub struct LinkRow {
     pub reachable: bool,
     #[serde(default)]
     pub last_ok: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub machine_hash: String,
+    #[serde(default)]
+    pub username: String,
 }
 
 /// A device counts as online when it reported this recently (it reports every 5 minutes).
@@ -92,6 +124,7 @@ impl Graph {
     pub fn build(
         devices: &[DeviceRow],
         links: &[LinkRow],
+        visitors: &[VisitorRow],
         this_device: &str,
         now: DateTime<Utc>,
     ) -> Self {
@@ -99,7 +132,7 @@ impl Graph {
         let mut device_index = HashMap::new();
         let mut devices: Vec<&DeviceRow> = devices.iter().collect();
         devices.sort_by_key(|device| (device.id != this_device, device.name.to_lowercase()));
-        for device in devices {
+        for device in &devices {
             let online = device.id == this_device
                 || device
                     .last_seen
@@ -118,6 +151,10 @@ impl Graph {
             });
         }
 
+        let devices_by_machine: Vec<(DeviceRow, usize)> = devices
+            .iter()
+            .map(|device| ((*device).clone(), device_index[&device.id]))
+            .collect();
         let mut host_index: HashMap<String, usize> = HashMap::new();
         let mut edges: HashMap<(usize, usize), bool> = HashMap::new();
         let mut links: Vec<&LinkRow> = links.iter().collect();
@@ -130,12 +167,19 @@ impl Graph {
                 || link
                     .last_ok
                     .is_some_and(|ok| now - ok < Duration::days(WORKED_WITHIN_DAYS));
-            let to = match link
+            let target = link
                 .target_device
                 .as_ref()
                 .and_then(|id| device_index.get(id))
-            {
-                Some(&to) => to,
+                .copied()
+                .or_else(|| {
+                    devices_by_machine
+                        .iter()
+                        .find(|(device, _)| device.is(&link.machine_hash, &link.username))
+                        .map(|(_, index)| *index)
+                });
+            let to = match target {
+                Some(to) => to,
                 None => {
                     let key = host_key(link);
                     *host_index.entry(key).or_insert_with(|| {
@@ -167,6 +211,70 @@ impl Graph {
             let entry = edges.entry((from, to)).or_insert(false);
             *entry |= works;
         }
+
+        // Who connected to the account's devices: one of them, a host they reach (which then
+        // points back), or an outside device on the left.
+        let mut visitor_index: HashMap<String, usize> = HashMap::new();
+        let mut visitors: Vec<&VisitorRow> = visitors.iter().collect();
+        visitors.sort_by(|a, b| b.last_seen.cmp(&a.last_seen));
+        for visitor in visitors {
+            let Some(&to) = device_index.get(&visitor.device) else {
+                continue;
+            };
+            let works = now - visitor.last_seen < Duration::days(WORKED_WITHIN_DAYS);
+            let account_device = device_index
+                .get(&visitor.visitor_device_id)
+                .copied()
+                .or_else(|| {
+                    devices_by_machine
+                        .iter()
+                        .find(|(device, _)| device.is(&visitor.machine_hash, &visitor.username))
+                        .map(|(_, index)| *index)
+                });
+            let from = match account_device {
+                Some(from) => from,
+                None => match host_index.get(&visitor_host_key(visitor)) {
+                    Some(&host) => host,
+                    None => {
+                        let key = format!(
+                            "{}:{}",
+                            if visitor.machine_hash.is_empty() {
+                                visitor.hostname.to_lowercase()
+                            } else {
+                                visitor.machine_hash.clone()
+                            },
+                            visitor.username
+                        );
+                        *visitor_index.entry(key).or_insert_with(|| {
+                            graph.nodes.push(Node {
+                                group: Group::Left,
+                                title: visitor.hostname.clone(),
+                                subtitle: [
+                                    visitor.username.as_str(),
+                                    if visitor.app == "ferry" {
+                                        "Ferry"
+                                    } else {
+                                        "ferry-remote"
+                                    },
+                                ]
+                                .into_iter()
+                                .filter(|part| !part.is_empty())
+                                .collect::<Vec<_>>()
+                                .join(" · "),
+                                online: works,
+                                is_this_device: false,
+                            });
+                            graph.nodes.len() - 1
+                        })
+                    }
+                },
+            };
+            if from == to {
+                continue;
+            }
+            let entry = edges.entry((from, to)).or_insert(false);
+            *entry |= works;
+        }
         let mut edges: Vec<Edge> = edges
             .into_iter()
             .map(|((from, to), works)| Edge { from, to, works })
@@ -181,22 +289,37 @@ impl Graph {
     }
 }
 
-/// Hosts seen from several devices are one node: by the name the host gave for itself, else by
-/// alias and address.
+/// Hosts seen from several devices are one node: by machine, else by the name the host gave for
+/// itself, else by alias and address.
 fn host_key(link: &LinkRow) -> String {
-    if link.hostname.is_empty() {
+    if !link.machine_hash.is_empty() {
+        format!("machine:{}", link.machine_hash)
+    } else if link.hostname.is_empty() {
         format!(
             "{}@{}",
             link.name.to_lowercase(),
             link.address.to_lowercase()
         )
     } else {
-        link.hostname
-            .split('.')
-            .next()
-            .unwrap_or(&link.hostname)
-            .to_lowercase()
+        short_name(&link.hostname)
     }
+}
+
+/// The key of the host node a visitor would be, if the account's devices reach it.
+fn visitor_host_key(visitor: &VisitorRow) -> String {
+    if visitor.machine_hash.is_empty() {
+        short_name(&visitor.hostname)
+    } else {
+        format!("machine:{}", visitor.machine_hash)
+    }
+}
+
+fn short_name(hostname: &str) -> String {
+    hostname
+        .split('.')
+        .next()
+        .unwrap_or(hostname)
+        .to_lowercase()
 }
 
 /// Where everything goes, in pixels.
@@ -278,8 +401,17 @@ pub fn edges_svg(graph: &Graph, layout: &Layout, color: &str, muted: &str) -> St
                 c = fx - reach,
             )
         } else {
-            let start = (fx + NODE_WIDTH, fy + NODE_HEIGHT / 2.);
-            let end = (tx, ty + NODE_HEIGHT / 2.);
+            // From the facing sides: right to left, or (a host pointing back) left to right.
+            let (start, end) = if fx < tx {
+                (
+                    (fx + NODE_WIDTH, fy + NODE_HEIGHT / 2.),
+                    (tx, ty + NODE_HEIGHT / 2.),
+                )
+            } else {
+                // Below the middle, where arrows leaving the node it points to start.
+                let low = NODE_HEIGHT / 2. + 12.;
+                ((fx, fy + low), (tx + NODE_WIDTH, ty + low))
+            };
             let middle = (start.0 + end.0) / 2.;
             format!(
                 "M{} {} C{middle} {} {middle} {} {} {}",

@@ -22,7 +22,7 @@ mod cli {
     };
     use ferry_remote::remote::{self, SshTarget};
     use ferry_remote::terminal::text;
-    use ferry_remote::{clipboard, config, daemon, firewall, history, proxy};
+    use ferry_remote::{clipboard, config, daemon, firewall, history, identity, proxy, visitors};
 
     const USAGE: &str = "\
 Usage:
@@ -368,6 +368,10 @@ Options:
         };
         let status = serde_json::json!({
             "version": env!("CARGO_PKG_VERSION"),
+            "machine_hash": identity::local_machine_hash(),
+            "hostname": identity::local_hostname(),
+            "username": identity::local_username(),
+            "visitors": visitors::load(),
             "config_path": config::path().ok(),
             "config": config,
             "config_warnings": config_warnings,

@@ -258,6 +258,11 @@ fn build_host_shell_command(
     // Lets programs such as ferry-remote know they run in Ferry, which shows the state of
     // a remote session's connection at the top of the pane.
     builder.env("FERRY_TERMINAL", "1");
+    // ferry-remote tells the hosts it attaches to which of the account's devices it runs on.
+    builder.env(
+        "FERRY_DEVICE_ID",
+        crate::remote_hosts::installation_device_id(),
+    );
     // Where pasted files wait to be copied to remote hosts (see `remote_clipboard`).
     builder.env(
         crate::terminal::remote_clipboard::DIR_ENV,
@@ -759,6 +764,11 @@ fn build_docker_sandbox_command(
     // Lets programs such as ferry-remote know they run in Ferry, which shows the state of
     // a remote session's connection at the top of the pane.
     builder.env("FERRY_TERMINAL", "1");
+    // ferry-remote tells the hosts it attaches to which of the account's devices it runs on.
+    builder.env(
+        "FERRY_DEVICE_ID",
+        crate::remote_hosts::installation_device_id(),
+    );
     // Where pasted files wait to be copied to remote hosts (see `remote_clipboard`).
     builder.env(
         crate::terminal::remote_clipboard::DIR_ENV,

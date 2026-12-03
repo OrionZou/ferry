@@ -2149,9 +2149,9 @@
   "Outside devices that control yours": "控制本账号设备的外部设备",
   "Your account's devices": "本账号的设备",
   "Outside hosts yours control": "被本账号设备控制的外部主机",
-  "Shown once devices record who connects to them (next version).": "下个版本：设备会记录谁连过它，届时显示在这里。",
   "No links yet: each device reports the hosts it reaches a few minutes after it checks them.": "还没有关系数据：每台设备检查主机后几分钟内会上报它能连到哪些主机。",
   "Sign in to see your account's devices.": "登录后显示本账号的设备。",
   "Could not read the account's devices: {error}": "无法读取本账号的设备：{error}",
-  "{name} (this computer)": "{name}（本机）"
+  "{name} (this computer)": "{name}（本机）",
+  "No outside device has connected to your devices yet.": "还没有外部设备连过本账号的设备。"
 }

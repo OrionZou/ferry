@@ -24,8 +24,8 @@ use warpui::{
 };
 
 use super::device_graph::{
-    edges_svg, DeviceRow, Graph, Group, Layout, LinkRow, Node, GROUP_TITLE_HEIGHT, NODE_HEIGHT,
-    NODE_WIDTH,
+    edges_svg, DeviceRow, Graph, Group, Layout, LinkRow, Node, VisitorRow, GROUP_TITLE_HEIGHT,
+    NODE_HEIGHT, NODE_WIDTH,
 };
 use super::settings_page::{
     render_body_item, render_dropdown_item, render_page_title, Category, LocalOnlyIconState,
@@ -307,7 +307,13 @@ impl RemoteSessionsPageView {
                     .as_str()
                     .unwrap_or_default()
                     .to_owned();
-                self.show_graph(rows("devices"), rows("links"), &this_device, ctx);
+                self.show_graph(
+                    rows("devices"),
+                    rows("links"),
+                    rows("visitors"),
+                    &this_device,
+                    ctx,
+                );
                 return;
             }
         }
@@ -325,10 +331,13 @@ impl RemoteSessionsPageView {
             async move {
                 let devices = access.backend.devices().await?;
                 let links = access.backend.device_links().await?;
-                anyhow::Ok((devices, links))
+                let visitors = access.backend.device_visitors().await?;
+                anyhow::Ok((devices, links, visitors))
             },
             move |me, result, ctx| match result {
-                Ok((devices, links)) => me.show_graph(devices, links, &this_device, ctx),
+                Ok((devices, links, visitors)) => {
+                    me.show_graph(devices, links, visitors, &this_device, ctx)
+                }
                 Err(error) => {
                     log::warn!("Could not read the account's devices: {error:#}");
                     me.graph = GraphState::Failed(format!("{error:#}"));
@@ -344,6 +353,7 @@ impl RemoteSessionsPageView {
         &mut self,
         devices: Vec<serde_json::Value>,
         links: Vec<serde_json::Value>,
+        visitors: Vec<serde_json::Value>,
         this_device: &str,
         ctx: &mut ViewContext<Self>,
     ) {
@@ -355,7 +365,11 @@ impl RemoteSessionsPageView {
             .into_iter()
             .filter_map(|row| serde_json::from_value(row).ok())
             .collect();
-        let graph = Graph::build(&devices, &links, this_device, chrono::Utc::now());
+        let visitors: Vec<VisitorRow> = visitors
+            .into_iter()
+            .filter_map(|row| serde_json::from_value(row).ok())
+            .collect();
+        let graph = Graph::build(&devices, &links, &visitors, this_device, chrono::Utc::now());
         let layout = Layout::of(&graph);
         let theme = Appearance::as_ref(ctx).theme();
         let svg = edges_svg(
@@ -1236,8 +1250,7 @@ impl SettingsWidget for DeviceGraphWidget {
                 &mut stack,
                 ConstrainedBox::new(
                     Text::new(
-                        i18n::tr("Shown once devices record who connects to them (next version).")
-                            .to_owned(),
+                        i18n::tr("No outside device has connected to your devices yet.").to_owned(),
                         appearance.ui_font_family(),
                         11.,
                     )

@@ -334,6 +334,57 @@ impl Backend {
         self.request(Method::Delete, &path, None).await.map(|_| ())
     }
 
+    /// Writes rows of the `device_visitors` table for one device (each must carry `device` and
+    /// `visitor_key`), replacing those with the same visitor.
+    pub async fn report_device_visitors(&self, rows: Vec<Value>) -> anyhow::Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.request(
+            Method::Upsert,
+            "/rest/v1/device_visitors?on_conflict=device,visitor_key",
+            Some(Value::Array(rows)),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Removes the visitors of `device` other than `keep`.
+    pub async fn remove_other_device_visitors(
+        &self,
+        device: &str,
+        keep: &[String],
+    ) -> anyhow::Result<()> {
+        let device = uuid::Uuid::parse_str(device)?;
+        let mut path = format!("/rest/v1/device_visitors?device=eq.{device}");
+        if !keep.is_empty() {
+            let list = keep
+                .iter()
+                .map(|key| postgrest_quoted(key))
+                .collect::<Vec<_>>()
+                .join(",");
+            path.push_str("&visitor_key=not.in.(");
+            path.push_str(&percent_encode(&list));
+            path.push(')');
+        }
+        self.request(Method::Delete, &path, None).await.map(|_| ())
+    }
+
+    /// The visitors of all of the signed-in account's devices.
+    pub async fn device_visitors(&self) -> anyhow::Result<Vec<Value>> {
+        let rows = self
+            .request(
+                Method::Get,
+                "/rest/v1/device_visitors?select=*&limit=2000",
+                None,
+            )
+            .await?;
+        match rows {
+            Value::Array(rows) => Ok(rows),
+            other => bail!("the device visitors came back as {other}"),
+        }
+    }
+
     /// The links of all of the signed-in account's devices.
     pub async fn device_links(&self) -> anyhow::Result<Vec<Value>> {
         let rows = self

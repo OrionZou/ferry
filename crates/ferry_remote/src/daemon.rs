@@ -484,7 +484,7 @@ fn serve_connection(daemon: &Arc<Daemon>, stream: Stream) -> Result<()> {
                 version: env!("CARGO_PKG_VERSION").to_owned(),
                 running_sessions: daemon.sessions.lock().expect("sessions lock").len(),
                 pid: std::process::id(),
-                config: Some(daemon.config.clone()),
+                config: Some(Box::new(daemon.config.clone())),
             };
             write_frame(&mut writer, &ServerMessage::Info(info).encode())?;
             Ok(())
@@ -882,6 +882,14 @@ fn serve_attach(
             return Err(error);
         }
     };
+    if let Some(identity) = request.client.as_deref().cloned() {
+        // Off the attach's path: the file is written to disk.
+        thread::spawn(move || {
+            if let Err(error) = crate::visitors::record(&identity) {
+                log(&format!("could not record the client: {error:#}"));
+            }
+        });
+    }
     let mut features = agreed_features(&request);
     let has_flow = features.iter().any(|name| name == feature::FLOW);
     let connection_id = daemon.next_connection_id.fetch_add(1, Ordering::SeqCst);

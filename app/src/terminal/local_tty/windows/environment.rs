@@ -67,6 +67,14 @@ pub(super) fn get_shell_environment_variables(options: &PtyOptions) -> Vec<u16> 
             value: "1".into(),
         },
     );
+    // ferry-remote tells the hosts it attaches to which of the account's devices it runs on.
+    env.insert(
+        map_key("FERRY_DEVICE_ID".into()),
+        EnvEntry {
+            preferred_key: "FERRY_DEVICE_ID".into(),
+            value: crate::remote_hosts::installation_device_id().into(),
+        },
+    );
     // Where pasted files wait to be copied to remote hosts (see `remote_clipboard`).
     env.insert(
         map_key(crate::terminal::remote_clipboard::DIR_ENV.into()),

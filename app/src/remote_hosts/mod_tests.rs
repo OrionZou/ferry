@@ -14,3 +14,31 @@ fn device_id_is_created_once_and_kept() {
     assert!(uuid::Uuid::parse_str(&replaced).is_ok());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn visitors_become_rows_of_this_device() {
+    let status: LocalWorkerStatus = serde_json::from_value(serde_json::json!({
+        "machine_hash": "aa",
+        "visitors": [{
+            "key": "machine:bb:me", "machine_hash": "bb", "hostname": "laptop",
+            "username": "me", "app": "cli", "first_seen_unix": 1796300000,
+            "last_seen_unix": 1796330000, "attaches": 3
+        }, {
+            "key": "device:d1", "device_id": "d1", "hostname": "mac", "username": "me",
+            "app": "ferry", "first_seen_unix": 0, "last_seen_unix": 0
+        }]
+    }))
+    .unwrap();
+    assert_eq!(status.machine_hash.as_deref(), Some("aa"));
+    let (rows, keys) = visitor_rows("dev", &status.visitors);
+    assert_eq!(keys, ["machine:bb:me", "device:d1"]);
+    assert_eq!(rows[0]["device"], "dev");
+    assert_eq!(rows[0]["visitor_device_id"], "");
+    assert_eq!(rows[0]["attaches"], 3);
+    assert!(rows[0]["last_seen"]
+        .as_str()
+        .unwrap()
+        .starts_with("2026-12-"));
+    assert_eq!(rows[1]["visitor_device_id"], "d1");
+    assert_eq!(rows[1]["machine_hash"], "");
+}
