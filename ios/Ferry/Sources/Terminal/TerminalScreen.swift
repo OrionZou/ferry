@@ -246,6 +246,15 @@ private struct InputBar: View {
         .onChange(of: speech.transcript) { _, heard in
             text = beforeSpeech + heard
         }
+        #if DEBUG
+        .task {
+            if let path = TestHooks.environment["FERRY_TEST_SPEECH_FILE"] {
+                try? await Task.sleep(for: .seconds(2))
+                beforeSpeech = text
+                speech.transcribe(file: URL(fileURLWithPath: path))
+            }
+        }
+        #endif
     }
 
     private var micButton: some View {
