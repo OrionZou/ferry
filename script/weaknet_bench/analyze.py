@@ -8,7 +8,9 @@ from pathlib import Path
 import numpy as np
 from scipy.stats import mannwhitneyu
 
-GROUP_NAMES = {"F": "ferry-remote", "M": "mosh", "M0": "mosh --predict=never"}
+GROUP_NAMES = {"F": "ferry-remote (UDP)", "FS": "ferry-remote (SSH only)", "M": "mosh",
+               "M0": "mosh --predict=never"}
+GROUP_ORDER = ["F", "FS", "M", "M0"]
 
 # (test, metric, title, unit scale, unit)
 LATENCY_METRICS = [
@@ -63,7 +65,7 @@ def latency_rows(jobs, test, metric, scale, rng):
     for key in sorted(table, key=lambda k: (k[0], k[1] or 0)):
         profile, outage = key
         groups = table[key]
-        for group in ["F", "M", "M0"]:
+        for group in GROUP_ORDER:
             if group not in groups:
                 continue
             raw = groups[group]
@@ -80,12 +82,14 @@ def latency_rows(jobs, test, metric, scale, rng):
                 f"{fmt(np.percentile(done, 99), scale)} | {fmt(done.max(), scale)} | "
                 f"{fmt(done.min(), scale)} | {missing} |"
             )
-        if "F" in groups and "M" in groups:
-            f = [v for v in groups["F"] if v is not None]
+        for group in ["F", "FS"]:
+            if group not in groups or "M" not in groups:
+                continue
+            f = [v for v in groups[group] if v is not None]
             m = [v for v in groups["M"] if v is not None]
             if len(f) >= 3 and len(m) >= 3:
                 p = mannwhitneyu(f, m).pvalue
-                lines.append(f"| | *F vs mosh: Mann-Whitney p = {p:.2g}* | | | | | | | |")
+                lines.append(f"| | *{GROUP_NAMES[group]} vs mosh: Mann-Whitney p = {p:.2g}* | | | | | | | |")
     return lines
 
 
@@ -94,7 +98,7 @@ def main():
     meta = json.loads((out / "meta.json").read_text())
     jobs, replaced = load(out, [Path(arg) for arg in sys.argv[2:]])
     rng = np.random.default_rng(1)
-    report = ["# Weak-network benchmark: ferry-remote vs mosh", ""]
+    report = ["# Weak-network benchmark: ferry-remote (UDP and SSH only) vs mosh", ""]
     report.append(f"- plan: {meta.get('plan')}, commit {meta.get('commit')}")
     report.append(f"- {meta['ferry-remote']}; {meta['mosh']}")
     report.append(f"- kernel {meta['kernel']}, TCP congestion control {meta['tcp_congestion']}")
@@ -135,7 +139,7 @@ def main():
 
     # T3: keys typed during the outage
     rows = []
-    for job in sorted(jobs, key=lambda j: (j["profile"], j.get("outage_s") or 0, j["group"])):
+    for job in sorted(jobs, key=lambda j: (j["profile"], j.get("outage_s") or 0, GROUP_ORDER.index(j["group"]))):
         if job["test"] == "T3" and "trials" in job:
             ok = sum(1 for t in job["trials"] if t["keys_ok"])
             rows.append(f"| {job['profile']}, {job['outage_s']} s | {GROUP_NAMES[job['group']]} | "
@@ -146,7 +150,7 @@ def main():
 
     # T5 bytes, T6 overhead, T7 survival, T8 kept lines
     rows = []
-    for job in sorted(jobs, key=lambda j: (j["profile"], j["group"])):
+    for job in sorted(jobs, key=lambda j: (j["profile"], GROUP_ORDER.index(j["group"]))):
         if job["test"] == "T5" and "trials" in job:
             rx = [t["rx_bytes_after_ctrl_c"] for t in job["trials"]]
             rows.append(f"| {job['profile']} | {GROUP_NAMES[job['group']]} | "
@@ -156,7 +160,7 @@ def main():
                    "| profile | client | KiB |", "|---|---|---|", *rows, ""]
 
     rows = []
-    for job in sorted(jobs, key=lambda j: (j["profile"], j["group"])):
+    for job in sorted(jobs, key=lambda j: (j["profile"], GROUP_ORDER.index(j["group"]))):
         if job["test"] == "T6" and "trials" in job and job["trials"]:
             idle = np.median([t["idle_60s_bytes"] for t in job["trials"]])
             typing = np.median([t["typing_100_keys_bytes"] for t in job["trials"]])
@@ -168,7 +172,7 @@ def main():
                    *rows, ""]
 
     rows = []
-    for job in sorted(jobs, key=lambda j: (j["profile"], j["group"])):
+    for job in sorted(jobs, key=lambda j: (j["profile"], GROUP_ORDER.index(j["group"]))):
         if job["test"] == "T7" and "trials" in job:
             survived = sum(1 for t in job["trials"] if t["survived"])
             rows.append(f"| {job['profile']} | {GROUP_NAMES[job['group']]} | "
@@ -178,7 +182,7 @@ def main():
                    "| profile | client | survived |", "|---|---|---|", *rows, ""]
 
     rows = []
-    for job in sorted(jobs, key=lambda j: (j["profile"], j["group"])):
+    for job in sorted(jobs, key=lambda j: (j["profile"], GROUP_ORDER.index(j["group"]))):
         if job["test"] == "T8" and "trials" in job and job["trials"]:
             kept = np.median([t["lines_kept"] for t in job["trials"]])
             total = job["trials"][0]["lines_total"]
