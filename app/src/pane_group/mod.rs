@@ -19,7 +19,6 @@ use settings::Setting as _;
 use typed_path::TypedPath;
 use url::Url;
 use uuid::Uuid;
-use warp_core::command::ExitCode;
 use warp_core::context_flag::ContextFlag;
 use warp_util::path::convert_wsl_to_windows_host_path;
 #[cfg(feature = "local_fs")]
@@ -93,7 +92,6 @@ use crate::terminal::shared_session::role_change_modal::{
 };
 use crate::terminal::shared_session::share_modal::{ShareSessionModal, ShareSessionModalEvent};
 use crate::terminal::shared_session::{self, IsSharedSessionCreator, SharedSessionActionSource};
-use crate::terminal::view::ssh_file_upload::FileUploadId;
 use crate::terminal::view::{BlockNotification, SyncEvent, TerminalViewState};
 use crate::terminal::{ShellLaunchData, TerminalManager, TerminalModel, TerminalView};
 use crate::undo_close::{UndoCloseStack, UndoCloseStackEvent};
@@ -502,31 +500,6 @@ pub enum Event {
         mode: PaletteMode,
         source: PaletteSource,
         query: Option<String>,
-    },
-    /// A terminal pane SSHed into a remote host has initiated a file upload
-    /// using a local session.
-    FileUploadCommand {
-        upload_id: FileUploadId,
-        command: String,
-        remote_pane_id: TerminalPaneId,
-        local_pane_id: TerminalPaneId,
-    },
-    /// A local terminal pane managing a file upload is requesting a password.
-    FileUploadPasswordPending {
-        local_pane_id: TerminalPaneId,
-    },
-    /// A local terminal pane managing a file upload has completed its task.
-    FileUploadFinished {
-        local_pane_id: TerminalPaneId,
-        exit_code: ExitCode,
-    },
-    OpenFileUploadSession {
-        remote_pane_id: TerminalPaneId,
-        upload_id: FileUploadId,
-    },
-    TerminateFileUploadSession {
-        remote_pane_id: TerminalPaneId,
-        upload_id: FileUploadId,
     },
     ShowToast {
         message: String,

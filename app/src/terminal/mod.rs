@@ -68,7 +68,6 @@ pub mod settings;
 pub mod shared_session;
 mod shell_launch_state;
 
-pub mod ssh;
 pub mod terminal_manager;
 mod terminal_size_element;
 pub mod view;

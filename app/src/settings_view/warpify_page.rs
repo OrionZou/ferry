@@ -1,59 +1,28 @@
-use std::cell::RefCell;
-use std::collections::HashMap;
 use std::fmt::Display;
 
 use markdown_parser::{FormattedText, FormattedTextFragment, FormattedTextLine};
 use regex::Regex;
-use settings::{Setting, ToggleableSetting};
 use warpui::elements::{
     Container, Flex, FormattedTextElement, HighlightedHyperlink, MouseStateHandle, ParentElement,
 };
-use warpui::keymap::ContextPredicate;
 use warpui::presenter::ChildView;
-use warpui::ui_components::components::{Coords, UiComponent, UiComponentStyles};
-use warpui::ui_components::switch::SwitchStateHandle;
+use warpui::ui_components::components::{UiComponent, UiComponentStyles};
 use warpui::{
     Action, AppContext, Element, Entity, ModelHandle, SingletonEntity, TypedActionView, View,
     ViewContext, ViewHandle,
 };
 
 use super::settings_page::{
-    add_setting, render_alternating_color_list, render_body_item, render_page_title, Category,
-    LocalOnlyIconState, MatchData, PageType, SettingsPageEvent, SettingsPageMeta,
-    SettingsPageViewHandle, SettingsWidget, ToggleState, HEADER_FONT_SIZE,
+    render_alternating_color_list, render_page_title, Category, MatchData, PageType,
+    SettingsPageEvent, SettingsPageMeta, SettingsPageViewHandle, SettingsWidget, HEADER_FONT_SIZE,
 };
-use super::{flags, SettingsAction, SettingsSection, ToggleSettingActionPair};
+use super::SettingsSection;
 use crate::appearance::Appearance;
+use crate::send_telemetry_from_ctx;
 use crate::server::telemetry::TelemetryEvent;
-use crate::settings::{ReuseExistingSshControlMaster, SshSettings};
-use crate::terminal::warpify::settings::{EnableSshWarpification, WarpifySettings};
+use crate::terminal::warpify::settings::WarpifySettings;
 use crate::ui_components::blended_colors;
 use crate::view_components::{SubmittableTextInput, SubmittableTextInputEvent};
-use crate::{report_if_error, send_telemetry_from_ctx};
-
-pub fn init_actions_from_parent_view<T: Action + Clone>(
-    app: &mut AppContext,
-    context: &ContextPredicate,
-    builder: fn(SettingsAction) -> T,
-) {
-    // Add all of the toggle settings from the Warpify Page that you want to show up on the Command Palette here.
-    let mut toggle_binding_pairs = vec![];
-    if WarpifySettings::as_ref(app)
-        .enable_ssh_warpification
-        .is_supported_on_current_platform()
-    {
-        toggle_binding_pairs.push(ToggleSettingActionPair::new(
-            "SSH Warpification",
-            builder(SettingsAction::WarpifyPageToggle(
-                WarpifyPageAction::ToggleSshWarpification,
-            )),
-            context,
-            flags::SSH_WARPIFICATION_CONTEXT_FLAG,
-        ));
-    }
-
-    ToggleSettingActionPair::add_toggle_setting_action_pairs_as_bindings(toggle_binding_pairs, app);
-}
 
 const CONTENT_FONT_SIZE: f32 = 12.;
 const ITEM_VERTICAL_SPACING: f32 = 24.;
@@ -61,13 +30,9 @@ const ITEM_VERTICAL_SPACING: f32 = 24.;
 const BUILT_IN_TEXT_INPUT_MARGIN: f32 = 10.;
 const SPACE_AFTER_TEXT_INPUT: f32 = ITEM_VERTICAL_SPACING - BUILT_IN_TEXT_INPUT_MARGIN;
 
-const SSH_REUSE_CONTROL_MASTER_DESCRIPTION: &str = "Attach to a live SSH ControlMaster you already have configured for the destination host instead of creating a Warp-owned one. Takes effect in new tabs.";
-
-/// This page lets users configure when they get asked to warpify a session. Some shell commands
+/// This page lets users configure when they get asked to warpify a subshell. Some shell commands
 /// are recognized by default. Users can add new shell commands, or prevent the default ones from
-/// asking. Users can also enable the SSH wrapper, and add hosts to a denylist.
-/// This page is essentially the View for the SubshellSettings model, as well as the SshSettings
-/// related to warpification.
+/// asking. This page is essentially the View for the WarpifySettings model.
 pub struct WarpifyPageView {
     page: PageType<Self>,
     /// This needs to mirror the length of SubshellSettings::added_remove_button_states.
@@ -114,7 +79,7 @@ impl WarpifyPageView {
         );
 
         let mut instance = Self {
-            page: Self::build_page(ctx),
+            page: Self::build_page(),
             remove_added_command_button_states: Default::default(),
             add_added_commands_editor,
             remove_denylisted_command_button_states: Default::default(),
@@ -125,23 +90,12 @@ impl WarpifyPageView {
         instance
     }
 
-    fn build_page(ctx: &mut ViewContext<Self>) -> PageType<Self> {
-        let mut categories = vec![
+    fn build_page() -> PageType<Self> {
+        let categories = vec![
             Category::new("", vec![Box::new(TitleWidget::default())]),
             Category::new("Subshells", vec![Box::new(SubshellsWidget::default())])
                 .with_subtitle("Subshells supported: bash, zsh, and fish."),
         ];
-
-        let warpify_settings = WarpifySettings::as_ref(ctx);
-        if warpify_settings
-            .enable_ssh_warpification
-            .is_supported_on_current_platform()
-        {
-            categories.push(
-                Category::new("SSH", vec![Box::new(SSHWidget::default())])
-                    .with_subtitle("Warpify your interactive SSH sessions."),
-            );
-        }
         PageType::new_categorized(categories, None)
     }
 
@@ -291,11 +245,6 @@ impl View for WarpifyPageView {
 pub enum WarpifyPageAction {
     RemoveAddedCommand(usize),
     RemoveDenylistedCommand(usize),
-    ToggleSshWarpification,
-    /// Toggles whether the legacy SSH wrapper attaches to an existing
-    /// ControlMaster for the destination host instead of creating its own.
-    ToggleReuseSshControlMaster,
-    OpenUrl(String),
 }
 
 impl TypedActionView for WarpifyPageView {
@@ -306,39 +255,6 @@ impl TypedActionView for WarpifyPageView {
         match action {
             RemoveDenylistedCommand(index) => self.remove_denylisted_command(*index, ctx),
             RemoveAddedCommand(index) => self.remove_added_command(*index, ctx),
-            ToggleSshWarpification => {
-                WarpifySettings::handle(ctx).update(ctx, |ssh_settings, ctx| {
-                    report_if_error!(ssh_settings
-                        .enable_ssh_warpification
-                        .toggle_and_save_value(ctx));
-                    send_telemetry_from_ctx!(
-                        TelemetryEvent::ToggleSshWarpification {
-                            enabled: *ssh_settings.enable_ssh_warpification.value(),
-                        },
-                        ctx
-                    );
-                });
-            }
-            ToggleReuseSshControlMaster => {
-                SshSettings::handle(ctx).update(ctx, |ssh_settings, ctx| {
-                    report_if_error!(ssh_settings
-                        .reuse_existing_control_master
-                        .toggle_and_save_value(ctx));
-                    send_telemetry_from_ctx!(
-                        TelemetryEvent::FeaturesPageAction {
-                            action: "ToggleSshReuseControlMaster".to_string(),
-                            value: ssh_settings
-                                .reuse_existing_control_master
-                                .value()
-                                .to_string(),
-                        },
-                        ctx
-                    );
-                });
-            }
-            OpenUrl(url) => {
-                ctx.open_url(url.as_str());
-            }
         }
     }
 }
@@ -414,7 +330,7 @@ impl SettingsWidget for TitleWidget {
     type View = WarpifyPageView;
 
     fn search_terms(&self) -> &str {
-        "ssh subshell warpify session"
+        "subshell warpify session"
     }
 
     fn render(
@@ -489,129 +405,4 @@ impl SettingsWidget for SubshellsWidget {
             .with_margin_bottom(ITEM_VERTICAL_SPACING)
             .finish()
     }
-}
-
-#[derive(Default)]
-struct SSHWidget {
-    enable_ssh_warpification_switch_state: SwitchStateHandle,
-    reuse_control_master_switch_state: SwitchStateHandle,
-    local_only_icon_tooltip_states: RefCell<HashMap<String, MouseStateHandle>>,
-}
-
-impl SettingsWidget for SSHWidget {
-    type View = WarpifyPageView;
-
-    fn search_terms(&self) -> &str {
-        "warpify ssh"
-    }
-
-    fn render(
-        &self,
-        _view: &Self::View,
-        appearance: &Appearance,
-        app: &AppContext,
-    ) -> Box<dyn Element> {
-        let mut column = Flex::column();
-        let ui_builder = appearance.ui_builder();
-        let description_text_color = appearance
-            .theme()
-            .sub_text_color(appearance.theme().surface_2());
-
-        let enable_ssh_warpification = *WarpifySettings::as_ref(app)
-            .enable_ssh_warpification
-            .value();
-
-        add_setting(
-            &mut column,
-            &WarpifySettings::as_ref(app).enable_ssh_warpification,
-            move || {
-                render_body_item::<WarpifyPageAction>(
-                    "Warpify SSH Sessions".into(),
-                    None,
-                    LocalOnlyIconState::for_setting(
-                        EnableSshWarpification::storage_key(),
-                        EnableSshWarpification::sync_to_cloud(),
-                        &mut self.local_only_icon_tooltip_states.borrow_mut(),
-                        app,
-                    ),
-                    ToggleState::Enabled,
-                    appearance,
-                    ui_builder
-                        .switch(self.enable_ssh_warpification_switch_state.clone())
-                        .check(enable_ssh_warpification)
-                        .build()
-                        .on_click(move |ctx, _, _| {
-                            ctx.dispatch_typed_action(WarpifyPageAction::ToggleSshWarpification);
-                        })
-                        .finish(),
-                    None,
-                )
-            },
-        );
-
-        let reuse_existing_control_master = *SshSettings::as_ref(app)
-            .reuse_existing_control_master
-            .value();
-        add_setting(
-            &mut column,
-            &SshSettings::as_ref(app).reuse_existing_control_master,
-            move || {
-                let mut column = Flex::column();
-                column.add_child(render_body_item::<WarpifyPageAction>(
-                    "Reuse existing SSH ControlMaster".into(),
-                    None,
-                    LocalOnlyIconState::for_setting(
-                        ReuseExistingSshControlMaster::storage_key(),
-                        ReuseExistingSshControlMaster::sync_to_cloud(),
-                        &mut self.local_only_icon_tooltip_states.borrow_mut(),
-                        app,
-                    ),
-                    enable_ssh_warpification.into(),
-                    appearance,
-                    ui_builder
-                        .switch(self.reuse_control_master_switch_state.clone())
-                        .check(reuse_existing_control_master)
-                        .with_disabled(!enable_ssh_warpification)
-                        .build()
-                        .on_click(move |ctx, _, _| {
-                            if !enable_ssh_warpification {
-                                return;
-                            }
-                            ctx.dispatch_typed_action(
-                                WarpifyPageAction::ToggleReuseSshControlMaster,
-                            );
-                        })
-                        .finish(),
-                    None,
-                ));
-                column.add_child(
-                    ui_builder
-                        .paragraph(i18n::tr(SSH_REUSE_CONTROL_MASTER_DESCRIPTION).to_owned())
-                        .with_style(UiComponentStyles {
-                            font_color: Some(description_text_color.into_solid()),
-                            margin: Some(
-                                Coords::default()
-                                    .top(styles::DESCRIPTION_NEGATIVE_MARGIN_OFFSET)
-                                    .bottom(styles::DESCRIPTION_LINE_MARGIN_BOTTOM),
-                            ),
-                            ..Default::default()
-                        })
-                        .build()
-                        .finish(),
-                );
-                column.finish()
-            },
-        );
-
-        column.finish()
-    }
-}
-
-mod styles {
-    // Apply a negative margin to the description text so it appears closer to the main
-    // settings option text.
-    pub const DESCRIPTION_NEGATIVE_MARGIN_OFFSET: f32 = -8.;
-
-    /// The space after a description.
-    pub const DESCRIPTION_LINE_MARGIN_BOTTOM: f32 = 18.;
 }

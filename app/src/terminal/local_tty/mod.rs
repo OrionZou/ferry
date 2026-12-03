@@ -93,14 +93,6 @@ pub struct PtyOptions {
     /// Environment variables to add/override for the spawned PTY process.
     #[serde(default)]
     pub env_vars: HashMap<OsString, OsString>,
-    // Refers to the original SSH wrapper that uses ControlMaster and
-    // requires overwriting the user's SSH command at the shell layer.
-    pub enable_ssh_wrapper: bool,
-    /// Whether the legacy SSH wrapper should attach to an existing
-    /// ControlMaster for the destination host (discovered via `ssh -G` and
-    /// verified with `ssh -O check`) instead of always creating its own.
-    #[serde(default)]
-    pub reuse_ssh_control_master: bool,
     pub shell_debug_mode: bool,
     pub honor_ps1: bool,
     /// Whether the Node.js Version context chip is enabled for this session. When

@@ -85,15 +85,8 @@ struct WarpifyTriggerState {
     /// TerminalEvent::BlockCompleted event can abort the banner.
     subshell_banner_abort_handle: Option<SpawnedFutureHandle>,
 
-    /// The command which may trigger ssh Warpification
-    pending_command: Option<String>,
-    /// The Host which may trigger ssh Warpification
-    pending_warpify_ssh_host: Option<String>,
-
     /// Which, if any, SSH block is currently added to the blocklist.
     ssh_block_state: Option<SshBlockState>,
-
-    ssh_warpify_timeout_handle: Option<SpawnedFutureHandle>,
 
     shell_type: Option<ShellType>,
 
@@ -107,8 +100,6 @@ pub struct WarpifyState {
     pending_state: Option<WarpifyTriggerState>,
     /// Stores the metadata needed to render any separators above the first block of a subshell.
     subshell_separator_state: SubshellSeparatorState,
-    /// A unique-enough ID that is used to validate that a timeout is still valid.
-    timeout_id: u8,
 }
 
 impl WarpifyState {
@@ -195,22 +186,6 @@ impl WarpifyState {
         };
     }
 
-    pub fn add_ssh_warpify_timeout_handle(&mut self, spawned_future_handle: SpawnedFutureHandle) {
-        let pending_state = self.pending_state.get_or_insert_with(Default::default);
-        pending_state.ssh_warpify_timeout_handle = Some(spawned_future_handle);
-    }
-
-    pub fn abort_ssh_warpify_timeout(&mut self) {
-        self.replace_timeout_id();
-        if let Some(handle) = self
-            .pending_state
-            .as_mut()
-            .and_then(|state| state.ssh_warpify_timeout_handle.take())
-        {
-            handle.abort();
-        };
-    }
-
     pub fn clear_ssh_block_state(&mut self) {
         if let Some(ref mut pending_state) = self.pending_state.as_mut() {
             pending_state.ssh_block_state = None;
@@ -228,36 +203,6 @@ impl WarpifyState {
             .and_then(|state| state.ssh_block_state.as_ref())
     }
 
-    pub fn get_pending_ssh_host(&self) -> Option<String> {
-        self.pending_state
-            .as_ref()
-            .and_then(|state: &WarpifyTriggerState| state.pending_warpify_ssh_host.clone())
-    }
-
-    pub fn get_pending_ssh_command(&self) -> Option<String> {
-        self.pending_state
-            .as_ref()
-            .and_then(|state: &WarpifyTriggerState| state.pending_command.clone())
-    }
-
-    pub fn take_pending_ssh_host(&mut self) -> Option<String> {
-        self.pending_state
-            .as_mut()
-            .and_then(|state: &mut WarpifyTriggerState| state.pending_warpify_ssh_host.take())
-    }
-
-    pub fn clear_pending_ssh_host(&mut self) {
-        if let Some(ref mut pending_state) = self.pending_state.as_mut() {
-            pending_state.pending_warpify_ssh_host = None;
-        }
-    }
-
-    pub fn set_pending_ssh_host(&mut self, command: String, ssh_host: Option<String>) {
-        let pending_state = self.pending_state.get_or_insert_with(Default::default);
-        pending_state.pending_command = Some(command);
-        pending_state.pending_warpify_ssh_host = ssh_host;
-    }
-
     pub fn set_block_id(&mut self, block_id: BlockId) {
         let pending_state = self.pending_state.get_or_insert_with(Default::default);
         pending_state.block_id = Some(block_id);
@@ -267,18 +212,6 @@ impl WarpifyState {
         self.pending_state
             .as_ref()
             .and_then(|state| state.block_id.clone())
-    }
-
-    pub fn timeout_id(&self) -> u8 {
-        self.timeout_id
-    }
-
-    /// Generates a new timeout ID. This is used to validate that a timeout is still valid.
-    /// Call this to get a new timeout ID before starting a new timeout, or to invalidate
-    /// an existing timeout.
-    pub fn replace_timeout_id(&mut self) -> u8 {
-        self.timeout_id = self.timeout_id.wrapping_add(1);
-        self.timeout_id
     }
 
     /// The terminal view should prevent typing

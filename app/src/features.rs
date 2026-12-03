@@ -39,8 +39,6 @@ fn enabled_features() -> HashSet<FeatureFlag> {
         FeatureFlag::RuntimeFeatureFlags,
         #[cfg(feature = "sequential_storage")]
         FeatureFlag::SequentialStorage,
-        #[cfg(feature = "in_band_generators_ssh")]
-        FeatureFlag::InBandGeneratorsForSSH,
         #[cfg(feature = "run_generators_with_cmd_exe")]
         FeatureFlag::RunGeneratorsWithCmdExe,
         #[cfg(feature = "ligatures")]
@@ -81,8 +79,6 @@ fn enabled_features() -> HashSet<FeatureFlag> {
         FeatureFlag::AvatarInTabBar,
         #[cfg(feature = "workflow_aliases")]
         FeatureFlag::WorkflowAliases,
-        #[cfg(feature = "ssh_drag_and_drop")]
-        FeatureFlag::SshDragAndDrop,
         #[cfg(feature = "drag_tabs_to_windows")]
         FeatureFlag::DragTabsToWindows,
         #[cfg(feature = "ime_marked_text")]

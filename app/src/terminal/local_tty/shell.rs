@@ -5,7 +5,6 @@ use std::{io, process};
 use itertools::Itertools as _;
 use serde::{Deserialize, Serialize};
 use typed_path::UnixPathBuf;
-use warp_core::channel::{Channel, ChannelState};
 use warp_core::session_id::SessionId;
 use warp_util::path::{canonicalize_git_bash_path, is_msys2_path, warp_shell_path};
 
@@ -755,16 +754,6 @@ fn msys2_arguments_for_session_spawning_command(shell_type: ShellType) -> Vec<Os
         }
         ShellType::PowerShell => panic!("MSYS2 not supported for PowerShell"),
     }
-}
-
-pub fn ssh_socket_dir() -> String {
-    let mut socket_dir = if ChannelState::channel() == Channel::Integration {
-        std::env::var("ORIGINAL_HOME").unwrap_or("~".into())
-    } else {
-        "~".into()
-    };
-    socket_dir.push_str("/.ssh");
-    socket_dir
 }
 
 /// Take the output of a wsl.exe subcommand and try to decode it while reporting errors.

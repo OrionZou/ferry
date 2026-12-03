@@ -1,7 +1,6 @@
 //! This module defines the schema for DCS hooks sent from the shell to the Rust
 //! app -- for example, the payloads sent from shell precmd and preexec.
 use std::collections::HashSet;
-use std::path::PathBuf;
 
 use ordered_float::OrderedFloat;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -51,12 +50,6 @@ pub(super) enum DProtoHook {
         // functionally needs to be wrapped in an `Box`.
         value: Box<BootstrappedValue>,
     },
-    PreInteractiveSSHSession {
-        value: PreInteractiveSSHSessionValue,
-    },
-    SSH {
-        value: SSHValue,
-    },
     InitShell {
         value: InitShellValue,
     },
@@ -84,8 +77,6 @@ impl DProtoHook {
             DProtoHook::Precmd { .. } => "Precmd",
             DProtoHook::Preexec { .. } => "Preexec",
             DProtoHook::Bootstrapped { .. } => "Bootstrapped",
-            DProtoHook::PreInteractiveSSHSession { .. } => "PreInteractiveSSHSession",
-            DProtoHook::SSH { .. } => "SSH",
             DProtoHook::InitShell { .. } => "InitShell",
             DProtoHook::InputBuffer { .. } => "InputBuffer",
             DProtoHook::Clear { .. } => "Clear",
@@ -107,8 +98,6 @@ impl DProtoHook {
             DProtoHook::InputBuffer { value } => value.session_id.map(SessionId::from),
             DProtoHook::Clear { value } => value.session_id.map(SessionId::from),
             DProtoHook::FinishUpdate { value } => value.session_id.map(SessionId::from),
-            DProtoHook::PreInteractiveSSHSession { value } => value.session_id.map(SessionId::from),
-            DProtoHook::SSH { value } => value.session_id.map(SessionId::from),
             DProtoHook::InitSubshell { value } => value.session_id.map(SessionId::from),
             DProtoHook::SourcedRcFileForWarp { .. } => None,
         }
@@ -122,8 +111,6 @@ impl DProtoHook {
             | DProtoHook::Precmd { .. }
             | DProtoHook::Preexec { .. }
             | DProtoHook::Bootstrapped { .. }
-            | DProtoHook::PreInteractiveSSHSession { .. }
-            | DProtoHook::SSH { .. }
             | DProtoHook::InitShell { .. }
             | DProtoHook::InputBuffer { .. }
             | DProtoHook::Clear { .. }
@@ -147,12 +134,6 @@ impl DProtoHook {
                 value: Default::default(),
             }),
             "Bootstrapped" => Some(DProtoHook::Bootstrapped {
-                value: Default::default(),
-            }),
-            "PreInteractiveSSHSession" => Some(DProtoHook::PreInteractiveSSHSession {
-                value: Default::default(),
-            }),
-            "SSH" => Some(DProtoHook::SSH {
                 value: Default::default(),
             }),
             "InitShell" => Some(DProtoHook::InitShell {
@@ -332,24 +313,6 @@ impl DProtoHook {
                 "session_id" => value.session_id = v.parse::<u64>().ok(),
                 _ => {
                     log::warn!("Tried to add unknown field {key} to Preexec hook");
-                }
-            },
-            DProtoHook::PreInteractiveSSHSession { value } => match key.as_ref() {
-                "session_id" => value.session_id = v.parse::<u64>().ok(),
-                _ => {
-                    log::warn!("Tried to add unknown field {key} to PreInteractiveSSHSession hook");
-                }
-            },
-            DProtoHook::SSH { value } => match key.as_ref() {
-                "socket_path" => value.socket_path = v.into(),
-                "remote_shell" => value.remote_shell = v,
-                "session_id" => value.session_id = v.parse::<u64>().ok(),
-                "remote_session_id" => value.remote_session_id = v.parse::<u64>().ok(),
-                "external_control_master" => {
-                    value.external_control_master = v.parse::<bool>().unwrap_or(false)
-                }
-                _ => {
-                    log::warn!("Tried to add unknown field {key} to SSH hook");
                 }
             },
             DProtoHook::Clear { value } => match key.as_ref() {
@@ -597,32 +560,6 @@ fn parse_float_from_string(s: String) -> Option<OrderedFloat<f64>> {
         return None;
     }
     s.parse::<f64>().map(|f| f.into()).ok()
-}
-
-/// Received from the pty when Warp's SSH wrapper is executed, prior to
-/// bootstrapping the SSH session.
-#[derive(Debug, Default, PartialEq, Eq, Deserialize, Serialize, Clone)]
-pub struct PreInteractiveSSHSessionValue {
-    #[serde(default)]
-    pub session_id: HookSessionId,
-}
-
-/// Received from the pty after establishing an SSH connection, prior to
-/// bootstrapping the session.
-#[derive(Debug, Default, PartialEq, Eq, Deserialize, Serialize, Clone)]
-pub struct SSHValue {
-    pub socket_path: PathBuf,
-    pub remote_shell: String,
-    #[serde(default)]
-    pub session_id: HookSessionId,
-    #[serde(default)]
-    pub remote_session_id: HookSessionId,
-    /// `true` when `socket_path` points at a ControlMaster the user already
-    /// had running (the wrapper attached to it instead of creating its own).
-    /// Warp must not tear down such a master on session exit. Defaults to
-    /// `false` for hooks emitted by older bootstrap scripts.
-    #[serde(default)]
-    pub external_control_master: bool,
 }
 
 /// Received from the pty after the shell session has been initialized, marking

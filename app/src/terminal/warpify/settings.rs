@@ -5,10 +5,7 @@ use settings::macros::{maybe_define_setting, register_settings_events};
 use settings::{
     ChangeEventReason, RespectUserSyncSetting, Setting, SupportedPlatforms, SyncToCloud,
 };
-use warp_util::path::ShellFamily;
 use warpui::{AppContext, Entity, ModelContext, SingletonEntity};
-
-use crate::terminal::ssh::util::{parse_interactive_ssh_command, SshWarpifyCommand};
 
 // Cannot directly use Vec<Regex> here b/c Regex doesn't impl Eq, Serialize, and Deserialize.
 maybe_define_setting!(AddedSubshellCommands, group: WarpifySettings, {
@@ -29,44 +26,6 @@ maybe_define_setting!(SubshellCommandsDenylist, group: WarpifySettings, {
     private: false,
     toml_path: "warpify.subshells.subshell_commands_denylist",
     description: "Commands that should not trigger the subshell warpification prompt.",
-});
-
-maybe_define_setting!(SshHostsDenylist, group: WarpifySettings, {
-    type: Vec<String>,
-    default: Vec::new(),
-    supported_platforms: SupportedPlatforms::ALL,
-    sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
-    private: false,
-    toml_path: "warpify.ssh.ssh_hosts_denylist",
-    description: "SSH hosts that should not trigger the warpification prompt.",
-});
-
-maybe_define_setting!(EnableSshWarpification, group: WarpifySettings, {
-    type: bool,
-    default: true,
-    supported_platforms: SupportedPlatforms::ALL,
-    sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
-    private: false,
-    toml_path: "warpify.ssh.enable_ssh_warpification",
-    description: "Whether to enable Warp features in SSH sessions.",
-});
-
-// NOTE: This setting has been unified into `enable_ssh_warpification` and is no
-// longer surfaced in the UI or used to gate any behavior. It is retained only
-// so the one-time migration (see `register`) can read a user's previous value
-// and forward it to `enable_ssh_warpification`. It can be deleted in a future
-// release once the migration has shipped to all users.
-// The storage key and TOML path are intentionally kept identical to the old
-// `SshSettings::enable_ssh_wrapper` field for backward compatibility.
-maybe_define_setting!(EnableSshWrapper, group: WarpifySettings, {
-    type: bool,
-    default: true,
-    supported_platforms: SupportedPlatforms::ALL,
-    sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
-    private: false,
-    storage_key: "EnableSSHWrapper",
-    toml_path: "warpify.ssh.enable_legacy_ssh_wrapper",
-    description: "Deprecated: unified into enable_ssh_warpification. Retained only for one-time migration.",
 });
 
 /// Normally we use the define_settings_group! macro for singleton models of settings like this.
@@ -92,27 +51,6 @@ pub struct WarpifySettings {
     /// needs to be kept up-to-date as subshell_command_denylist changes. See the Self::register
     /// method for how this is done.
     pub parsed_subshell_command_denylist: Vec<Result<Regex, regex::Error>>,
-
-    /// A list of hosts that we shouldn't attempt to warpify. This supports regex.
-    /// These can be added either b/c the "don't ask again" button was clicked in the trigger banner,
-    /// or it was added explicitly on the Warpify settings page.
-    /// While this could live in the `SshSettings` group, the custom processing shared with the other
-    /// subshell logic better justifies it living in the `WarpifySettings` group.
-    pub ssh_hosts_denylist: SshHostsDenylist,
-    /// This is ssh_hosts_denylist compiled to actual executable Regex. This is a Result as we
-    /// cannot guarantee the values are valid regex. Even if we prevent them in the UI from entering
-    /// invalid regex, it's possible that the serialized value in user-defaults is invalid. This
-    /// needs to be kept up-to-date as ssh_hosts_denylist changes. See the Self::register
-    /// method for how this is done.
-    pub parsed_ssh_hosts_denylist: Vec<Result<Regex, regex::Error>>,
-
-    /// This setting controls whether we should ever warpify ssh sessions.
-    pub enable_ssh_warpification: EnableSshWarpification,
-
-    /// Deprecated: unified into `enable_ssh_warpification`. Retained only so the one-time
-    /// migration in `register` can read and forward a user's previous opt-out. Not used to
-    /// gate any behavior.
-    pub enable_ssh_wrapper: EnableSshWrapper,
 }
 
 #[cfg(windows)]
@@ -164,7 +102,6 @@ impl WarpifySettings {
     fn new_from_storage(ctx: &mut ModelContext<Self>) -> Self {
         let added_subshell_commands = AddedSubshellCommands::new_from_storage(ctx);
         let subshell_command_denylist = SubshellCommandsDenylist::new_from_storage(ctx);
-        let ssh_hosts_denylist = SshHostsDenylist::new_from_storage(ctx);
         Self {
             parsed_added_subshell_commands: Self::parse_added_subshell_commands(
                 &added_subshell_commands,
@@ -174,10 +111,6 @@ impl WarpifySettings {
                 &subshell_command_denylist,
             ),
             subshell_command_denylist,
-            parsed_ssh_hosts_denylist: Self::parse_ssh_hosts_denylist(&ssh_hosts_denylist),
-            ssh_hosts_denylist,
-            enable_ssh_warpification: EnableSshWarpification::new_from_storage(ctx),
-            enable_ssh_wrapper: EnableSshWrapper::new_from_storage(ctx),
         }
     }
 
@@ -186,7 +119,6 @@ impl WarpifySettings {
     pub fn new_with_defaults(_ctx: &mut ModelContext<Self>) -> Self {
         let added_subshell_commands = AddedSubshellCommands::new(None);
         let subshell_command_denylist = SubshellCommandsDenylist::new(None);
-        let ssh_hosts_denylist = SshHostsDenylist::new(None);
         Self {
             parsed_added_subshell_commands: Self::parse_added_subshell_commands(
                 &added_subshell_commands,
@@ -196,10 +128,6 @@ impl WarpifySettings {
                 &subshell_command_denylist,
             ),
             subshell_command_denylist,
-            parsed_ssh_hosts_denylist: Self::parse_ssh_hosts_denylist(&ssh_hosts_denylist),
-            ssh_hosts_denylist,
-            enable_ssh_warpification: EnableSshWarpification::new(None),
-            enable_ssh_wrapper: EnableSshWrapper::new(None),
         }
     }
 
@@ -218,32 +146,7 @@ impl WarpifySettings {
                     me.parsed_subshell_command_denylist =
                         Self::parse_subshell_command_denylist(&me.subshell_command_denylist)
                 }
-                WarpifySettingsChangedEvent::SshHostsDenylist { .. } => {
-                    me.parsed_ssh_hosts_denylist =
-                        Self::parse_ssh_hosts_denylist(&me.ssh_hosts_denylist)
-                }
-                WarpifySettingsChangedEvent::EnableSshWarpification { .. } => {}
-                WarpifySettingsChangedEvent::EnableSshWrapper { .. } => {}
             });
-        });
-
-        // One-time migration: if the user had explicitly set the legacy `enable_ssh_wrapper`
-        // setting to `false` (via `warpify.ssh.enable_legacy_ssh_wrapper = false` in their
-        // TOML config or the old `EnableSSHWrapper` storage key), honour that intent by
-        // disabling `enable_ssh_warpification` — the canonical setting that now controls the
-        // same behaviour. Resetting `enable_ssh_wrapper` back to its default (`true`) ensures
-        // the migration does not run again on subsequent launches.
-        handle.update(ctx, |me, ctx| {
-            if me.enable_ssh_wrapper.is_value_explicitly_set() && !*me.enable_ssh_wrapper.value() {
-                if let Err(e) = me.enable_ssh_warpification.set_value(false, ctx) {
-                    log::error!(
-                        "Failed to migrate enable_ssh_wrapper → enable_ssh_warpification: {e}"
-                    );
-                }
-                if let Err(e) = me.enable_ssh_wrapper.set_value(true, ctx) {
-                    log::error!("Failed to reset enable_ssh_wrapper after migration: {e}");
-                }
-            }
         });
 
         register_settings_events!(
@@ -258,30 +161,6 @@ impl WarpifySettings {
             WarpifySettings,
             subshell_command_denylist,
             SubshellCommandsDenylist,
-            handle.clone(),
-            ctx
-        );
-
-        register_settings_events!(
-            WarpifySettings,
-            enable_ssh_warpification,
-            EnableSshWarpification,
-            handle.clone(),
-            ctx
-        );
-
-        register_settings_events!(
-            WarpifySettings,
-            enable_ssh_wrapper,
-            EnableSshWrapper,
-            handle.clone(),
-            ctx
-        );
-
-        register_settings_events!(
-            WarpifySettings,
-            ssh_hosts_denylist,
-            SshHostsDenylist,
             handle,
             ctx
         );
@@ -296,15 +175,6 @@ pub enum WarpifySettingsChangedEvent {
         change_event_reason: ChangeEventReason,
     },
     SubshellCommandsDenylist {
-        change_event_reason: ChangeEventReason,
-    },
-    SshHostsDenylist {
-        change_event_reason: ChangeEventReason,
-    },
-    EnableSshWarpification {
-        change_event_reason: ChangeEventReason,
-    },
-    EnableSshWrapper {
         change_event_reason: ChangeEventReason,
     },
 }
@@ -377,14 +247,9 @@ impl WarpifySettings {
     /// This function determines if we should ask the user whether they want to bootstrap a subshell.
     /// It determines this by matching their command against some hardcoded regexes and those added
     /// manually by the user.
-    pub fn is_compatible_subshell_command(&self, command: &str, shell_family: ShellFamily) -> bool {
+    pub fn is_compatible_subshell_command(&self, command: &str) -> bool {
         let command = command.trim();
         if Self::is_built_in_subshell_match(command) {
-            return true;
-        }
-
-        if SshWarpifyCommand::matches(command).is_some_and(|command| command.is_ssh_like_command())
-        {
             return true;
         }
 
@@ -394,24 +259,7 @@ impl WarpifySettings {
             }
         }
 
-        // While in-band generators are our best option for warpifying ssh sessions from powershell, hard-code
-        // the warpify subshell banner to show up.
-        if matches!(shell_family, ShellFamily::PowerShell)
-            && parse_interactive_ssh_command(command).is_some()
-        {
-            return true;
-        }
-
         false
-    }
-
-    /// This function determines if we should ask the user whether they want to bootstrap an ssh session.
-    /// It determines this by matching the host against a denylist of hosts, which can include regex.
-    pub fn is_ssh_host_denylisted(&self, ssh_host: &str) -> bool {
-        self.parsed_ssh_hosts_denylist
-            .iter()
-            .flatten()
-            .any(|regex| regex.is_match(ssh_host.trim()))
     }
 
     fn parse_added_subshell_commands(
@@ -432,15 +280,6 @@ impl WarpifySettings {
             .collect()
     }
 
-    fn parse_ssh_hosts_denylist(
-        ssh_hosts_denylist: &SshHostsDenylist,
-    ) -> Vec<Result<Regex, regex::Error>> {
-        ssh_hosts_denylist
-            .iter()
-            .map(|user_pattern| Regex::new(user_pattern))
-            .collect()
-    }
-
     /// The user has indicated that they don't want to be asked to bootstrap a subshell for this
     /// command, so save it in user-defaults.
     pub fn denylist_subshell_command(
@@ -453,18 +292,6 @@ impl WarpifySettings {
         self.subshell_command_denylist
             .set_value(new_denylist, ctx)
             .expect("subshell_command_denylist failed to serialize");
-
-        ctx.notify();
-    }
-
-    /// The user has indicated that they don't want to be asked to bootstrap an ssh session
-    /// for this host, so save it in user-defaults.
-    pub fn denylist_ssh_host(&mut self, host_to_denylist: &str, ctx: &mut ModelContext<Self>) {
-        let mut new_denylist = self.ssh_hosts_denylist.to_vec();
-        new_denylist.push(host_to_denylist.trim().to_owned());
-        self.ssh_hosts_denylist
-            .set_value(new_denylist, ctx)
-            .expect("ssh_hosts_denylist failed to serialize");
 
         ctx.notify();
     }
@@ -512,15 +339,6 @@ impl WarpifySettings {
         self.added_subshell_commands
             .set_value(new_added_list, ctx)
             .expect("added_subshell_commands failed to serialize");
-        ctx.notify();
-    }
-
-    pub fn remove_denylisted_ssh_host(&mut self, index: usize, ctx: &mut ModelContext<Self>) {
-        let mut new_denylist = self.ssh_hosts_denylist.to_vec();
-        new_denylist.remove(index);
-        self.ssh_hosts_denylist
-            .set_value(new_denylist, ctx)
-            .expect("ssh_hosts_denylist failed to serialize");
         ctx.notify();
     }
 }
