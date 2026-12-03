@@ -235,12 +235,8 @@ impl CodeReviewState {
     }
 
     #[cfg_attr(not(feature = "local_fs"), allow(dead_code))]
-    fn get_repo_display_name(
-        &self,
-        repo_path: &LocalOrRemotePath,
-        ctx: &AppContext,
-    ) -> Option<String> {
-        let name = display_name_with_host(repo_path, ctx);
+    fn get_repo_display_name(&self, repo_path: &LocalOrRemotePath) -> Option<String> {
+        let name = display_name_with_host(repo_path);
         (!name.is_empty()).then_some(name)
     }
 
@@ -253,7 +249,7 @@ impl CodeReviewState {
                 .iter()
                 .map(|repo_path| {
                     let display_name = self
-                        .get_repo_display_name(repo_path, ctx)
+                        .get_repo_display_name(repo_path)
                         .unwrap_or_else(|| i18n::tr("Unknown").to_string());
                     DropdownItem::new(
                         display_name,
@@ -268,7 +264,7 @@ impl CodeReviewState {
             let selected_display_name = self
                 .selected_repo_path
                 .as_ref()
-                .and_then(|selected| self.get_repo_display_name(selected, ctx));
+                .and_then(|selected| self.get_repo_display_name(selected));
 
             (items, selected_display_name)
         };
@@ -836,7 +832,7 @@ impl RightPanelView {
         let diff_stats = crv.loaded_diff_stats();
 
         let repo_path_element = repo_path.map(|repo_path| {
-            let display_path = display_path_with_host(repo_path, true, app);
+            let display_path = display_path_with_host(repo_path, true);
             Container::new(
                 Text::new_inline(
                     format!("{display_path}:"),
@@ -1188,14 +1184,8 @@ impl RightPanelView {
                 });
             }
         } else {
-            // Prefer the pane group's active session so the diff request rides
-            // the connection actually showing the review; the manager falls
-            // back to any connected session for the host when unavailable.
-            let preferred_session = pane_group
-                .read(ctx, |pg, ctx| pg.active_session_view(ctx))
-                .and_then(|tv| tv.as_ref(ctx).active_block_session_id());
             let diff_state_model = self.working_directories_model.update(ctx, |model, ctx| {
-                model.get_or_create_diff_state_model(repo_path.clone(), preferred_session, ctx)
+                model.get_or_create_diff_state_model(repo_path.clone(), ctx)
             });
 
             let Some(diff_state_model) = diff_state_model else {

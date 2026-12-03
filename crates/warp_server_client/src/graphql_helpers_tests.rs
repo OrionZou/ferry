@@ -59,7 +59,7 @@ fn externally_authenticated_base_client(
     bearer_token: &str,
 ) -> (BaseClient, async_channel::Receiver<AuthEvent>) {
     let auth_state = AuthState::new_logged_out_for_test();
-    auth_state.set_remote_server_bearer_token(bearer_token.to_string());
+    auth_state.set_bearer_token(bearer_token.to_string());
     base_client(auth_state)
 }
 

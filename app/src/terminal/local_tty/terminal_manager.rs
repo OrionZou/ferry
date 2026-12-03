@@ -74,8 +74,7 @@ use crate::terminal::view::Event as TerminalViewEvent;
 use crate::terminal::warpify::settings::WarpifySettings;
 use crate::terminal::writeable_pty::pty_controller::{EventLoopSendError, EventLoopSender};
 use crate::terminal::writeable_pty::terminal_manager_util::{
-    init_pty_controller_model, init_remote_server_controller, wire_up_pty_controller_with_view,
-    wire_up_remote_server_controller_with_view,
+    init_pty_controller_model, wire_up_pty_controller_with_view,
 };
 use crate::terminal::writeable_pty::{self, Message};
 use crate::terminal::{
@@ -86,8 +85,6 @@ use crate::view_components::ToastFlavor;
 use crate::{send_telemetry_on_executor, NetworkStatus};
 
 type PtyController = writeable_pty::PtyController<mio_channel::Sender<Message>>;
-type RemoteServerController =
-    writeable_pty::remote_server_controller::RemoteServerController<mio_channel::Sender<Message>>;
 
 const ACL_UPDATE_FAILURE_RESPONSE: &str = "Something went wrong. Please try again.";
 
@@ -117,10 +114,6 @@ pub struct TerminalManager {
     /// of the PTY controller.
     #[allow(dead_code)]
     pty_controller: ModelHandle<PtyController>,
-
-    /// The manager is responsible for managing the lifetime of the remote server controller.
-    #[expect(dead_code)]
-    remote_server_controller: ModelHandle<RemoteServerController>,
 
     /// The process ID of the PTY. Purely used for integration tests. None if the PTY has not yet
     /// been started.
@@ -206,7 +199,7 @@ impl TerminalManager {
         let channel_event_proxy = ChannelEventListener::new(wakeups_tx, events_tx, pty_reads_tx);
 
         // Initialize the sessions model.
-        let sessions = ctx.add_model(|ctx| Sessions::new(executor_command_tx.clone(), ctx));
+        let sessions = ctx.add_model(|_| Sessions::new(executor_command_tx.clone()));
 
         let model_events =
             ctx.add_model(|ctx| ModelEventDispatcher::new(events_rx, sessions.clone(), ctx));
@@ -275,10 +268,6 @@ impl TerminalManager {
             model.clone(),
             ctx,
         );
-
-        // Initialize the RemoteServerController.
-        let remote_server_controller =
-            init_remote_server_controller(&pty_controller, &model_events, ctx);
 
         let current_prompt = ctx.add_model(|ctx| {
             CurrentPrompt::new_with_model_events(sessions.clone(), Some(&model_events), ctx)
@@ -357,8 +346,6 @@ impl TerminalManager {
             ctx,
         );
 
-        wire_up_remote_server_controller_with_view(&remote_server_controller, &view, ctx);
-
         let session_sharer_clone = session_sharer.clone();
         ctx.subscribe_to_model(&SessionSettings::handle(ctx), move |_, event, ctx| {
             if let SessionSettingsChangedEvent::HonorPS1 { .. } = event {
@@ -401,7 +388,6 @@ impl TerminalManager {
             #[cfg(unix)]
             terminal_attributes_poller: None,
             pty_controller,
-            remote_server_controller,
 
             #[cfg(feature = "integration_tests")]
             pid: None,
