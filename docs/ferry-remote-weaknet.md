@@ -121,6 +121,7 @@ mosh 只同步“当前屏幕”，中间滚过去的输出不会到达客户端
 # 需要 mosh、sshd、iproute2，以及带 pyte、numpy、scipy 的 Python（画图还要 matplotlib）
 WEAKNET_PYTHON=<python> script/weaknet_bench/run --plan reduced      # 约 50 分钟，报告在 .tmp/weaknet-bench/
 <python> script/weaknet_bench/plot.py .tmp/weaknet-bench/<运行目录> docs/images/weaknet
+<python> script/weaknet_bench/plot_readme.py .tmp/weaknet-bench/<运行目录> docs/images/weaknet   # README 里的汇总图
 ```
 
 `--plan smoke` 每项跑一两次检查环境；`--plan retry` 配合 `WEAKNET_TESTS`、`WEAKNET_GROUPS`、`WEAKNET_PROFILE`、`WEAKNET_OUTAGE`、`WEAKNET_N` 重跑单项。逐项的数字（中位数及 95% 置信区间、p90、p99、Mann-Whitney 检验）在每次运行的 `report.md` 里；这次实验的完整数字见 [ferry-remote-weaknet-data.md](ferry-remote-weaknet-data.md)。
