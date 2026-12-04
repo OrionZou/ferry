@@ -291,7 +291,7 @@ impl RemoteHostsPanel {
         let main_text = theme.main_text_color(theme.background());
         let model = self.model.as_ref(app);
         let title = Text::new_inline(
-            i18n::tr("Remote hosts").to_owned(),
+            i18n::tr_ctx("panel mode", "Devices").to_owned(),
             appearance.ui_font_family(),
             13.,
         )
