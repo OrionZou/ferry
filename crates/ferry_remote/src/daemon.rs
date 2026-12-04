@@ -295,6 +295,8 @@ struct EndedSession {
 struct Daemon {
     /// The settings the daemon started with (see [`crate::config`]).
     config: Config,
+    /// Masks secrets in the sessions' kept output, unless the settings turn it off.
+    redactor: Option<Arc<secret_redact::Redactor>>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     /// Ended sessions, oldest first.
     ended: Mutex<Vec<EndedSession>>,
@@ -327,8 +329,12 @@ pub fn run() -> Result<()> {
     }
     log(&format!("settings: {config:?}"));
 
+    let redactor = config
+        .redact_output
+        .then(|| Arc::new(secret_redact::Redactor::builtin()));
     let daemon = Arc::new(Daemon {
         config,
+        redactor,
         sessions: Mutex::new(HashMap::new()),
         ended: Mutex::new(Vec::new()),
         connections: AtomicUsize::new(0),
@@ -695,7 +701,8 @@ fn session_for(daemon: &Arc<Daemon>, request: &AttachRequest) -> Result<(Arc<Ses
     .context("could not start the shell")?;
     let reader = pty.output;
     // A session started again under the name of an ended one carries on from its output.
-    let mut log_start = OutputLog::new(daemon.config.output_log_bytes());
+    let mut log_start =
+        OutputLog::new(daemon.config.output_log_bytes()).with_redactor(daemon.redactor.clone());
     {
         let mut ended = daemon.ended.lock().expect("ended lock");
         if let Some(index) = ended.iter().position(|ended| ended.name == request.session) {

@@ -20,7 +20,8 @@ fn reads_every_setting() {
          output_log_mb = 2\n\
          reclaim_detached_after_hours = 0\n\
          udp = false\n\
-         udp_ports = \"62000-62010\"\n",
+         udp_ports = \"62000-62010\"\n\
+         redact_output = false\n",
     );
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(
@@ -31,6 +32,7 @@ fn reads_every_setting() {
             reclaim_detached_after_hours: 0,
             udp: false,
             udp_ports: (62000, 62010),
+            redact_output: false,
         }
     );
     assert_eq!(config.reclaim_after(), None);
@@ -44,6 +46,7 @@ fn round_trips_its_own_text() {
         reclaim_detached_after_hours: 24,
         udp: true,
         udp_ports: (60001, 60100),
+        redact_output: false,
     };
     let (parsed, warnings) = parse(&config.to_toml());
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -67,4 +70,14 @@ fn bad_values_keep_their_defaults() {
 fn ports_off_turns_udp_off() {
     let (config, _) = parse("udp_ports = \"off\"\n");
     assert!(!config.udp);
+}
+
+#[test]
+fn redacts_output_unless_turned_off() {
+    assert!(parse("").0.redact_output);
+    assert!(!parse("redact_output = false\n").0.redact_output);
+    // A daemon that does not know the setting sends settings without it.
+    let older = r#"{"max_sessions":16,"output_log_mb":10,"reclaim_detached_after_hours":168,"udp":true,"udp_ports":[60001,61000]}"#;
+    let config: Config = serde_json::from_str(older).unwrap();
+    assert!(config.redact_output);
 }

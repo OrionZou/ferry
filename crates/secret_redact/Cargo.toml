@@ -1,0 +1,11 @@
+[package]
+name = "secret_redact"
+version = "0.1.0"
+edition = "2021"
+authors.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Finds secrets such as API keys, tokens and passwords in terminal output and masks them"
+
+[dependencies]
+regex.workspace = true

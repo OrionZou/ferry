@@ -10,6 +10,9 @@
 //! # Whether clients may move to UDP, and the ports they get.
 //! udp = true
 //! udp_ports = "60001-61000"
+//! # Whether API keys, tokens and passwords are masked in the output kept for clients that
+//! # attach later (history, previews, catching up after a disconnection).
+//! redact_output = true
 //! ```
 //!
 //! Every key is optional. The daemon reads the file when it starts, so changes apply the next
@@ -43,6 +46,14 @@ pub struct Config {
     pub udp: bool,
     /// The first and last UDP port, inclusive.
     pub udp_ports: (u16, u16),
+    /// Whether secrets are masked in the output sessions keep (see [`secret_redact`]).
+    /// Missing in what older daemons send, so it defaults to on.
+    #[serde(default = "default_redact_output")]
+    pub redact_output: bool,
+}
+
+fn default_redact_output() -> bool {
+    true
 }
 
 impl Default for Config {
@@ -53,6 +64,7 @@ impl Default for Config {
             reclaim_detached_after_hours: DEFAULT_RECLAIM_HOURS,
             udp: true,
             udp_ports: DEFAULT_UDP_PORTS,
+            redact_output: true,
         }
     }
 }
@@ -98,13 +110,17 @@ impl Config {
              reclaim_detached_after_hours = {}\n\
              # Whether clients may move to UDP, and the ports they get.\n\
              udp = {}\n\
-             udp_ports = \"{}-{}\"\n",
+             udp_ports = \"{}-{}\"\n\
+             # Whether API keys, tokens and passwords are masked in the output kept for\n\
+             # clients that attach later.\n\
+             redact_output = {}\n",
             self.max_sessions,
             self.output_log_mb,
             self.reclaim_detached_after_hours,
             self.udp,
             self.udp_ports.0,
             self.udp_ports.1,
+            self.redact_output,
         )
     }
 }
@@ -167,6 +183,17 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
                 }
                 "false" => {
                     config.udp = false;
+                    true
+                }
+                _ => false,
+            },
+            "redact_output" => match value {
+                "true" => {
+                    config.redact_output = true;
+                    true
+                }
+                "false" => {
+                    config.redact_output = false;
                     true
                 }
                 _ => false,

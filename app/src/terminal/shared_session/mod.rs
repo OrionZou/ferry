@@ -27,6 +27,16 @@ pub mod share_modal;
 pub mod sharer;
 pub mod viewer;
 
+/// Masks secrets (API keys, tokens, passwords; see [`secret_redact`]) in terminal output that
+/// is about to leave this machine for a shared session's viewers, including people watching
+/// in a browser. Lengths are kept, so the viewers' terminals draw the same layout.
+pub(crate) fn redact_for_sharing(output: &mut [u8]) {
+    static REDACTOR: std::sync::OnceLock<secret_redact::Redactor> = std::sync::OnceLock::new();
+    REDACTOR
+        .get_or_init(secret_redact::Redactor::builtin)
+        .redact_terminal(output);
+}
+
 #[cfg(test)]
 pub use tests::MAX_BYTES_SHAREABLE;
 
@@ -196,7 +206,9 @@ impl SharedSessionScrollbackType {
             .skip(first_block_index.into())
             .filter(|block| block.is_scrollback_block_for_shared_session())
             .filter_map(|block| {
-                let serialized_block: SerializedBlock = block.into();
+                let mut serialized_block: SerializedBlock = block.into();
+                redact_for_sharing(&mut serialized_block.stylized_command);
+                redact_for_sharing(&mut serialized_block.stylized_output);
                 let bytes = serde_json::to_vec(&serialized_block);
                 bytes.ok().map(|raw| ScrollbackBlock { raw })
             })
