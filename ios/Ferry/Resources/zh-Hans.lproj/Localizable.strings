@@ -169,3 +169,9 @@
 "Reset to what the device reports" = "恢复为设备上报的设置";
 "LAN" = "局域网";
 "Public" = "公网";
+
+/* Google and GitHub sign-in */
+"Sign in with Google" = "使用 Google 登录";
+"Sign in with GitHub" = "使用 GitHub 登录";
+"Sign-in did not return a code." = "登录没有返回授权码。";
+"Could not open the sign-in page." = "无法打开登录页面。";

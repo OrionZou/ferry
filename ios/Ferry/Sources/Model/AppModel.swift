@@ -116,6 +116,13 @@ final class AppModel: ObservableObject {
         await refreshDevices()
     }
 
+    /// Signs in with Google or GitHub; throws `CancellationError` if the user backs out.
+    func signIn(with provider: Supabase.Provider) async throws {
+        try await supabase.signIn(with: provider)
+        accountEmail = await supabase.email
+        await refreshDevices()
+    }
+
     func signOut() async {
         await supabase.signOut()
         accountEmail = nil

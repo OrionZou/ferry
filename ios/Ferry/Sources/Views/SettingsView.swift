@@ -142,5 +142,32 @@ private struct SignInForm: View {
             if working { ProgressView() } else { Text("Sign in") }
         }
         .disabled(working || email.isEmpty || password.isEmpty)
+        Button {
+            signIn(with: .google)
+        } label: {
+            Label("Sign in with Google", systemImage: "globe")
+        }
+        .disabled(working)
+        Button {
+            signIn(with: .github)
+        } label: {
+            Label("Sign in with GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
+        }
+        .disabled(working)
+    }
+
+    private func signIn(with provider: Supabase.Provider) {
+        working = true
+        error = nil
+        Task {
+            do {
+                try await model.signIn(with: provider)
+            } catch is CancellationError {
+                // Closing the sign-in sheet is not a failure.
+            } catch {
+                self.error = error.localizedDescription
+            }
+            working = false
+        }
     }
 }

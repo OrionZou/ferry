@@ -1,8 +1,10 @@
+import AuthenticationServices
 import CryptoKit
 import Foundation
+import UIKit
 
-/// The Ferry account, on the same Supabase project as the desktop app: email and password
-/// sign-in, and the account's devices.
+/// The Ferry account, on the same Supabase project as the desktop app: email and password or
+/// Google / GitHub sign-in, and the account's devices.
 actor Supabase {
     static let projectURL = URL(string: "https://wlfkskwxqdxycbqtrrny.supabase.co")!
     /// The project's publishable key: it only names the project; row level security decides
@@ -45,6 +47,70 @@ actor Supabase {
         let body = ["email": email, "password": password]
         tokens = try await requestTokens(grant: "password", body: body, email: email)
         save()
+    }
+
+    /// Identity providers enabled on the Supabase project.
+    enum Provider: String {
+        case google
+        case github
+    }
+
+    /// Where the provider sends the browser back to; `ferry` is the scheme the web session
+    /// listens for (it must also be in the project's allowed redirect URLs).
+    private static let oauthRedirect = "ferry://auth/callback"
+
+    /// Signs in through `provider` in a browser sheet, with Supabase's PKCE flow: the
+    /// authorize page gets the challenge, the callback brings a code, and the code with the
+    /// verifier buys the tokens. Throws `CancellationError` when the user closes the sheet.
+    func signIn(with provider: Provider) async throws {
+        let verifier = Self.makeCodeVerifier()
+        var components = URLComponents(
+            url: Self.projectURL.appendingPathComponent("auth/v1/authorize"),
+            resolvingAgainstBaseURL: false
+        )!
+        components.queryItems = [
+            URLQueryItem(name: "provider", value: provider.rawValue),
+            URLQueryItem(name: "redirect_to", value: Self.oauthRedirect),
+            URLQueryItem(name: "code_challenge", value: Self.codeChallenge(for: verifier)),
+            URLQueryItem(name: "code_challenge_method", value: "s256"),
+        ]
+        let callback = try await OAuthWebSession.start(url: components.url!, callbackScheme: "ferry")
+
+        // Errors may come in the query or, from some paths, in the fragment.
+        var parameters: [String: String] = [:]
+        let parsed = URLComponents(url: callback, resolvingAgainstBaseURL: false)
+        var fragment = URLComponents()
+        fragment.percentEncodedQuery = parsed?.percentEncodedFragment
+        for item in (fragment.queryItems ?? []) + (parsed?.queryItems ?? []) {
+            if let value = item.value { parameters[item.name] = value }
+        }
+        if let message = parameters["error_description"] ?? parameters["error"] {
+            throw Failure.server(message)
+        }
+        guard let code = parameters["code"] else {
+            throw Failure.server(String(localized: "Sign-in did not return a code."))
+        }
+        tokens = try await requestTokens(
+            grant: "pkce",
+            body: ["auth_code": code, "code_verifier": verifier],
+            email: nil
+        )
+        save()
+    }
+
+    /// 64 random characters from the URL-safe alphabet PKCE allows.
+    private static func makeCodeVerifier() -> String {
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        var generator = SystemRandomNumberGenerator()
+        return String((0..<64).map { _ in alphabet.randomElement(using: &generator)! })
+    }
+
+    /// base64url, without padding, of the verifier's SHA-256.
+    private static func codeChallenge(for verifier: String) -> String {
+        Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
     }
 
     func signOut() {
@@ -193,7 +259,8 @@ actor Supabase {
         return tokens!.accessToken
     }
 
-    private func requestTokens(grant: String, body: [String: String], email: String) async throws -> Tokens {
+    /// `email` is what to show for the account when the answer names no email or user name.
+    private func requestTokens(grant: String, body: [String: String], email: String?) async throws -> Tokens {
         var components = URLComponents(
             url: Self.projectURL.appendingPathComponent("auth/v1/token"),
             resolvingAgainstBaseURL: false
@@ -212,14 +279,33 @@ actor Supabase {
             var refresh_token: String
             var expires_in: Double
             var user: User?
-            struct User: Decodable { var email: String? }
+            struct User: Decodable {
+                var email: String?
+                var user_metadata: Metadata?
+            }
+            /// What the identity provider said about the user; GitHub accounts without a
+            /// public email come with only a user name.
+            struct Metadata: Decodable {
+                var email: String?
+                var user_name: String?
+                var preferred_username: String?
+                var name: String?
+                var full_name: String?
+            }
         }
         let answer = try JSONDecoder().decode(Answer.self, from: data)
+        let metadata = answer.user?.user_metadata
+        let shown = [
+            answer.user?.email, metadata?.email, metadata?.user_name,
+            metadata?.preferred_username, metadata?.name, metadata?.full_name, email,
+        ]
+        .compactMap { $0?.trimmingCharacters(in: .whitespaces) }
+        .first { !$0.isEmpty }
         return Tokens(
             accessToken: answer.access_token,
             refreshToken: answer.refresh_token,
             expiresAt: Date().addingTimeInterval(answer.expires_in),
-            email: answer.user?.email ?? email
+            email: shown ?? String(localized: "Account")
         )
     }
 
@@ -246,5 +332,59 @@ actor Supabase {
         let message = problem?.msg ?? problem?.message ?? problem?.error_description
             ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
         throw Failure.server(message)
+    }
+}
+
+/// Runs one `ASWebAuthenticationSession` and hands back the callback URL. Keeps itself (and so
+/// the session and its presentation context) alive until the session finishes.
+@MainActor
+private final class OAuthWebSession: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private var session: ASWebAuthenticationSession?
+    private var keepAlive: OAuthWebSession?
+
+    static func start(url: URL, callbackScheme: String) async throws -> URL {
+        try await OAuthWebSession().run(url: url, callbackScheme: callbackScheme)
+    }
+
+    private func run(url: URL, callbackScheme: String) async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            let session = ASWebAuthenticationSession(
+                url: url,
+                callback: .customScheme(callbackScheme)
+            ) { callback, error in
+                if let callback {
+                    continuation.resume(returning: callback)
+                } else if let error = error as? ASWebAuthenticationSessionError,
+                          error.code == .canceledLogin
+                {
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    continuation.resume(throwing: error ?? CancellationError())
+                }
+                Task { @MainActor in
+                    self.session = nil
+                    self.keepAlive = nil
+                }
+            }
+            session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = false
+            self.session = session
+            keepAlive = self
+            if !session.start() {
+                self.session = nil
+                keepAlive = nil
+                continuation.resume(throwing: Supabase.Failure.server(
+                    String(localized: "Could not open the sign-in page.")))
+            }
+        }
+    }
+
+    nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        MainActor.assumeIsolated {
+            let windows = UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .flatMap(\.windows)
+            return windows.first(where: \.isKeyWindow) ?? windows.first ?? ASPresentationAnchor()
+        }
     }
 }
