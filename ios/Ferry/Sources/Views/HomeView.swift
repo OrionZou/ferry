@@ -128,6 +128,7 @@ struct HomeView: View {
                             DeviceRow(
                                 target: target,
                                 device: model.device(for: target),
+                                online: model.isOnline(target),
                                 paired: model.isPaired(target),
                                 sessions: model.sessionCounts[target.id]
                             )
@@ -154,6 +155,7 @@ struct HomeView: View {
                         DeviceRow(
                             target: target,
                             device: nil,
+                            online: model.isOnline(target),
                             paired: model.isPaired(target),
                             sessions: model.sessionCounts[target.id]
                         )
@@ -281,6 +283,7 @@ struct CardRow: View {
 struct DeviceRow: View {
     let target: HostTarget
     let device: Device?
+    let online: Bool
     let paired: Bool
     let sessions: Int?
 
@@ -291,9 +294,9 @@ struct DeviceRow: View {
                     .font(.title2)
                     .foregroundStyle(Theme.accent)
                     .frame(width: 34, height: 34)
-                if let device {
+                if device != nil || online {
                     Circle()
-                        .fill(online(device) ? Theme.linkUp : Color.gray.opacity(0.6))
+                        .fill(online ? Theme.linkUp : Color.gray.opacity(0.6))
                         .frame(width: 9, height: 9)
                         .overlay(Circle().stroke(Theme.card, lineWidth: 2))
                         .offset(x: 2, y: 2)
@@ -326,16 +329,11 @@ struct DeviceRow: View {
     }
 
     private var subtitle: String {
-        guard let device else { return target.subtitle }
-        if online(device) { return target.subtitle }
+        guard let device, !online else { return target.subtitle }
         if let seen = device.lastSeenDate {
             return String(localized: "Offline · seen \(seen.formatted(.relative(presentation: .named)))")
         }
         return String(localized: "Offline")
-    }
-
-    private func online(_ device: Device) -> Bool {
-        device.isRecent && device.sshListening
     }
 
     private var icon: String {

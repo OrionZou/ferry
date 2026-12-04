@@ -488,6 +488,7 @@ printf "%s
             if lines.len() > keep {
                 lines.drain(..lines.len() - keep);
             }
+            let lines = lines.iter().map(|line| redact(line)).collect();
             previews.push(SessionPreview { name, lines });
         }
         Ok(previews)
@@ -682,3 +683,64 @@ impl Write for AppOutput {
         Ok(())
     }
 }
+
+/// A line with what looks like a secret masked, for previews shown at a glance: API keys and
+/// tokens (long runs of letters and digits, or `sk-...`), values of variables named like
+/// secrets, and passwords in `user:password@host`.
+pub fn redact(line: &str) -> String {
+    const MASK: &str = "•••";
+    line.split(' ')
+        .map(|word| redact_word(word, MASK))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn redact_word(word: &str, mask: &str) -> String {
+    // `user:password@host`, perhaps after `scheme://` or `NAME=`.
+    if let Some(at) = word.rfind('@') {
+        let before = &word[..at];
+        let start = before.rfind("://").map_or_else(
+            || before.rfind('=').map_or(0, |equals| equals + 1),
+            |scheme| scheme + 3,
+        );
+        if let Some(colon) = before[start..].find(':') {
+            let colon = start + colon;
+            return format!("{}{mask}{}", &word[..=colon], &word[at..]);
+        }
+    }
+    // `NAME=value`: a value of a variable named like a secret, or one that looks like one.
+    if let Some(equals) = word.find('=') {
+        let (name, value) = (&word[..equals], &word[equals + 1..]);
+        if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            let upper = name.to_ascii_uppercase();
+            let named_secret = ["TOKEN", "KEY", "SECRET", "PASSWORD", "PASS"]
+                .iter()
+                .any(|part| upper.contains(part));
+            if named_secret && !value.is_empty() {
+                return format!("{name}={mask}");
+            }
+            return format!("{name}={}", redact_word(value, mask));
+        }
+    }
+    if looks_like_secret(word) {
+        return mask.to_owned();
+    }
+    word.to_owned()
+}
+
+fn looks_like_secret(word: &str) -> bool {
+    let word = word.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | ')' | '('));
+    if word.starts_with("sk-") && word.len() >= 20 {
+        return true;
+    }
+    let token_chars = word
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '=' | '_' | '-' | '.'));
+    let digits = word.chars().filter(char::is_ascii_digit).count();
+    let letters = word.chars().filter(char::is_ascii_alphabetic).count();
+    token_chars && word.len() >= 24 && digits >= 3 && letters >= 8
+}
+
+#[cfg(test)]
+#[path = "lib_tests.rs"]
+mod tests;

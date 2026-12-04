@@ -15,6 +15,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var recentSessions: [RecentSession] = []
     /// How many sessions each host had when last checked, by target id.
     @Published private(set) var sessionCounts: [String: Int] = [:]
+    /// When this phone last reached each host, by target id.
+    @Published private(set) var lastReached: [String: Date] = [:]
     /// A host and session to open at launch (debug test runs, see `TestHooks`).
     @Published var autoOpen: (target: HostTarget, session: String?)?
 
@@ -28,6 +30,15 @@ final class AppModel: ObservableObject {
 
     init() {
         savedHosts = store.savedHosts
+        // Previews kept before secrets were masked in them are dropped once.
+        if !UserDefaults.standard.bool(forKey: "previewsMasked") {
+            store.recentSessions = store.recentSessions.map { item in
+                var item = item
+                item.preview = []
+                return item
+            }
+            UserDefaults.standard.set(true, forKey: "previewsMasked")
+        }
         recentSessions = store.recentSessions
         #if DEBUG
         if let key = TestHooks.privateKey {
@@ -129,9 +140,37 @@ final class AppModel: ObservableObject {
 
     var targets: (devices: [HostTarget], manual: [HostTarget]) {
         (
-            devices.filter { !$0.addresses.isEmpty }.map(HostTarget.init(device:)),
+            uniqueDevices.filter { !$0.addresses.isEmpty }.map(HostTarget.init(device:)),
             savedHosts.map(HostTarget.init(saved:))
         )
+    }
+
+    /// The account's devices, one per computer: an installation that was set up again leaves
+    /// an old record with the same name and login, which only the newest one stands for.
+    private var uniqueDevices: [Device] {
+        var newest: [String: Device] = [:]
+        var order: [String] = []
+        for device in devices {
+            let key = "\(device.name.lowercased())|\(device.username)"
+            if let kept = newest[key] {
+                if (device.lastSeenDate ?? .distantPast) > (kept.lastSeenDate ?? .distantPast) {
+                    newest[key] = device
+                }
+            } else {
+                newest[key] = device
+                order.append(key)
+            }
+        }
+        return order.compactMap { newest[$0] }
+    }
+
+    /// Whether a host is up: its Ferry reported lately, or this phone reached it lately.
+    func isOnline(_ target: HostTarget) -> Bool {
+        if let reached = lastReached[target.id], Date().timeIntervalSince(reached) < 5 * 60 {
+            return true
+        }
+        guard let device = device(for: target) else { return false }
+        return device.isRecent && device.sshListening
     }
 
     func addHost(_ host: SavedHost) {
@@ -159,6 +198,7 @@ final class AppModel: ObservableObject {
         if let existing = connections[target.id] {
             let host = existing.host
             if let status = try? await Task.detached(operation: { try host.check() }).value {
+                lastReached[target.id] = Date()
                 return (host, status, existing.address)
             }
             connections[target.id] = nil
@@ -188,6 +228,7 @@ final class AppModel: ObservableObject {
                     objectWillChange.send()
                 }
                 store.setLastAddress(address, for: target)
+                lastReached[target.id] = Date()
                 connections[target.id] = (address, host)
                 return (host, status, address)
             } catch let error as FerryError {
