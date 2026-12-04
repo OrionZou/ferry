@@ -29,10 +29,6 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Ferry takes photos to send to your host's clipboard.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Ferry listens while you hold the mic button, to type what you say.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Ferry turns what you say into text for the terminal.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Ferry connects to your computers on this network over SSH.</string>
 	<key>UIApplicationSceneManifest</key>

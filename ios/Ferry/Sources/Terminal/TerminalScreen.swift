@@ -187,20 +187,8 @@ private struct KeyRow: View {
     ]
 
     var body: some View {
-        HStack(spacing: 0) {
-            keys
-            // Always at hand, outside the scrolling keys: puts the keyboard away.
-            Button(action: hideKeyboard) {
-                Image(systemName: "keyboard.chevron.compact.down")
-                    .font(.system(size: 15, weight: .medium))
-                    .frame(width: 44, height: 34)
-                    .background(SwiftUI.Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 7))
-            }
-            .foregroundStyle(.primary)
-            .padding(.trailing, 8)
-            .accessibilityLabel(Text("Hide keyboard"))
-        }
-        .padding(.vertical, 5)
+        keys
+            .padding(.vertical, 5)
         .background(SwiftUI.Color(uiColor: .systemBackground).opacity(0.001))
     }
 
@@ -263,7 +251,6 @@ private struct InputBar: View {
     let hostname: String?
     @EnvironmentObject private var quickCommands: QuickCommandStore
     @EnvironmentObject private var model: AppModel
-    @StateObject private var speech = SpeechInput()
     @State private var choosingPhotos = false
     @State private var photoItems: [PhotosPickerItem] = []
     @State private var choosingFiles = false
@@ -272,8 +259,6 @@ private struct InputBar: View {
     @State private var sending = 0
     @State private var sendError: String?
     @State private var text = ""
-    /// What was typed before the current dictation take.
-    @State private var beforeSpeech = ""
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -284,7 +269,7 @@ private struct InputBar: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let error = sendError ?? speech.error {
+            if let error = sendError {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(Theme.linkDown)
@@ -294,7 +279,7 @@ private struct InputBar: View {
                 attachMenu
 
                 TextField(
-                    speech.listening ? String(localized: "Listening…") : String(localized: "Type or hold the mic to talk"),
+                    String(localized: "Type here"),
                     text: $text,
                     axis: .vertical
                 )
@@ -308,13 +293,13 @@ private struct InputBar: View {
                 .background(SwiftUI.Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 18))
                 .onChange(of: text) { _, value in
                     // Return on the keyboard sends (a vertical field would insert a newline).
-                    if value.hasSuffix("\n") && !speech.listening {
+                    if value.hasSuffix("\n") {
                         text = String(value.dropLast())
                         send()
                     }
                 }
 
-                micButton
+                hideKeyboardButton
 
                 Button(action: send) {
                     Image(systemName: text.isEmpty ? "return" : "arrow.up")
@@ -329,9 +314,6 @@ private struct InputBar: View {
         .padding(.top, 6)
         .padding(.bottom, 6)
         .background(SwiftUI.Color(uiColor: .systemBackground).opacity(0.001))
-        .onChange(of: speech.transcript) { _, heard in
-            text = beforeSpeech + heard
-        }
         .photosPicker(
             isPresented: $choosingPhotos,
             selection: $photoItems,
@@ -374,39 +356,18 @@ private struct InputBar: View {
             }
             .ignoresSafeArea()
         }
-        #if DEBUG
-        .task {
-            if let path = TestHooks.environment["FERRY_TEST_SPEECH_FILE"] {
-                try? await Task.sleep(for: .seconds(2))
-                beforeSpeech = text
-                speech.transcribe(file: URL(fileURLWithPath: path))
-            }
-        }
-        #endif
     }
 
-    private var micButton: some View {
-        Image(systemName: speech.listening ? "waveform" : "mic.fill")
-            .font(.body.weight(.semibold))
-            .symbolEffect(.variableColor.iterative, isActive: speech.listening)
-            .frame(width: 38, height: 38)
-            .background(
-                speech.listening ? Theme.linkDown : SwiftUI.Color(uiColor: .tertiarySystemFill),
-                in: Circle()
-            )
-            .foregroundStyle(.primary)
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        if !speech.listening {
-                            beforeSpeech = text.isEmpty || text.hasSuffix(" ") ? text : text + " "
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            speech.start()
-                        }
-                    }
-                    .onEnded { _ in speech.stop() }
-            )
-            .accessibilityLabel(Text("Hold to talk"))
+    /// Puts the keyboard away; next to the field, where the thumb is.
+    private var hideKeyboardButton: some View {
+        Button(action: hideKeyboard) {
+            Image(systemName: "keyboard.chevron.compact.down")
+                .font(.body.weight(.semibold))
+                .frame(width: 38, height: 38)
+                .background(SwiftUI.Color(uiColor: .tertiarySystemFill), in: Circle())
+        }
+        .foregroundStyle(.primary)
+        .accessibilityLabel(Text("Hide keyboard"))
     }
 
     private var attachMenu: some View {
@@ -478,6 +439,5 @@ private struct InputBar: View {
         let expanded = quickCommands.expand(text, target: target, hostname: hostname)
         controller.sendText(expanded ?? text, submit: true)
         text = ""
-        beforeSpeech = ""
     }
 }

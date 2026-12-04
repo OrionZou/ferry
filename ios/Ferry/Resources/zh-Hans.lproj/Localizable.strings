@@ -156,3 +156,4 @@
 "Ferry on %@ asks you to allow it, once." = "%@ 上的 Ferry 会请你允许一次。";
 "Log in once with the password of %@; this iPhone's key is then added for it." = "用 %@ 的密码登录一次，之后就用这台 iPhone 的密钥登录。";
 "Enter password" = "输入密码";
+"Type here" = "输入…";
