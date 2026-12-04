@@ -1,10 +1,13 @@
 use thiserror::Error;
+pub use warp_server_client::auth::oauth_callback::{
+    OAuthCallback, OAuthCallbackListener, OAuthWaitError,
+};
 #[cfg(test)]
 pub use warp_server_client::auth::MockAuthClient;
 pub use warp_server_client::auth::{
-    AccountAuthError, AccountLogin, AccountUpdate, AuthClient, EmailCodeKind, FetchUserResult,
-    SignUpOutcome, SyncedUserSettings, UserAuthenticationError, MAX_DISPLAY_NAME_LENGTH,
-    MIN_PASSWORD_LENGTH,
+    new_oauth_pkce_pair, oauth_authorize_url, AccountAuthError, AccountLogin, AccountUpdate,
+    AuthClient, EmailCodeKind, FetchUserResult, OAuthProvider, SignUpOutcome, SyncedUserSettings,
+    UserAuthenticationError, MAX_DISPLAY_NAME_LENGTH, MIN_PASSWORD_LENGTH,
 };
 
 #[derive(Error, Debug)]

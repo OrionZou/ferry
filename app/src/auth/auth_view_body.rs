@@ -6,11 +6,12 @@ use warp_editor::editor::NavigationKey;
 use warpui::accessibility::{AccessibilityContent, WarpA11yRole};
 use warpui::color::ColorU;
 use warpui::elements::{
-    Border, Container, CornerRadius, CrossAxisAlignment, Dismiss, Fill, Flex, MainAxisAlignment,
-    MainAxisSize, MouseStateHandle, ParentElement, Radius, Stack,
+    Align, Border, Container, CornerRadius, CrossAxisAlignment, Dismiss, Fill, Flex,
+    MainAxisAlignment, MainAxisSize, MouseStateHandle, ParentElement, Radius, Stack,
 };
 use warpui::fonts::Weight;
 use warpui::keymap::FixedBinding;
+use warpui::ui_components::button::ButtonVariant;
 use warpui::ui_components::components::{Coords, UiComponent, UiComponentStyles};
 use warpui::{
     AppContext, Element, Entity, FocusContext, SingletonEntity, TypedActionView, UpdateModel, View,
@@ -33,6 +34,7 @@ use crate::editor::{
 };
 use crate::modal::MODAL_CORNER_RADIUS;
 use crate::network::NetworkStatus;
+use crate::server::server_api::auth::OAuthProvider;
 use crate::server::telemetry::{LoginEventSource, TelemetryEvent};
 use crate::settings::PrivacySettings;
 use crate::themes::theme::Fill as ThemeFill;
@@ -81,6 +83,9 @@ struct MouseStateHandles {
     resend_code_mouse_state_handle: MouseStateHandle,
     enter_reset_code_mouse_state_handle: MouseStateHandle,
     back_to_sign_in_mouse_state_handle: MouseStateHandle,
+    google_sign_in_mouse_state_handle: MouseStateHandle,
+    github_sign_in_mouse_state_handle: MouseStateHandle,
+    cancel_browser_sign_in_mouse_state_handle: MouseStateHandle,
     learn_more_mouse_state_handle: MouseStateHandle,
     privacy_settings_mouse_state_handle: MouseStateHandle,
     close_button_mouse_state_handle: MouseStateHandle,
@@ -108,6 +113,9 @@ pub struct AuthViewBody {
     password_form_status: PasswordFormStatus,
     /// The email address that the steps which ask for an emailed code are about.
     code_email: String,
+    /// The provider the user is signing in with in the browser, while the app waits for the
+    /// browser to come back.
+    browser_sign_in: Option<OAuthProvider>,
 }
 
 /// What the account form is for.
@@ -226,6 +234,9 @@ pub enum AuthViewBodyAction {
     EnterResetCode,
     ResendCode,
     BackToSignIn,
+    /// Signs in with Google or GitHub in the browser.
+    SignInWithBrowser(OAuthProvider),
+    CancelBrowserSignIn,
     ShowOverlay(AuthViewOverlay),
     HideOverlay,
     ToggleTelemetry,
@@ -264,6 +275,7 @@ impl AuthViewBody {
             password_form_mode: PasswordFormMode::SignUp,
             password_form_status: PasswordFormStatus::Idle,
             code_email: String::new(),
+            browser_sign_in: None,
         }
     }
 
@@ -507,11 +519,42 @@ impl AuthViewBody {
         ctx.notify();
     }
 
+    /// Opens the provider's sign-in page in the browser and waits for it to come back.
+    fn start_browser_sign_in(&mut self, provider: OAuthProvider, ctx: &mut ViewContext<Self>) {
+        if matches!(self.password_form_status, PasswordFormStatus::Submitting) {
+            return;
+        }
+        self.browser_sign_in = Some(provider);
+        self.password_form_status = PasswordFormStatus::Idle;
+        AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| {
+            auth_manager.sign_in_with_browser(provider, ctx);
+        });
+        ctx.notify();
+    }
+
+    fn cancel_browser_sign_in(&mut self, ctx: &mut ViewContext<Self>) {
+        if self.browser_sign_in.take().is_some() {
+            AuthManager::handle(ctx).update(ctx, |auth_manager, _| {
+                auth_manager.cancel_browser_sign_in();
+            });
+            ctx.notify();
+        }
+    }
+
     fn handle_auth_manager_event(&mut self, event: &AuthManagerEvent, ctx: &mut ViewContext<Self>) {
         if let AuthManagerEvent::AuthComplete = event {
             self.clear_password_form(ctx);
             ctx.notify();
             return;
+        }
+        // Signing in in the browser fails the same way as with a password.
+        if self.browser_sign_in.is_some() {
+            if let AuthManagerEvent::PasswordAuthFailed { message } = event {
+                self.browser_sign_in = None;
+                self.password_form_status = PasswordFormStatus::Failed(message.clone());
+                ctx.notify();
+                return;
+            }
         }
         // There is one of these forms per place the user can sign in from. Only the one
         // that made the request reacts to its outcome.
@@ -573,6 +616,7 @@ impl AuthViewBody {
 
     fn clear_password_form(&mut self, ctx: &mut ViewContext<Self>) {
         self.password_form_status = PasswordFormStatus::Idle;
+        self.browser_sign_in = None;
         self.code_email.clear();
         self.set_password_form_editable(true, ctx);
         for input in self.all_inputs() {
@@ -583,6 +627,7 @@ impl AuthViewBody {
     }
 
     pub fn reset_login_screen(&mut self, ctx: &mut ViewContext<Self>) {
+        self.cancel_browser_sign_in(ctx);
         if self.password_form_mode == PasswordFormMode::ResetPassword {
             AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| {
                 auth_manager.cancel_password_reset(ctx);
@@ -1023,6 +1068,105 @@ impl AuthViewBody {
             .finish()
     }
 
+    /// The buttons for signing in with Google or GitHub, and while the browser is open, what
+    /// the user is waiting for and a way to stop waiting.
+    fn render_browser_sign_in(
+        &self,
+        appearance: &Appearance,
+        ui_builder: &UiBuilder,
+    ) -> Vec<Box<dyn Element>> {
+        let theme = appearance.theme();
+        let mut contents = vec![Container::new(
+            Align::new(
+                ui_builder
+                    .span(i18n::tr("or").to_owned())
+                    .with_style(UiComponentStyles {
+                        font_color: Some(theme.disabled_ui_text_color().into()),
+                        ..Default::default()
+                    })
+                    .build()
+                    .finish(),
+            )
+            .finish(),
+        )
+        .with_margin_top(12.)
+        .with_margin_bottom(12.)
+        .finish()];
+
+        let handles = &self.mouse_state_handles;
+        for (provider, mouse_state) in [
+            (
+                OAuthProvider::Google,
+                &handles.google_sign_in_mouse_state_handle,
+            ),
+            (
+                OAuthProvider::GitHub,
+                &handles.github_sign_in_mouse_state_handle,
+            ),
+        ] {
+            let label = i18n::tr!(
+                "Continue with {provider}",
+                provider = provider.display_name()
+            );
+            contents.push(
+                Container::new(
+                    ui_builder
+                        .button(ButtonVariant::Outlined, mouse_state.clone())
+                        .with_centered_text_label(label)
+                        .with_style(UiComponentStyles {
+                            font_size: Some(14.),
+                            font_family_id: Some(appearance.ui_font_family()),
+                            border_radius: Some(CornerRadius::with_all(Radius::Pixels(4.))),
+                            height: Some(40.),
+                            ..Default::default()
+                        })
+                        .build()
+                        .on_click(move |ctx, _, _| {
+                            ctx.dispatch_typed_action(AuthViewBodyAction::SignInWithBrowser(
+                                provider,
+                            ));
+                        })
+                        .finish(),
+                )
+                .with_margin_bottom(8.)
+                .finish(),
+            );
+        }
+
+        if let Some(provider) = self.browser_sign_in {
+            let waiting = i18n::tr!(
+                "Finish signing in with {provider} in your browser.",
+                provider = provider.display_name()
+            );
+            contents.push(
+                Flex::row()
+                    .with_child(ui_builder.span(waiting).build().finish())
+                    .with_child(
+                        Container::new(
+                            ui_builder
+                                .link(
+                                    i18n::tr("Cancel").to_owned(),
+                                    None,
+                                    Some(Box::new(|ctx| {
+                                        ctx.dispatch_typed_action(
+                                            AuthViewBodyAction::CancelBrowserSignIn,
+                                        )
+                                    })),
+                                    handles.cancel_browser_sign_in_mouse_state_handle.clone(),
+                                )
+                                .soft_wrap(false)
+                                .build()
+                                .finish(),
+                        )
+                        .with_margin_left(8.)
+                        .finish(),
+                    )
+                    .finish(),
+            );
+        }
+        contents
+    }
+
     fn render_password_form_content(
         &self,
         appearance: &Appearance,
@@ -1170,6 +1314,10 @@ impl AuthViewBody {
                 })
                 .finish(),
         );
+
+        if matches!(mode, PasswordFormMode::SignIn | PasswordFormMode::SignUp) {
+            contents.extend(self.render_browser_sign_in(appearance, ui_builder));
+        }
 
         let link =
             |label: &'static str, action: AuthViewBodyAction, mouse_state: &MouseStateHandle| {
@@ -1340,6 +1488,12 @@ impl TypedActionView for AuthViewBody {
             }
             AuthViewBodyAction::BackToSignIn => {
                 self.show_password_form(PasswordFormMode::SignIn, ctx);
+            }
+            AuthViewBodyAction::SignInWithBrowser(provider) => {
+                self.start_browser_sign_in(*provider, ctx);
+            }
+            AuthViewBodyAction::CancelBrowserSignIn => {
+                self.cancel_browser_sign_in(ctx);
             }
             AuthViewBodyAction::ShowOverlay(overlay) => {
                 if let AuthViewOverlay::PrivacySettings = overlay {

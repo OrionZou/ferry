@@ -2163,5 +2163,13 @@
   "last connected {when}": "最后连接：{when}",
   "click to open it in the remote hosts panel": "点击在远程主机面板中打开",
   "connected with Ferry": "用 Ferry 连接过",
-  "connected with ferry-remote": "用 ferry-remote 命令行连接过"
+  "connected with ferry-remote": "用 ferry-remote 命令行连接过",
+  "Could not start signing in in the browser.": "无法在浏览器中开始登录。",
+  "Signing in in the browser took too long. Please try again.": "浏览器登录等待超时，请重试。",
+  "Signing in was cancelled in the browser.": "已在浏览器中取消登录。",
+  "Verify your email address with the provider, then try again.": "请先在该平台验证你的邮箱地址，然后重试。",
+  "Signing in in the browser failed: {message}": "浏览器登录失败：{message}",
+  "or": "或",
+  "Continue with {provider}": "使用 {provider} 登录",
+  "Finish signing in with {provider} in your browser.": "请在浏览器中完成 {provider} 登录。"
 }
