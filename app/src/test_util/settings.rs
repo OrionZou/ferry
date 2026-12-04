@@ -63,6 +63,7 @@ pub fn initialize_settings_for_tests_with_mode(
 
     AccessibilitySettings::register(app);
     AliasExpansionSettings::register(app);
+    crate::settings::RemoteSessionSettings::register(app);
     AppEditorSettings::register(app);
     BlockVisibilitySettings::register(app);
     BlockListSettings::register(app);

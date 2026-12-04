@@ -119,6 +119,26 @@ pub enum RemoteHostsPanelEvent {
 }
 
 impl RemoteHostsPanel {
+    /// Unfolds the host `key`, ready to connect to it.
+    pub fn reveal(&mut self, key: HostKey, ctx: &mut ViewContext<Self>) {
+        let is_online = self
+            .model
+            .as_ref(ctx)
+            .status(&key)
+            .is_some_and(HostStatus::is_online);
+        self.expanded = Some(key);
+        self.session_error = None;
+        self.session_editor.update(ctx, |editor, ctx| {
+            editor.clear_buffer_and_reset_undo_stack(ctx);
+        });
+        if is_online {
+            ctx.focus(&self.session_editor);
+        }
+        self.model
+            .update(ctx, |model, ctx| model.refresh_if_stale(ctx));
+        ctx.notify();
+    }
+
     pub fn new(ctx: &mut ViewContext<Self>) -> Self {
         let model = RemoteHosts::handle(ctx);
         ctx.subscribe_to_model(&model, |me, _, _, ctx| {
@@ -698,24 +718,10 @@ impl TypedActionView for RemoteHostsPanel {
             RemoteHostsPanelAction::ToggleHost(key) => {
                 if self.expanded.as_ref() == Some(key) {
                     self.expanded = None;
+                    ctx.notify();
                 } else {
-                    self.expanded = Some(key.clone());
-                    self.session_error = None;
-                    self.session_editor.update(ctx, |editor, ctx| {
-                        editor.clear_buffer_and_reset_undo_stack(ctx);
-                    });
-                    let is_online = self
-                        .model
-                        .as_ref(ctx)
-                        .status(key)
-                        .is_some_and(HostStatus::is_online);
-                    if is_online {
-                        ctx.focus(&self.session_editor);
-                    }
-                    self.model
-                        .update(ctx, |model, ctx| model.refresh_if_stale(ctx));
+                    self.reveal(key.clone(), ctx);
                 }
-                ctx.notify();
             }
             RemoteHostsPanelAction::Connect => self.connect_with_typed_name(ctx),
             RemoteHostsPanelAction::AttachSession { key, session } => {

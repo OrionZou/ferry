@@ -16161,6 +16161,14 @@ impl TypedActionView for Workspace {
                 self.open_vertical_tabs_panel_if_enabled(ctx);
                 self.set_vertical_tabs_panel_mode(VerticalTabsPanelMode::RemoteHosts, ctx);
             }
+            ShowRemoteHost(key) => {
+                self.open_vertical_tabs_panel_if_enabled(ctx);
+                self.set_vertical_tabs_panel_mode(VerticalTabsPanelMode::RemoteHosts, ctx);
+                if let Some(key) = crate::remote_hosts::HostKey::parse(key) {
+                    let panel = self.remote_hosts_panel(ctx);
+                    panel.update(ctx, |panel, ctx| panel.reveal(key, ctx));
+                }
+            }
             ToggleVerticalTabsSettingsPopup => {
                 if FeatureFlag::VerticalTabs.is_enabled()
                     && *TabSettings::as_ref(ctx).use_vertical_tabs

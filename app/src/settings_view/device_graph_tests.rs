@@ -20,6 +20,7 @@ fn device(id: &str, name: &str, minutes_ago: i64) -> DeviceRow {
 fn link(from: &str, target: Option<&str>, name: &str, hostname: &str) -> LinkRow {
     LinkRow {
         from_device: from.into(),
+        target_key: format!("host:{name}"),
         target_device: target.map(str::to_owned),
         name: name.into(),
         hostname: hostname.into(),
@@ -135,6 +136,7 @@ fn visitor(device: &str, machine: &str, host: &str, days_ago: i64) -> VisitorRow
         username: "me".into(),
         app: "cli".into(),
         last_seen: now() - Duration::days(days_ago),
+        attaches: 2,
     }
 }
 
@@ -210,4 +212,51 @@ fn hosts_are_account_devices_by_machine() {
             works: true
         }]
     );
+}
+
+#[test]
+fn devices_gone_for_a_month_are_left_out_unless_linked() {
+    let devices = [
+        device("a", "wp", 1),
+        device("old", "wp", 60 * 24 * 40),
+        device("linked", "nas", 60 * 24 * 40),
+    ];
+    let links = [link("a", Some("linked"), "nas", "nas")];
+    let graph = Graph::build(&devices, &links, &[], "a", now());
+    let titles: Vec<&str> = graph.nodes.iter().map(|node| node.title.as_str()).collect();
+    assert_eq!(titles, ["wp", "nas"]);
+}
+
+#[test]
+fn nodes_know_their_panel_entry_and_activity() {
+    let devices = [device("a", "wp", 1), device("b", "mac", 5)];
+    let links = [
+        link("a", None, "spark", "dgx-spark"),
+        link("b", None, "gpu", "gpu-box"),
+    ];
+    let visitors = [visitor("a", "m-ci", "ci", 1), visitor("b", "m-ci", "ci", 3)];
+    let graph = Graph::build(&devices, &links, &visitors, "a", now());
+    // This installation is not in its own panel; the other device is.
+    assert_eq!(graph.nodes[0].panel_key, None);
+    assert_eq!(graph.nodes[1].panel_key.as_deref(), Some("device:b"));
+    // Hosts this installation reaches open in its panel; hosts only others reach do not.
+    let spark = graph
+        .nodes
+        .iter()
+        .find(|node| node.title == "spark")
+        .unwrap();
+    assert_eq!(spark.panel_key.as_deref(), Some("host:spark"));
+    assert_eq!(spark.last_activity, Some(now()));
+    let gpu = graph.nodes.iter().find(|node| node.title == "gpu").unwrap();
+    assert_eq!(gpu.panel_key, None);
+    // A visitor seen by two devices is one node with both visits.
+    let ci = graph.nodes.iter().find(|node| node.title == "ci").unwrap();
+    assert_eq!(
+        ci.detail,
+        NodeDetail::Visitor {
+            attaches: 4,
+            ferry: false
+        }
+    );
+    assert_eq!(ci.last_activity, Some(now() - Duration::days(1)));
 }

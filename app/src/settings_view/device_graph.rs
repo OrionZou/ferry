@@ -56,12 +56,16 @@ pub struct VisitorRow {
     #[serde(default)]
     pub app: String,
     pub last_seen: DateTime<Utc>,
+    #[serde(default)]
+    pub attaches: u64,
 }
 
 /// A row of the `device_links` table.
 #[derive(Clone, Debug, Deserialize)]
 pub struct LinkRow {
     pub from_device: String,
+    #[serde(default)]
+    pub target_key: String,
     #[serde(default)]
     pub target_device: Option<String>,
     #[serde(default)]
@@ -104,6 +108,26 @@ pub struct Node {
     pub online: bool,
     /// This installation.
     pub is_this_device: bool,
+    /// The host in this installation's remote hosts panel (`device:<id>` or `host:<alias>`),
+    /// when it lists it.
+    pub panel_key: Option<String>,
+    /// When it was last heard of: an account device's last report, a host's last successful
+    /// check, a visitor's last connection.
+    pub last_activity: Option<DateTime<Utc>>,
+    /// Where it is: a host's address; for a visitor, how many times it connected and whether
+    /// with Ferry.
+    pub detail: NodeDetail,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum NodeDetail {
+    #[default]
+    None,
+    Address(String),
+    Visitor {
+        attaches: u64,
+        ferry: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -130,7 +154,34 @@ impl Graph {
     ) -> Self {
         let mut graph = Graph::default();
         let mut device_index = HashMap::new();
-        let mut devices: Vec<&DeviceRow> = devices.iter().collect();
+        let recent = |time: Option<DateTime<Utc>>| {
+            time.is_some_and(|time| now - time < Duration::days(WORKED_WITHIN_DAYS))
+        };
+        // Devices gone for a month and in no recent link are left out: installations that were
+        // removed, or whose data was reset, leave their rows behind.
+        let mut active: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for link in links {
+            if link.reachable || recent(link.last_ok) {
+                active.insert(&link.from_device);
+                if let Some(target) = &link.target_device {
+                    active.insert(target);
+                }
+            }
+        }
+        for visitor in visitors {
+            if recent(Some(visitor.last_seen)) {
+                active.insert(&visitor.device);
+                active.insert(&visitor.visitor_device_id);
+            }
+        }
+        let mut devices: Vec<&DeviceRow> = devices
+            .iter()
+            .filter(|device| {
+                device.id == this_device
+                    || recent(device.last_seen)
+                    || active.contains(device.id.as_str())
+            })
+            .collect();
         devices.sort_by_key(|device| (device.id != this_device, device.name.to_lowercase()));
         for device in &devices {
             let online = device.id == this_device
@@ -148,6 +199,9 @@ impl Graph {
                     .join(" · "),
                 online,
                 is_this_device: device.id == this_device,
+                panel_key: (device.id != this_device).then(|| format!("device:{}", device.id)),
+                last_activity: device.last_seen,
+                detail: NodeDetail::None,
             });
         }
 
@@ -197,6 +251,13 @@ impl Graph {
                                 .join(" · "),
                             online: false,
                             is_this_device: false,
+                            panel_key: None,
+                            last_activity: None,
+                            detail: if link.address.is_empty() {
+                                NodeDetail::None
+                            } else {
+                                NodeDetail::Address(link.address.clone())
+                            },
                         });
                         graph.nodes.len() - 1
                     })
@@ -205,8 +266,16 @@ impl Graph {
             if from == to {
                 continue;
             }
-            if graph.nodes[to].group == Group::Right && link.reachable {
-                graph.nodes[to].online = true;
+            if graph.nodes[to].group == Group::Right {
+                let node = &mut graph.nodes[to];
+                node.online |= link.reachable;
+                if link.last_ok > node.last_activity {
+                    node.last_activity = link.last_ok;
+                }
+                // This installation opens the host from its own panel.
+                if link.from_device == this_device && !link.target_key.is_empty() {
+                    node.panel_key = Some(link.target_key.clone());
+                }
             }
             let entry = edges.entry((from, to)).or_insert(false);
             *entry |= works;
@@ -245,7 +314,7 @@ impl Graph {
                             },
                             visitor.username
                         );
-                        *visitor_index.entry(key).or_insert_with(|| {
+                        visitor_index.entry(key.clone()).or_insert_with(|| {
                             graph.nodes.push(Node {
                                 group: Group::Left,
                                 title: visitor.hostname.clone(),
@@ -263,9 +332,21 @@ impl Graph {
                                 .join(" · "),
                                 online: works,
                                 is_this_device: false,
+                                panel_key: None,
+                                last_activity: Some(visitor.last_seen),
+                                detail: NodeDetail::Visitor {
+                                    attaches: 0,
+                                    ferry: visitor.app == "ferry",
+                                },
                             });
                             graph.nodes.len() - 1
-                        })
+                        });
+                        if let NodeDetail::Visitor { attaches, .. } =
+                            &mut graph.nodes[visitor_index[&key]].detail
+                        {
+                            *attaches += visitor.attaches;
+                        }
+                        visitor_index[&key]
                     }
                 },
             };

@@ -52,6 +52,18 @@ pub enum HostKey {
     Device(String),
 }
 
+impl HostKey {
+    /// `device:<id>` or `host:<alias>`, as the account's device links name hosts.
+    pub fn parse(text: &str) -> Option<Self> {
+        if let Some(id) = text.strip_prefix("device:") {
+            Some(Self::Device(id.to_owned()))
+        } else {
+            text.strip_prefix("host:")
+                .map(|alias| Self::Alias(alias.to_owned()))
+        }
+    }
+}
+
 /// Where a host in the list comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostSource {

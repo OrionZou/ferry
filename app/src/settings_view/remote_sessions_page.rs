@@ -9,12 +9,13 @@ use settings::{Setting as _, ToggleableSetting as _};
 use warpui::assets::asset_cache::{AssetCache, AssetSource};
 use warpui::elements::{
     Border, CacheOption, ChildAnchor, ConstrainedBox, Container, CornerRadius, CrossAxisAlignment,
-    Empty, Flex, Image, MouseStateHandle, OffsetPositioning, ParentAnchor, ParentElement,
-    ParentOffsetBounds, Radius, Shrinkable, Stack, Text,
+    Empty, Flex, Hoverable, Image, MouseStateHandle, OffsetPositioning, ParentAnchor,
+    ParentElement, ParentOffsetBounds, Radius, Shrinkable, Stack, Text,
 };
 use warpui::fonts::{Properties, Weight};
 use warpui::image_cache::ImageType;
 use warpui::keymap::ContextPredicate;
+use warpui::platform::Cursor;
 use warpui::ui_components::button::ButtonVariant;
 use warpui::ui_components::components::{UiComponent, UiComponentStyles};
 use warpui::ui_components::switch::SwitchStateHandle;
@@ -24,8 +25,8 @@ use warpui::{
 };
 
 use super::device_graph::{
-    edges_svg, DeviceRow, Graph, Group, Layout, LinkRow, Node, VisitorRow, GROUP_TITLE_HEIGHT,
-    NODE_HEIGHT, NODE_WIDTH,
+    edges_svg, DeviceRow, Graph, Group, Layout, LinkRow, Node, NodeDetail, VisitorRow,
+    GROUP_TITLE_HEIGHT, NODE_HEIGHT, NODE_WIDTH,
 };
 use super::settings_page::{
     render_body_item, render_dropdown_item, render_page_title, Category, LocalOnlyIconState,
@@ -39,6 +40,7 @@ use crate::settings::{RemoteSessionSettings, RemoteTransport, REATTACH_WAIT_CHOI
 use crate::terminal::shared_session::relay::relay_access;
 use crate::ui_components::blended_colors;
 use crate::view_components::{Dropdown, DropdownItem};
+use crate::workspace::WorkspaceAction;
 
 const CONTENT_FONT_SIZE: f32 = 12.;
 const ITEM_SPACING: f32 = 16.;
@@ -102,6 +104,10 @@ pub enum RemoteSessionsPageAction {
     SetReattachWait(u32),
     Refresh,
     RestartDaemon,
+    /// Ends a session running on this computer.
+    KillSession(String),
+    /// Shows a node's details under the graph.
+    SelectGraphNode(usize),
 }
 
 /// The command palette's enable/disable entries for this page's toggles.
@@ -146,6 +152,8 @@ pub struct RemoteSessionsPageView {
     reattach_wait_dropdown: ViewHandle<Dropdown<RemoteSessionsPageAction>>,
     /// The account's devices and what they reach, once read.
     graph: GraphState,
+    /// One per running session of [`Self::status`], for its end button.
+    session_kill_buttons: Vec<MouseStateHandle>,
 }
 
 enum GraphState {
@@ -157,6 +165,9 @@ enum GraphState {
         layout: Layout,
         /// The arrows, as an SVG in the asset cache.
         edges_image: AssetSource,
+        /// One per node, made with the graph.
+        node_mouse_states: Vec<MouseStateHandle>,
+        selected: Option<usize>,
     },
 }
 
@@ -252,6 +263,7 @@ impl RemoteSessionsPageView {
             transport_dropdown,
             reattach_wait_dropdown,
             graph: GraphState::Loading,
+            session_kill_buttons: Vec::new(),
         };
         page.refresh_daemon_dropdowns(ctx);
         page.refresh(ctx);
@@ -321,10 +333,15 @@ impl RemoteSessionsPageView {
             self.graph = GraphState::SignedOut;
             return;
         };
+        // Without the remote hosts model (in tests), no node counts as this computer.
         #[cfg(not(target_family = "wasm"))]
-        let this_device = crate::remote_hosts::RemoteHosts::as_ref(ctx)
-            .device_id()
-            .to_owned();
+        let this_device = if ctx.has_singleton_model::<crate::remote_hosts::RemoteHosts>() {
+            crate::remote_hosts::RemoteHosts::as_ref(ctx)
+                .device_id()
+                .to_owned()
+        } else {
+            String::new()
+        };
         #[cfg(target_family = "wasm")]
         let this_device = String::new();
         ctx.spawn(
@@ -382,10 +399,13 @@ impl RemoteSessionsPageView {
         AssetCache::handle(ctx).update(ctx, |cache, ctx| {
             cache.insert_raw_asset_bytes::<ImageType>(id.clone(), svg.as_bytes(), ctx);
         });
+        let node_mouse_states = graph.nodes.iter().map(|_| Default::default()).collect();
         self.graph = GraphState::Ready {
             graph,
             layout,
             edges_image: AssetSource::Raw { id },
+            node_mouse_states,
+            selected: None,
         };
         ctx.notify();
     }
@@ -404,6 +424,12 @@ impl RemoteSessionsPageView {
                 serde_json::from_str::<HostStatus>(&output).map_err(|error| error.to_string())
             }) {
                 Ok(status) => {
+                    me.session_kill_buttons = status
+                        .sessions
+                        .iter()
+                        .filter(|session| !session.exited)
+                        .map(|_| Default::default())
+                        .collect();
                     me.status = Some(status);
                     me.status_error = None;
                 }
@@ -628,6 +654,23 @@ impl TypedActionView for RemoteSessionsPageView {
             }
             Refresh => self.refresh(ctx),
             RestartDaemon => self.restart_daemon(ctx),
+            KillSession(name) => {
+                ctx.spawn(
+                    run_worker(vec!["kill".to_owned(), name.clone()]),
+                    |me, result, ctx| {
+                        if let Err(error) = result {
+                            me.status_error = Some(error);
+                        }
+                        me.refresh(ctx);
+                    },
+                );
+            }
+            SelectGraphNode(index) => {
+                if let GraphState::Ready { selected, .. } = &mut self.graph {
+                    *selected = Some(*index);
+                    ctx.notify();
+                }
+            }
         }
     }
 }
@@ -949,7 +992,7 @@ impl SettingsWidget for SessionsWidget {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|time| time.as_secs())
             .unwrap_or_default();
-        for session in running {
+        for (session, button) in running.into_iter().zip(&view.session_kill_buttons) {
             let state = match (session.attached_clients, session.reclaim_at_unix) {
                 (0, Some(at)) => i18n::tr!(
                     "no device attached; ends in {time}",
@@ -958,10 +1001,30 @@ impl SettingsWidget for SessionsWidget {
                 (0, None) => i18n::tr("no device attached").to_owned(),
                 (count, _) => i18n::tr!("{count} devices attached", count = count),
             };
-            column.add_child(paragraph(
-                format!("  {} · {state}", session.name),
-                appearance,
-            ));
+            let name = session.name.clone();
+            column.add_child(
+                Flex::row()
+                    .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                    .with_spacing(8.)
+                    .with_child(paragraph(
+                        format!("  {} · {state}", session.name),
+                        appearance,
+                    ))
+                    .with_child(
+                        appearance
+                            .ui_builder()
+                            .button(ButtonVariant::Text, button.clone())
+                            .with_text_label(i18n::tr("End").to_owned())
+                            .build()
+                            .on_click(move |ctx, _, _| {
+                                ctx.dispatch_typed_action(RemoteSessionsPageAction::KillSession(
+                                    name.clone(),
+                                ))
+                            })
+                            .finish(),
+                    )
+                    .finish(),
+            );
         }
         spaced(column.finish())
     }
@@ -1107,7 +1170,7 @@ impl SettingsWidget for ReattachWidget {
 struct DeviceGraphWidget;
 
 impl DeviceGraphWidget {
-    fn render_node(node: &Node, appearance: &Appearance) -> Box<dyn Element> {
+    fn render_node(node: &Node, highlighted: bool, appearance: &Appearance) -> Box<dyn Element> {
         let theme = appearance.theme();
         let title = if node.is_this_device {
             i18n::tr!("{name} (this computer)", name = node.title)
@@ -1154,11 +1217,13 @@ impl DeviceGraphWidget {
                     .finish(),
             )
             .with_background(theme.surface_2())
-            .with_border(Border::all(1.).with_border_fill(if node.is_this_device {
-                theme.accent()
-            } else {
-                theme.outline()
-            }))
+            .with_border(
+                Border::all(1.).with_border_fill(if node.is_this_device || highlighted {
+                    theme.accent()
+                } else {
+                    theme.outline()
+                }),
+            )
             .with_corner_radius(CornerRadius::with_all(Radius::Pixels(8.)))
             .with_horizontal_padding(10.)
             .with_vertical_padding(7.)
@@ -1183,7 +1248,7 @@ impl SettingsWidget for DeviceGraphWidget {
         appearance: &Appearance,
         _app: &AppContext,
     ) -> Box<dyn Element> {
-        let (graph, layout, edges_image) = match &view.graph {
+        let (graph, layout, edges_image, node_mouse_states, selected) = match &view.graph {
             GraphState::SignedOut => {
                 return spaced(paragraph(
                     i18n::tr("Sign in to see your account's devices.").to_owned(),
@@ -1206,7 +1271,9 @@ impl SettingsWidget for DeviceGraphWidget {
                 graph,
                 layout,
                 edges_image,
-            } => (graph, layout, edges_image),
+                node_mouse_states,
+                selected,
+            } => (graph, layout, edges_image, node_mouse_states, *selected),
         };
         let theme = appearance.theme();
         let mut stack = Stack::new().with_child(
@@ -1263,8 +1330,38 @@ impl SettingsWidget for DeviceGraphWidget {
                 GROUP_TITLE_HEIGHT + 14.,
             );
         }
-        for (node, (x, y)) in graph.nodes.iter().zip(&layout.positions) {
-            place(&mut stack, Self::render_node(node, appearance), *x, *y);
+        let mut hovered = None;
+        for (index, ((node, (x, y)), mouse_state)) in graph
+            .nodes
+            .iter()
+            .zip(&layout.positions)
+            .zip(node_mouse_states)
+            .enumerate()
+        {
+            if mouse_state.lock().unwrap().is_hovered() {
+                hovered = Some(index);
+            }
+            let panel_key = node.panel_key.clone();
+            let node_element = Hoverable::new(mouse_state.clone(), {
+                let node = node.clone();
+                move |hover| {
+                    Self::render_node(
+                        &node,
+                        hover.is_hovered() || selected == Some(index),
+                        appearance,
+                    )
+                }
+            })
+            .on_click(move |ctx, _, _| {
+                ctx.dispatch_typed_action(RemoteSessionsPageAction::SelectGraphNode(index));
+                // Hosts this computer lists open in its remote hosts panel, ready to connect.
+                if let Some(key) = &panel_key {
+                    ctx.dispatch_typed_action(WorkspaceAction::ShowRemoteHost(key.clone()));
+                }
+            })
+            .with_cursor(Cursor::PointingHand)
+            .finish();
+            place(&mut stack, node_element, *x, *y);
         }
         let mut column = Flex::column().with_child(
             ConstrainedBox::new(stack.finish())
@@ -1272,6 +1369,16 @@ impl SettingsWidget for DeviceGraphWidget {
                 .with_height(layout.height)
                 .finish(),
         );
+        if let Some(node) = hovered
+            .or(selected)
+            .and_then(|index| graph.nodes.get(index))
+        {
+            column.add_child(
+                Container::new(paragraph(node_details(node), appearance))
+                    .with_margin_top(6.)
+                    .finish(),
+            );
+        }
         if !graph.has_links() {
             column.add_child(paragraph(
                 i18n::tr("No links yet: each device reports the hosts it reaches a few minutes after it checks them.")
@@ -1281,4 +1388,40 @@ impl SettingsWidget for DeviceGraphWidget {
         }
         spaced(column.finish())
     }
+}
+
+/// What the line under the graph says of a node.
+fn node_details(node: &Node) -> String {
+    let mut parts = vec![node.title.clone()];
+    match &node.detail {
+        NodeDetail::None => {}
+        NodeDetail::Address(address) => parts.push(address.clone()),
+        NodeDetail::Visitor { attaches, ferry } => {
+            parts.push(match (*attaches, *ferry) {
+                (0, true) => i18n::tr("connected with Ferry").to_owned(),
+                (0, false) => i18n::tr("connected with ferry-remote").to_owned(),
+                (count, true) => i18n::tr!("connected {count} times with Ferry", count = count),
+                (count, false) => {
+                    i18n::tr!("connected {count} times with ferry-remote", count = count)
+                }
+            });
+        }
+    }
+    if let Some(time) = node.last_activity {
+        let ago = (chrono::Utc::now() - time).num_seconds().max(0) as u64;
+        let when = if ago < 60 {
+            i18n::tr("just now").to_owned()
+        } else {
+            i18n::tr!("{time} ago", time = duration_text(ago))
+        };
+        parts.push(match node.group {
+            Group::Middle => i18n::tr!("last reported {when}", when = when),
+            Group::Right => i18n::tr!("last reachable {when}", when = when),
+            Group::Left => i18n::tr!("last connected {when}", when = when),
+        });
+    }
+    if node.panel_key.is_some() {
+        parts.push(i18n::tr("click to open it in the remote hosts panel").to_owned());
+    }
+    parts.join(" · ")
 }

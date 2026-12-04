@@ -2153,5 +2153,15 @@
   "Sign in to see your account's devices.": "登录后显示本账号的设备。",
   "Could not read the account's devices: {error}": "无法读取本账号的设备：{error}",
   "{name} (this computer)": "{name}（本机）",
-  "No outside device has connected to your devices yet.": "还没有外部设备连过本账号的设备。"
+  "No outside device has connected to your devices yet.": "还没有外部设备连过本账号的设备。",
+  "End": "结束",
+  "connected {count} times with Ferry": "用 Ferry 连接过 {count} 次",
+  "connected {count} times with ferry-remote": "用 ferry-remote 命令行连接过 {count} 次",
+  "{time} ago": "{time}前",
+  "last reported {when}": "最后上报：{when}",
+  "last reachable {when}": "最后连通：{when}",
+  "last connected {when}": "最后连接：{when}",
+  "click to open it in the remote hosts panel": "点击在远程主机面板中打开",
+  "connected with Ferry": "用 Ferry 连接过",
+  "connected with ferry-remote": "用 ferry-remote 命令行连接过"
 }

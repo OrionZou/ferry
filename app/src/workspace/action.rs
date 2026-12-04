@@ -334,6 +334,9 @@ pub enum WorkspaceAction {
     SetVerticalTabsPanelMode(VerticalTabsPanelMode),
     /// Opens the vertical tabs panel on the remote hosts list.
     ShowRemoteHosts,
+    /// Opens the remote hosts list with one host unfolded: `device:<id>` for one of the
+    /// account's devices, `host:<alias>` for a host of the SSH configuration.
+    ShowRemoteHost(String),
     /// Opens or closes the quick commands table.
     ToggleQuickCommands,
     SetVerticalTabsDisplayGranularity(VerticalTabsDisplayGranularity),
@@ -722,6 +725,7 @@ impl WorkspaceAction {
             | ToggleVerticalTabsSettingsPopup
             | SetVerticalTabsPanelMode(_)
             | ShowRemoteHosts
+            | ShowRemoteHost(_)
             | ToggleQuickCommands
             | SetVerticalTabsDisplayGranularity(_)
             | SetVerticalTabsTabItemMode(_)
