@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// A host added by hand.
 struct SavedHost: Codable, Identifiable, Hashable {
@@ -58,17 +59,26 @@ struct HostTarget: Identifiable, Hashable {
     var port: UInt16
     var user: String
     var source: Source
+    /// For a device, the addresses it reported, best first.
+    var reportedAddresses: [String] = []
 
-    init(device: Device) {
+    /// The addresses a device reported, Tailscale ones first (they work from anywhere), then
+    /// LAN and public ones; `settings` can pick one or another.
+    init(device: Device, settings: ConnectionSettings? = nil) {
         id = "device:\(device.id)"
         name = device.name
-        subtitle = [device.username, device.os].filter { !$0.isEmpty }.joined(separator: " · ")
-        addresses = device.addresses.map { address in
+        let reported = device.addresses.map { address in
             // An IPv6 address with a zone, such as fe80::1%en0, is of no use from here.
             address.split(separator: "%").first.map(String.init) ?? address
         }
-        port = UInt16(clamping: device.sshPort)
-        user = device.username
+        reportedAddresses = AddressKind.sorted(reported)
+        addresses = reportedAddresses
+        if let address = settings?.address?.trimmingCharacters(in: .whitespaces), !address.isEmpty {
+            addresses = [address] + addresses.filter { $0 != address }
+        }
+        port = settings?.port ?? UInt16(clamping: device.sshPort)
+        user = settings?.user.flatMap { $0.isEmpty ? nil : $0 } ?? device.username
+        subtitle = [user, device.os].filter { !$0.isEmpty }.joined(separator: " · ")
         source = .device
     }
 
@@ -154,6 +164,16 @@ struct HostStore {
         defaults.removeObject(forKey: "pairings")
     }
 
+    func connectionSettings(for targetID: String) -> ConnectionSettings? {
+        decode([String: ConnectionSettings].self, "connectionSettings")?[targetID]
+    }
+
+    func setConnectionSettings(_ settings: ConnectionSettings?, for targetID: String) {
+        var all = decode([String: ConnectionSettings].self, "connectionSettings") ?? [:]
+        all[targetID] = (settings?.isEmpty ?? true) ? nil : settings
+        encode(all, "connectionSettings")
+    }
+
     func lastAddress(for target: HostTarget) -> String? {
         (defaults.dictionary(forKey: "lastAddresses") as? [String: String])?[target.id]
     }
@@ -182,4 +202,60 @@ struct HostStore {
 struct Pairing: Codable, Hashable {
     var id: String
     var username: String
+}
+
+/// How a device is reached, when the user changed it from what the device reported.
+struct ConnectionSettings: Codable, Hashable {
+    /// The address to try first; nil tries the reported ones, Tailscale first.
+    var address: String?
+    var port: UInt16?
+    var user: String?
+
+    var isEmpty: Bool { address == nil && port == nil && (user ?? "").isEmpty }
+}
+
+/// The kind of network an address belongs to.
+enum AddressKind: Int, Comparable {
+    case tailscale, lan, other
+
+    static func < (left: Self, right: Self) -> Bool { left.rawValue < right.rawValue }
+
+    init(_ address: String) {
+        let lower = address.lowercased()
+        let octets = address.split(separator: ".").compactMap { Int($0) }
+        if octets.count == 4 {
+            let (a, b) = (octets[0], octets[1])
+            if a == 100 && (64..<128).contains(b) {
+                self = .tailscale
+            } else if a == 10 || (a == 172 && (16..<32).contains(b)) || (a == 192 && b == 168) {
+                self = .lan
+            } else {
+                self = .other
+            }
+        } else if lower.hasPrefix("fd7a:115c:") {
+            self = .tailscale
+        } else if lower.hasPrefix("fd") || lower.hasPrefix("fc") {
+            self = .lan
+        } else {
+            self = .other
+        }
+    }
+
+    /// Tailscale first, then LAN, then the rest, each kind in the order given.
+    static func sorted(_ addresses: [String]) -> [String] {
+        addresses.enumerated()
+            .sorted { left, right in
+                let (a, b) = (AddressKind(left.element), AddressKind(right.element))
+                return a == b ? left.offset < right.offset : a < b
+            }
+            .map(\.element)
+    }
+
+    var label: LocalizedStringKey {
+        switch self {
+        case .tailscale: return "Tailscale"
+        case .lan: return "LAN"
+        case .other: return "Public"
+        }
+    }
 }

@@ -10,6 +10,7 @@ struct HomeView: View {
     @State private var opened: OpenedTerminal?
     @State private var openingRecent: String?
     @State private var recentError: String?
+    @State private var editingConnection: HostTarget?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -45,6 +46,10 @@ struct HomeView: View {
                 }
             }
             .sheet(isPresented: $showingAdd) { AddHostView() }
+            .sheet(item: $editingConnection) { target in
+                ConnectionSettingsView(target: target) {}
+                    .environmentObject(model)
+            }
             .sheet(isPresented: $showingSettings) {
                 SettingsView()
                     .environmentObject(model)
@@ -134,6 +139,13 @@ struct HomeView: View {
                             )
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button {
+                                editingConnection = target
+                            } label: {
+                                Label("Connection settings", systemImage: "slider.horizontal.3")
+                            }
+                        }
                     }
                 }
             }
@@ -162,6 +174,11 @@ struct HomeView: View {
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
+                        Button {
+                            editingConnection = target
+                        } label: {
+                            Label("Connection settings", systemImage: "slider.horizontal.3")
+                        }
                         Button(role: .destructive) {
                             if let index = model.savedHosts.firstIndex(where: { HostTarget(saved: $0).id == target.id }) {
                                 model.removeHosts(at: IndexSet(integer: index))

@@ -26,6 +26,12 @@ struct SessionsView: View {
     /// Pairing or the password came up once already for this visit.
     @State private var offeredAccess = false
     @State private var confirmingUnpair = false
+    @State private var editingConnection = false
+
+    /// The target as it is now: its connection settings may have changed since it was opened.
+    private var liveTarget: HostTarget {
+        model.target(id: target.id) ?? target
+    }
 
     var body: some View {
         ScrollView {
@@ -33,7 +39,7 @@ struct SessionsView: View {
                 .padding(.vertical, 12)
         }
         .background(Color(uiColor: .systemGroupedBackground))
-        .navigationTitle(target.name)
+        .navigationTitle(liveTarget.name)
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -45,6 +51,11 @@ struct SessionsView: View {
                         Label("New session", systemImage: "plus")
                     }
                     .disabled(!isReady)
+                    Button {
+                        editingConnection = true
+                    } label: {
+                        Label("Connection settings", systemImage: "slider.horizontal.3")
+                    }
                     Divider()
                     if model.isPaired(target) {
                         Button(role: .destructive) {
@@ -68,6 +79,13 @@ struct SessionsView: View {
         .sheet(isPresented: $pairing) {
             PairingView(target: target) { approved in
                 if approved { Task { await load() } }
+            }
+            .environmentObject(model)
+        }
+        .sheet(isPresented: $editingConnection) {
+            ConnectionSettingsView(target: liveTarget) {
+                phase = .connecting
+                Task { await load() }
             }
             .environmentObject(model)
         }
@@ -197,7 +215,7 @@ struct SessionsView: View {
     private func load() async {
         if case .ready = phase {} else { phase = .connecting }
         do {
-            let (host, status, address) = try await model.connect(target)
+            let (host, status, address) = try await model.connect(liveTarget)
             phase = .ready(status, address: address)
             if let auto = model.autoOpen, auto.target.id == target.id {
                 model.autoOpen = nil

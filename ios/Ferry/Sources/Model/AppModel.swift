@@ -140,7 +140,9 @@ final class AppModel: ObservableObject {
 
     var targets: (devices: [HostTarget], manual: [HostTarget]) {
         (
-            uniqueDevices.filter { !$0.addresses.isEmpty }.map(HostTarget.init(device:)),
+            uniqueDevices.filter { !$0.addresses.isEmpty }.map { device in
+                HostTarget(device: device, settings: store.connectionSettings(for: "device:\(device.id)"))
+            },
             savedHosts.map(HostTarget.init(saved:))
         )
     }
@@ -171,6 +173,24 @@ final class AppModel: ObservableObject {
         }
         guard let device = device(for: target) else { return false }
         return device.isRecent && device.sshListening
+    }
+
+    /// Changes how a device is reached, or a host added by hand.
+    func saveConnectionSettings(_ settings: ConnectionSettings?, for target: HostTarget) {
+        store.setConnectionSettings(settings, for: target.id)
+        connections[target.id] = nil
+        objectWillChange.send()
+    }
+
+    func updateHost(_ host: SavedHost) {
+        guard let index = savedHosts.firstIndex(where: { $0.id == host.id }) else { return }
+        savedHosts[index] = host
+        store.savedHosts = savedHosts
+        connections[HostTarget(saved: host).id] = nil
+    }
+
+    func savedHost(for target: HostTarget) -> SavedHost? {
+        savedHosts.first { HostTarget(saved: $0).id == target.id }
     }
 
     func addHost(_ host: SavedHost) {
@@ -204,7 +224,9 @@ final class AppModel: ObservableObject {
             connections[target.id] = nil
         }
         var addresses = target.addresses
-        if let last = store.lastAddress(for: target), let index = addresses.firstIndex(of: last) {
+        // Hosts added by hand try the address that worked last first; devices keep their order
+        // (Tailscale first, or the address chosen in their connection settings).
+        if target.source == .manual, let last = store.lastAddress(for: target), let index = addresses.firstIndex(of: last) {
             addresses.remove(at: index)
             addresses.insert(last, at: 0)
         }

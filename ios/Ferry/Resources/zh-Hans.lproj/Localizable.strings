@@ -157,3 +157,15 @@
 "Log in once with the password of %@; this iPhone's key is then added for it." = "用 %@ 的密码登录一次，之后就用这台 iPhone 的密钥登录。";
 "Enter password" = "输入密码";
 "Type here" = "输入…";
+
+/* Connection settings */
+"Connection settings" = "连接设置";
+"Connection" = "连接";
+"Address" = "地址";
+"Automatic (Tailscale first)" = "自动（优先 Tailscale）";
+"Other…" = "其他…";
+"Automatic tries the Tailscale address first, then the LAN and public ones. A chosen address is tried first; the others still follow if it does not answer." = "自动：先试 Tailscale 地址，再试局域网和公网地址。指定的地址会最先尝试，连不上时仍会依次尝试其他地址。";
+"Login" = "登录";
+"Reset to what the device reports" = "恢复为设备上报的设置";
+"LAN" = "局域网";
+"Public" = "公网";
