@@ -245,6 +245,10 @@ mod win {
         pending: Vec<u8>,
     }
 
+    // SAFETY: the console handle is the process's standard output handle, which may be used
+    // from any thread; it is only a pointer-sized value that is never freed here.
+    unsafe impl Send for Output {}
+
     impl Output {
         pub fn stdout() -> io::Result<Self> {
             Ok(Self {
