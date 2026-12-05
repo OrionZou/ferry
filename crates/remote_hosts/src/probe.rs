@@ -20,6 +20,12 @@ pub struct WorkerListing {
     /// What `hostname` says on the host.
     #[serde(default)]
     pub hostname: String,
+    /// The login name there.
+    #[serde(default)]
+    pub user: String,
+    /// The hash of the host's machine id, which the account's devices report too.
+    #[serde(default)]
+    pub machine_hash: Option<String>,
     /// A compatible worker installed on the host.
     #[serde(default)]
     pub worker: Option<String>,

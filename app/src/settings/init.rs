@@ -16,9 +16,9 @@ use super::{
     AccessibilitySettings, AliasExpansionSettings, AppEditorSettings, BlockVisibilitySettings,
     ChangelogSettings, CodeSettings, DebugSettings, EmacsBindingsSettings, FontSettings,
     FontSettingsChangedEvent, GPUSettings, InputBoxType, InputModeSettings, InputSettings,
-    LanguageSettings, LocalControlSettings, PaneSettings, SameLinePromptBlockSettings,
-    ScrollSettings, SelectionSettings, SshSettings, ThemeSettings, VimBannerSettings,
-    WarpDrivePrivacySettings,
+    LanguageSettings, LocalControlSettings, PaneSettings, RemoteSessionSettings,
+    SameLinePromptBlockSettings, ScrollSettings, SelectionSettings, ThemeSettings,
+    VimBannerSettings, WarpDrivePrivacySettings,
 };
 use crate::banner::BannerState;
 use crate::drive::settings::WarpDriveSettings;
@@ -66,6 +66,7 @@ pub fn register_all_settings(ctx: &mut AppContext) {
     PaneSettings::register(ctx);
     CommandSearchSettings::register(ctx);
     AliasExpansionSettings::register(ctx);
+    RemoteSessionSettings::register(ctx);
     CodeSettings::register(ctx);
     LigatureSettings::register(ctx);
     GPUSettings::register(ctx);
@@ -87,7 +88,6 @@ pub fn register_all_settings(ctx: &mut AppContext) {
     WarpifySettings::register(ctx);
     AltScreenReporting::register(ctx);
     UndoCloseSettings::register(ctx);
-    SshSettings::register(ctx);
     VimBannerSettings::register(ctx);
     SharedSessionSettings::register(ctx);
     WarpDriveSettings::register(ctx);

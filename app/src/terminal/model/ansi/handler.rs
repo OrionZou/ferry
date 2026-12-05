@@ -271,15 +271,6 @@ pub trait Handler {
     /// bootstrapped
     fn bootstrapped(&mut self, _data: BootstrappedValue) {}
 
-    /// Callback for the Warp pre-interactive SSH session hook - called once
-    /// before initiating an interactive SSH session (either with or without the
-    /// SSH wrapper).
-    fn pre_interactive_ssh_session(&mut self, _data: PreInteractiveSSHSessionValue) {}
-
-    /// Callback for the Warp ssh hook - called once after successfully connecting to
-    /// an SSH server
-    fn ssh(&mut self, _data: SSHValue) {}
-
     /// Callback for the terminal to initialize the shell by writing the bootstrap
     /// logic into the PTY
     fn init_shell(&mut self, _data: InitShellValue) {}

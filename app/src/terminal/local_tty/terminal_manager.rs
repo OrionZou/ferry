@@ -48,7 +48,7 @@ use crate::network::{NetworkStatusEvent, NetworkStatusKind};
 use crate::pane_group::TerminalViewResources;
 use crate::persistence::ModelEvent;
 use crate::server::telemetry::TelemetryEvent;
-use crate::settings::{DebugSettings, PrivacySettings, SshSettings};
+use crate::settings::{DebugSettings, PrivacySettings};
 use crate::terminal::available_shells::{AvailableShell, AvailableShells};
 use crate::terminal::event_listener::ChannelEventListener;
 use crate::terminal::local_tty::{Pty, PtyOptions};
@@ -71,7 +71,6 @@ use crate::terminal::shared_session::{
 };
 use crate::terminal::shell::ShellName;
 use crate::terminal::view::Event as TerminalViewEvent;
-use crate::terminal::warpify::settings::WarpifySettings;
 use crate::terminal::writeable_pty::pty_controller::{EventLoopSendError, EventLoopSender};
 use crate::terminal::writeable_pty::terminal_manager_util::{
     init_pty_controller_model, wire_up_pty_controller_with_view,
@@ -688,20 +687,6 @@ impl TerminalManager {
                 .chip_kinds()
                 .contains(&ContextChipKind::NodeVersion);
 
-        // `enable_ssh_warpification` is the single source of truth for whether the SSH
-        // wrapper is active. The bootstrap scripts check `WARP_USE_SSH_WRAPPER` (derived
-        // from this value) before invoking `warp_ssh_helper`, which spawns the ControlMaster
-        // and opens agent-protocol channels.
-        let enable_ssh_wrapper = *WarpifySettings::as_ref(ctx)
-            .enable_ssh_warpification
-            .value();
-
-        // Only meaningful when the legacy ControlMaster wrapper is active.
-        let reuse_ssh_control_master = enable_ssh_wrapper
-            && *SshSettings::as_ref(ctx)
-                .reuse_existing_control_master
-                .value();
-
         let size: crate::terminal::SizeInfo = model.lock().block_list().size().to_owned();
         let options = PtyOptions {
             size,
@@ -709,8 +694,6 @@ impl TerminalManager {
             shell_starter,
             start_dir: startup_directory,
             env_vars,
-            enable_ssh_wrapper,
-            reuse_ssh_control_master,
             shell_debug_mode: is_shell_debug_mode_enabled,
             honor_ps1: is_honor_ps1_enabled,
             node_version_chip_enabled,
@@ -760,7 +743,6 @@ impl TerminalManager {
     ) {
         let poller_weak_handle = terminal_attributes_poller.downgrade();
         let view_weak_handle = terminal_view.downgrade();
-        let view_weak_handle_2 = view_weak_handle.clone();
 
         // Used to track the index of the started block across the view <-> poller interactions.
         let block_index: Rc<RefCell<Option<BlockIndex>>> = Rc::new(RefCell::new(None));
@@ -780,35 +762,18 @@ impl TerminalManager {
                     *block_index.borrow_mut() =
                         Some(model.lock().block_list().active_block_index());
 
-                    let password_notification_setting_on = show_password_notifications(ctx);
-                    let pane_handling_ssh_upload =
-                        view_weak_handle_2.upgrade(ctx).is_some_and(|view| {
-                            view.update(ctx, |terminal_view, _ctx| terminal_view.is_ssh_uploader())
-                        });
-                    let should_poll_for_password_prompt = password_notification_setting_on
-                        || (pane_handling_ssh_upload && FeatureFlag::SshDragAndDrop.is_enabled());
-
-                    if should_poll_for_password_prompt {
+                    if show_password_notifications(ctx) {
                         poller.update(ctx, |model, ctx| {
                             model.start_polling(ctx);
                         });
                     }
                 }
-                TerminalViewEvent::BlockCompleted { block, .. } => {
+                TerminalViewEvent::BlockCompleted { .. } => {
                     // If the poller was turned on, that means that the next BlockCompleted
                     // event would have been for the same block.
                     poller.update(ctx, |model, _ctx| {
                         model.stop_polling();
                     });
-
-                    if let Some(view) = view_weak_handle_2.upgrade(ctx) {
-                        view.update(ctx, |terminal_view, ctx| {
-                            if terminal_view.is_ssh_uploader() {
-                                let exit_code = block.exit_code;
-                                terminal_view.propagate_upload_finished_event(exit_code, ctx);
-                            }
-                        })
-                    }
                 }
                 _ => {}
             }
@@ -839,12 +804,6 @@ impl TerminalManager {
                     && termios.local_flags.contains(LocalFlags::ICANON);
 
                 if might_be_password_prompt {
-                    if FeatureFlag::SshDragAndDrop.is_enabled() {
-                        view.update(ctx, |view, ctx| {
-                            view.propagate_password_request(ctx);
-                        });
-                    }
-
                     // Only send the notification if the user is navigated away from the window
                     // when the password prompt appears. If the password prompt appears and they
                     // are not navigated away, don't poll again since we would then send a notification

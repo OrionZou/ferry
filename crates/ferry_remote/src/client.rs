@@ -653,6 +653,7 @@ impl Client {
                 cwd: self.options.cwd.clone(),
                 env: self.options.env.clone(),
                 features,
+                client: Some(Box::new(crate::identity::client_identity())),
             }),
         });
         connection.send(&hello);

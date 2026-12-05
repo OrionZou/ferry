@@ -12,18 +12,15 @@ use winreg::{RegKey, RegValue};
 
 use crate::safe_info;
 use crate::terminal::focus_env::{FOCUS_URL_ENV, TERMINAL_SESSION_UUID_ENV};
-use crate::terminal::local_tty::shell::{extra_path_entries, ssh_socket_dir, ShellStarter};
+use crate::terminal::local_tty::shell::{extra_path_entries, ShellStarter};
 use crate::terminal::local_tty::PtyOptions;
 
 const HONOR_PS1_NAME: &str = "WARP_HONOR_PS1";
 const PROMPT_NODE_VERSION_ENABLED_NAME: &str = "WARP_PROMPT_NODE_VERSION_ENABLED";
 const INITIAL_WORKING_DIR_NAME: &str = "WARP_INITIAL_WORKING_DIR";
-const USE_SSH_WRAPPER_NAME: &str = "WARP_USE_SSH_WRAPPER";
-const SSH_REUSE_CONTROL_MASTER_NAME: &str = "WARP_SSH_REUSE_CONTROL_MASTER";
 const SHELL_DEBUG_MODE_NAME: &str = "WARP_SHELL_DEBUG_MODE";
 const TERM_PROGRAM_NAME: &str = "TERM_PROGRAM";
 const IS_LOCAL_SESSION_NAME: &str = "WARP_IS_LOCAL_SHELL_SESSION";
-const SSH_SOCKET_DIR: &str = "SSH_SOCKET_DIR";
 const PATH_APPEND_NAME: &str = "WARP_PATH_APPEND";
 const CLIENT_VERSION_NAME: &str = "WARP_CLIENT_VERSION";
 const WSLENV: &str = "WSLENV";
@@ -70,6 +67,14 @@ pub(super) fn get_shell_environment_variables(options: &PtyOptions) -> Vec<u16> 
             value: "1".into(),
         },
     );
+    // ferry-remote tells the hosts it attaches to which of the account's devices it runs on.
+    env.insert(
+        map_key("FERRY_DEVICE_ID".into()),
+        EnvEntry {
+            preferred_key: "FERRY_DEVICE_ID".into(),
+            value: crate::remote_hosts::installation_device_id().into(),
+        },
+    );
     // Where pasted files wait to be copied to remote hosts (see `remote_clipboard`).
     env.insert(
         map_key(crate::terminal::remote_clipboard::DIR_ENV.into()),
@@ -102,22 +107,6 @@ pub(super) fn get_shell_environment_variables(options: &PtyOptions) -> Vec<u16> 
         );
     }
     env.insert(
-        map_key(USE_SSH_WRAPPER_NAME.into()),
-        EnvEntry {
-            preferred_key: USE_SSH_WRAPPER_NAME.into(),
-            value: (options.enable_ssh_wrapper as usize).to_string().into(),
-        },
-    );
-    env.insert(
-        map_key(SSH_REUSE_CONTROL_MASTER_NAME.into()),
-        EnvEntry {
-            preferred_key: SSH_REUSE_CONTROL_MASTER_NAME.into(),
-            value: (options.reuse_ssh_control_master as usize)
-                .to_string()
-                .into(),
-        },
-    );
-    env.insert(
         map_key(SHELL_DEBUG_MODE_NAME.into()),
         EnvEntry {
             preferred_key: SHELL_DEBUG_MODE_NAME.into(),
@@ -147,15 +136,6 @@ pub(super) fn get_shell_environment_variables(options: &PtyOptions) -> Vec<u16> 
         EnvEntry {
             preferred_key: CLIENT_VERSION_NAME.into(),
             value: client_version.into(),
-        },
-    );
-
-    let ssh_socket_dir = ssh_socket_dir();
-    env.insert(
-        map_key(SSH_SOCKET_DIR.into()),
-        EnvEntry {
-            preferred_key: SSH_SOCKET_DIR.into(),
-            value: ssh_socket_dir.into(),
         },
     );
 
@@ -222,12 +202,9 @@ pub(super) fn get_shell_environment_variables(options: &PtyOptions) -> Vec<u16> 
 fn wsl_env_allowlist(include_initial_working_dir: bool) -> OsString {
     let mut entries = vec![
         format!("{HONOR_PS1_NAME}/u"),
-        format!("{USE_SSH_WRAPPER_NAME}/u"),
-        format!("{SSH_REUSE_CONTROL_MASTER_NAME}/u"),
         format!("{SHELL_DEBUG_MODE_NAME}/u"),
         format!("{TERM_PROGRAM_NAME}/u"),
         format!("{IS_LOCAL_SESSION_NAME}/u"),
-        format!("{SSH_SOCKET_DIR}/u"),
         format!("{CLIENT_VERSION_NAME}/u"),
         format!("{TERMINAL_SESSION_UUID_ENV}/u"),
         format!("{FOCUS_URL_ENV}/u"),

@@ -86,6 +86,7 @@ fn record_round_trips_without_sending_last_seen() {
         ssh_listening: true,
         addresses: vec!["192.168.0.2".into()],
         app_version: "v0.1.0".into(),
+        machine_hash: "03bdd797b7f5f109df8d7f0eec1463ac".into(),
         last_seen: Some("2026-11-30T00:00:00Z".into()),
     };
     let json = serde_json::to_value(&record).unwrap();
@@ -93,6 +94,7 @@ fn record_round_trips_without_sending_last_seen() {
     let mut read: DeviceRecord = serde_json::from_value(serde_json::json!({
         "id": "id", "name": "box", "os": "Linux", "username": "me", "ssh_port": 22,
         "ssh_listening": true, "addresses": ["192.168.0.2"], "app_version": "v0.1.0",
+        "machine_hash": "03bdd797b7f5f109df8d7f0eec1463ac",
         "last_seen": "2026-11-30T00:00:00Z", "user_id": "u"
     }))
     .unwrap();
@@ -123,5 +125,52 @@ fn socket_unit_ports() {
     assert_eq!(
         ports_in_socket_units(&["ListenStream=2022".to_owned()]),
         [2022]
+    );
+}
+
+fn record(id: &str, machine: &str, user: &str, last_seen: Option<&str>) -> DeviceRecord {
+    DeviceRecord {
+        id: id.into(),
+        name: "orion-wp".into(),
+        os: "linux".into(),
+        username: user.into(),
+        ssh_port: 22,
+        ssh_listening: true,
+        addresses: vec![],
+        app_version: String::new(),
+        machine_hash: machine.into(),
+        last_seen: last_seen.map(str::to_owned),
+    }
+}
+
+#[test]
+fn duplicate_installations_keep_the_latest_report() {
+    let devices = vec![
+        record("old", "m1", "orion", Some("2026-12-03T22:16:00+00:00")),
+        record(
+            "other-user",
+            "m1",
+            "root",
+            Some("2026-12-01T00:00:00+00:00"),
+        ),
+        record("new", "m1", "Orion", Some("2026-12-03T22:44:00+00:00")),
+        record("never", "m1", "orion", None),
+        record("other-machine", "m2", "orion", None),
+        record("no-hash-1", "", "orion", None),
+        record("no-hash-2", "", "orion", None),
+    ];
+    let ids: Vec<_> = dedupe_devices(devices)
+        .into_iter()
+        .map(|device| device.id)
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "new",
+            "other-user",
+            "other-machine",
+            "no-hash-1",
+            "no-hash-2"
+        ]
     );
 }

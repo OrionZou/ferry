@@ -25,10 +25,12 @@ use remote_hosts::command::{
 use remote_hosts::device::{self, DeviceRecord};
 use remote_hosts::probe::{self, ProbeFailure, WorkerListing};
 use remote_hosts::ssh_config::{self, SshConfig};
+use settings::Setting as _;
 use warp_core::channel::ChannelState;
-use warpui::{Entity, ModelContext, SingletonEntity};
+use warpui::{AppContext, Entity, ModelContext, SingletonEntity};
 
 use crate::auth::auth_manager::{AuthManager, AuthManagerEvent};
+use crate::settings::{RemoteSessionSettings, RemoteTransport};
 use crate::terminal::shared_session::relay::relay_access;
 use crate::terminal::shell::ShellType;
 
@@ -49,6 +51,18 @@ const MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(20);
 pub enum HostKey {
     Alias(String),
     Device(String),
+}
+
+impl HostKey {
+    /// `device:<id>` or `host:<alias>`, as the account's device links name hosts.
+    pub fn parse(text: &str) -> Option<Self> {
+        if let Some(id) = text.strip_prefix("device:") {
+            Some(Self::Device(id.to_owned()))
+        } else {
+            text.strip_prefix("host:")
+                .map(|alias| Self::Alias(alias.to_owned()))
+        }
+    }
 }
 
 /// Where a host in the list comes from.
@@ -166,7 +180,7 @@ impl RemoteHosts {
         let model = Self {
             config_path,
             home,
-            device_id: load_or_create_device_id(&warp_core::paths::data_dir()),
+            device_id: installation_device_id().to_owned(),
             entries: Vec::new(),
             statuses: HashMap::new(),
             devices_error: None,
@@ -186,6 +200,11 @@ impl RemoteHosts {
 
     pub fn config_path(&self) -> &Path {
         &self.config_path
+    }
+
+    /// This installation's id in the account's device list.
+    pub fn device_id(&self) -> &str {
+        &self.device_id
     }
 
     pub fn entries(&self) -> &[HostEntry] {
@@ -344,6 +363,7 @@ impl RemoteHosts {
             })
             .filter(|device: &DeviceRecord| device.id != self.device_id)
             .collect();
+        let devices = device::dedupe_devices(devices);
 
         let mut entries: Vec<HostEntry> = self
             .entries
@@ -403,8 +423,11 @@ impl RemoteHosts {
             .or_insert(HostStatus::Checking);
         let config_path = self.config_path.clone();
         let kind = entry.kind;
+        let install = *RemoteSessionSettings::as_ref(ctx)
+            .auto_install_worker
+            .value();
         ctx.spawn(
-            async move { check_host(&config_path, kind).await },
+            async move { check_host(&config_path, kind, install).await },
             move |me, status, ctx| {
                 if generation != me.generation || !me.entries.iter().any(|entry| entry.key == key) {
                     return;
@@ -456,7 +479,12 @@ impl RemoteHosts {
 
     /// How to attach to the session `session` of the host `key` (starting it when it does not
     /// exist yet), or `None` while the host is not online.
-    pub fn session_attach(&self, key: &HostKey, session: &str) -> Option<SessionAttach> {
+    pub fn session_attach(
+        &self,
+        key: &HostKey,
+        session: &str,
+        app: &AppContext,
+    ) -> Option<SessionAttach> {
         let Some(HostStatus::Online { target, listing }) = self.status(key) else {
             return None;
         };
@@ -490,6 +518,7 @@ impl RemoteHosts {
             target,
             session,
             after_setup.as_ref().map(|_| 0),
+            *RemoteSessionSettings::as_ref(app).transport.value() == RemoteTransport::Auto,
         );
         Some(SessionAttach {
             command,
@@ -532,6 +561,142 @@ impl RemoteHosts {
         });
     }
 
+    /// The account's device on the machine with `machine_hash` that `username` logs in to.
+    fn device_on_machine(&self, machine_hash: &str, username: &str) -> Option<&DeviceRecord> {
+        if machine_hash.is_empty() {
+            return None;
+        }
+        self.entries.iter().find_map(|entry| match &entry.kind {
+            EntryKind::Device(device)
+                if device.machine_hash == machine_hash
+                    && (username.is_empty() || device.username == username) =>
+            {
+                Some(device)
+            }
+            EntryKind::Device(_) | EntryKind::Alias(_) => None,
+        })
+    }
+
+    /// The account's device that a host from the SSH configuration is, going by the name the
+    /// host gave for itself: only when exactly one device has that name. For hosts that do
+    /// not report their machine (workers before 0.5.9 do not).
+    fn device_named(&self, hostname: &str) -> Option<&DeviceRecord> {
+        let short = |name: &str| name.split('.').next().unwrap_or(name).to_lowercase();
+        let wanted = short(hostname);
+        if wanted.is_empty() {
+            return None;
+        }
+        let mut matches = self.entries.iter().filter_map(|entry| match &entry.kind {
+            EntryKind::Device(device) if short(&device.name) == wanted => Some(device),
+            EntryKind::Device(_) | EntryKind::Alias(_) => None,
+        });
+        let device = matches.next()?;
+        matches.next().is_none().then_some(device)
+    }
+
+    /// What this installation knows of the hosts it can reach, as rows of `device_links`: the
+    /// checked ones, and the keys of every host it lists (checked or not), which keep their
+    /// rows.
+    fn device_link_rows(&self) -> (Vec<serde_json::Value>, Vec<serde_json::Value>, Vec<String>) {
+        let now = chrono::Utc::now().to_rfc3339();
+        let mut reachable = Vec::new();
+        let mut unreachable = Vec::new();
+        let mut keys = Vec::new();
+        for entry in &self.entries {
+            let target_key = match &entry.key {
+                HostKey::Device(id) => format!("device:{id}"),
+                HostKey::Alias(alias) => format!("host:{alias}"),
+            };
+            keys.push(target_key.clone());
+            let Some(status) = self.statuses.get(&entry.key) else {
+                continue;
+            };
+            let listing = match status {
+                HostStatus::Checking => continue,
+                HostStatus::Online { listing, .. } => Some(listing),
+                HostStatus::Offline(_) => None,
+            };
+            let hostname = listing
+                .map(|listing| listing.hostname.clone())
+                .unwrap_or_default();
+            let machine_hash = listing
+                .and_then(|listing| listing.machine_hash.clone())
+                .unwrap_or_default();
+            let (target_device, username, os) = match &entry.kind {
+                EntryKind::Device(device) => (
+                    Some(device.id.clone()),
+                    device.username.clone(),
+                    device.os.clone(),
+                ),
+                EntryKind::Alias(_) => {
+                    let user = listing
+                        .map(|listing| listing.user.clone())
+                        .unwrap_or_default();
+                    let device = self
+                        .device_on_machine(&machine_hash, &user)
+                        .or_else(|| self.device_named(&hostname));
+                    (
+                        device.map(|device| device.id.clone()),
+                        if user.is_empty() {
+                            device
+                                .map(|device| device.username.clone())
+                                .unwrap_or_default()
+                        } else {
+                            user
+                        },
+                        listing
+                            .map(|listing| listing.os.clone())
+                            .unwrap_or_default(),
+                    )
+                }
+            };
+            let mut row = serde_json::json!({
+                "from_device": self.device_id,
+                "target_key": target_key,
+                "target_device": target_device,
+                "name": entry.name,
+                "hostname": hostname,
+                "username": username,
+                "address": entry.address,
+                "os": os,
+                "machine_hash": machine_hash,
+                "reachable": listing.is_some(),
+            });
+            if listing.is_some() {
+                row["last_ok"] = serde_json::Value::String(now.clone());
+                reachable.push(row);
+            } else {
+                unreachable.push(row);
+            }
+        }
+        (reachable, unreachable, keys)
+    }
+
+    /// Tells the account which hosts this installation can reach (see [`Self::device_link_rows`]).
+    fn report_device_links(&mut self, ctx: &mut ModelContext<Self>) {
+        let Some(access) = relay_access(ctx) else {
+            return;
+        };
+        let (reachable, unreachable, keys) = self.device_link_rows();
+        let device_id = self.device_id.clone();
+        ctx.spawn(
+            async move {
+                // Rows that could log in carry `last_ok`; the others keep theirs.
+                access.backend.report_device_links(reachable).await?;
+                access.backend.report_device_links(unreachable).await?;
+                access
+                    .backend
+                    .remove_other_device_links(&device_id, &keys)
+                    .await
+            },
+            |_, result, _| {
+                if let Err(error) = result {
+                    log::warn!("Could not report this device's links to the account: {error:#}");
+                }
+            },
+        );
+    }
+
     /// Tells the account's device list how to reach this installation.
     fn report_device(&mut self, ctx: &mut ModelContext<Self>) {
         let Some(access) = relay_access(ctx) else {
@@ -540,14 +705,33 @@ impl RemoteHosts {
         let device_id = self.device_id.clone();
         ctx.spawn(
             async move {
-                let record = local_device_record(device_id).await;
-                let record = serde_json::to_value(record)?;
-                access.backend.report_device(record).await
+                let status = local_worker_status().await;
+                let record = local_device_record(
+                    device_id.clone(),
+                    status.machine_hash.clone().unwrap_or_default(),
+                )
+                .await;
+                access
+                    .backend
+                    .report_device(serde_json::to_value(record)?)
+                    .await?;
+                // Who attached to sessions here; the rows refer to this device's, which exists
+                // now.
+                let (rows, keys) = visitor_rows(&device_id, &status.visitors);
+                access.backend.report_device_visitors(rows).await?;
+                access
+                    .backend
+                    .remove_other_device_visitors(&device_id, &keys)
+                    .await?;
+                anyhow::Ok(())
             },
-            |_, result, _| {
+            |me, result, ctx| {
                 if let Err(error) = result {
                     log::warn!("Could not report this device to the account: {error:#}");
+                    return;
                 }
+                // Its links refer to its row, which exists now.
+                me.report_device_links(ctx);
             },
         );
     }
@@ -567,7 +751,94 @@ fn device_address_text(device: &DeviceRecord) -> String {
     text
 }
 
-async fn local_device_record(id: String) -> DeviceRecord {
+/// What the bundled `ferry-remote status` says of this machine: its machine hash, and who
+/// attached to sessions here (rows of its `clients.json`).
+#[derive(Default, serde::Deserialize)]
+struct LocalWorkerStatus {
+    #[serde(default)]
+    machine_hash: Option<String>,
+    #[serde(default)]
+    visitors: Vec<LocalVisitor>,
+}
+
+#[derive(serde::Deserialize)]
+struct LocalVisitor {
+    key: String,
+    #[serde(default)]
+    device_id: Option<String>,
+    #[serde(default)]
+    machine_hash: Option<String>,
+    #[serde(default)]
+    hostname: String,
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    app: String,
+    first_seen_unix: i64,
+    last_seen_unix: i64,
+    #[serde(default)]
+    attaches: u64,
+}
+
+async fn local_worker_status() -> LocalWorkerStatus {
+    let output = command::r#async::Command::new(worker_path())
+        .arg("status")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await;
+    match output {
+        Ok(output) if output.status.success() => serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|error| {
+                log::warn!("Could not read ferry-remote's status: {error}");
+                LocalWorkerStatus::default()
+            }),
+        Ok(output) => {
+            log::warn!(
+                "ferry-remote status failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+            LocalWorkerStatus::default()
+        }
+        Err(error) => {
+            log::warn!("Could not run ferry-remote: {error}");
+            LocalWorkerStatus::default()
+        }
+    }
+}
+
+/// Rows of `device_visitors` for this installation's `device_id`, and their keys.
+fn visitor_rows(
+    device_id: &str,
+    visitors: &[LocalVisitor],
+) -> (Vec<serde_json::Value>, Vec<String>) {
+    let time = |unix: i64| {
+        chrono::DateTime::from_timestamp(unix, 0)
+            .unwrap_or_default()
+            .to_rfc3339()
+    };
+    let rows = visitors
+        .iter()
+        .map(|visitor| {
+            serde_json::json!({
+                "device": device_id,
+                "visitor_key": visitor.key,
+                "visitor_device_id": visitor.device_id.clone().unwrap_or_default(),
+                "machine_hash": visitor.machine_hash.clone().unwrap_or_default(),
+                "hostname": visitor.hostname,
+                "username": visitor.username,
+                "app": visitor.app,
+                "first_seen": time(visitor.first_seen_unix),
+                "last_seen": time(visitor.last_seen_unix),
+                "attaches": visitor.attaches.min(i32::MAX as u64),
+            })
+        })
+        .collect();
+    let keys = visitors.iter().map(|visitor| visitor.key.clone()).collect();
+    (rows, keys)
+}
+
+async fn local_device_record(id: String, machine_hash: String) -> DeviceRecord {
     let candidates = device::sshd_port_candidates();
     let mut ssh_port = candidates.first().copied().unwrap_or(22);
     let mut ssh_listening = false;
@@ -592,6 +863,7 @@ async fn local_device_record(id: String) -> DeviceRecord {
         app_version: ChannelState::app_version()
             .unwrap_or(concat!("v", env!("CARGO_PKG_VERSION")))
             .to_owned(),
+        machine_hash,
         last_seen: None,
     }
 }
@@ -626,7 +898,7 @@ async fn can_reach(address: IpAddr, port: u16, timeout: Duration) -> bool {
 }
 
 /// Checks a host and says what state it is in.
-async fn check_host(config_path: &Path, kind: EntryKind) -> HostStatus {
+async fn check_host(config_path: &Path, kind: EntryKind, install: bool) -> HostStatus {
     let target = match kind {
         EntryKind::Alias(alias) => Target::Alias(alias),
         EntryKind::Device(device) => {
@@ -643,7 +915,7 @@ async fn check_host(config_path: &Path, kind: EntryKind) -> HostStatus {
 
     let mut command = command::r#async::Command::new(worker_path());
     command
-        .args(worker_list_args(config_path, &target))
+        .args(worker_list_args(config_path, &target, install))
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     let output = command.output().boxed();
@@ -745,6 +1017,12 @@ fn save_hostnames(hostnames: &HashMap<String, String>) {
 
 /// The installation's device id, created on first use. It lives in the data directory, not
 /// in `~/.ferry`, so that copying dotfiles to another machine does not copy it.
+/// This installation's id in the account's device list, kept in its data directory.
+pub fn installation_device_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| load_or_create_device_id(&warp_core::paths::data_dir()))
+}
+
 pub(crate) fn load_or_create_device_id(data_dir: &Path) -> String {
     let path = data_dir.join("device_id");
     if let Ok(id) = std::fs::read_to_string(&path) {

@@ -43,6 +43,7 @@ impl CodeSubpage {
             | SettingsSection::Teams
             | SettingsSection::WarpDrive
             | SettingsSection::Warpify
+            | SettingsSection::RemoteSessions
             | SettingsSection::Code => None,
         }
     }

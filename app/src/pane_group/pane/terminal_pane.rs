@@ -15,7 +15,7 @@ use crate::app_state::{LeafContents, TerminalPaneSnapshot};
 use crate::code::buffer_location::LocalOrRemotePath;
 #[cfg(feature = "local_fs")]
 use crate::pane_group::CodeSource;
-use crate::pane_group::{self, Direction, PaneGroup};
+use crate::pane_group::{self, PaneGroup};
 use crate::persistence::{BlockCompleted, ModelEvent};
 use crate::session_management::SessionNavigationData;
 use crate::terminal::general_settings::GeneralSettings;
@@ -552,67 +552,6 @@ fn handle_terminal_view_event(
                     target: target.clone(),
                     line_col: *line_col,
                 });
-            }
-            Event::CopyFileToRemote { command, upload_id } => {
-                let new_pane_id = group.insert_terminal_pane(
-                    Direction::Right,
-                    pane_id,
-                    None, /*chosen_shell*/
-                    ctx,
-                );
-
-                group.hide_pane_for_job(new_pane_id.into(), ctx);
-
-                let new_terminal_view = group
-                    .active_session_view(ctx)
-                    .expect("should have new terminal view");
-                new_terminal_view.update(ctx, |terminal_view, ctx| {
-                    terminal_view.set_pending_command(command, ctx);
-                    terminal_view.set_is_ssh_uploader(true);
-                });
-
-                ctx.emit(pane_group::Event::FileUploadCommand {
-                    upload_id: *upload_id,
-                    command: command.to_owned(),
-                    remote_pane_id: terminal_pane_id,
-                    local_pane_id: new_pane_id,
-                });
-
-                group.focus_pane(pane_id, true, ctx);
-            }
-            Event::FileUploadPasswordPending => {
-                ctx.emit(pane_group::Event::FileUploadPasswordPending {
-                    local_pane_id: terminal_pane_id,
-                });
-            }
-            Event::FileUploadFinished(exit_code) => {
-                ctx.emit(pane_group::Event::FileUploadFinished {
-                    local_pane_id: terminal_pane_id,
-                    exit_code: *exit_code,
-                });
-
-                // Each upload spawns its own new terminal pane. Once an upload
-                // has finished, we know that its terminal session will no
-                // longer be responsible for any UI-based uploads.
-                if let Some(uploader_terminal_view) =
-                    group.terminal_view_from_pane_id(terminal_pane_id, ctx)
-                {
-                    uploader_terminal_view.update(ctx, |terminal_view, _ctx| {
-                        terminal_view.set_is_ssh_uploader(false);
-                    });
-                }
-            }
-            Event::OpenFileUploadSession(upload_id) => {
-                ctx.emit(pane_group::Event::OpenFileUploadSession {
-                    remote_pane_id: terminal_pane_id,
-                    upload_id: *upload_id,
-                })
-            }
-            Event::TerminateFileUploadSession(upload_id) => {
-                ctx.emit(pane_group::Event::TerminateFileUploadSession {
-                    remote_pane_id: terminal_pane_id,
-                    upload_id: *upload_id,
-                })
             }
             Event::OpenFilesPalette { source } => {
                 ctx.emit(pane_group::Event::OpenFilesPalette { source: *source })

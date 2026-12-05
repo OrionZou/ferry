@@ -307,3 +307,32 @@ fn request_bodies_and_tokens_are_kept_out_of_the_network_log() {
     }
     assert!(request.contains("/auth/v1/user"));
 }
+
+#[test]
+fn oauth_authorize_url_carries_the_provider_redirect_and_challenge() {
+    let url = url::Url::parse(&oauth_authorize_url(
+        OAuthProvider::GitHub,
+        "http://127.0.0.1:4321/auth/callback",
+        "the-challenge",
+    ))
+    .unwrap();
+    assert_eq!(url.path(), "/auth/v1/authorize");
+    let query: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+    assert_eq!(query["provider"], "github");
+    assert_eq!(query["redirect_to"], "http://127.0.0.1:4321/auth/callback");
+    assert_eq!(query["code_challenge"], "the-challenge");
+    assert_eq!(query["code_challenge_method"], "s256");
+}
+
+#[test]
+fn pkce_pairs_are_fresh_and_url_safe() {
+    let (challenge, verifier) = new_oauth_pkce_pair();
+    let (other_challenge, _) = new_oauth_pkce_pair();
+    assert_ne!(challenge, other_challenge);
+    assert!(verifier.len() >= 43);
+    assert!(
+        challenge
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    );
+}

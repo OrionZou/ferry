@@ -32,9 +32,6 @@ pub enum FeatureFlag {
     /// Does grid storage go forwards or backwards
     SequentialStorage,
 
-    /// If set, generators are executed in-band in all SSH sessions.
-    InBandGeneratorsForSSH,
-
     /// If set, generators are executed using cmd.exe on Windows.
     RunGeneratorsWithCmdExe,
 
@@ -149,7 +146,6 @@ pub enum FeatureFlag {
     /// Adds aliases for executing Warp Drive workflows.
     WorkflowAliases,
 
-    SshDragAndDrop,
     DragTabsToWindows,
 
     /// Maximizes data in flat storage to reduce memory usage.
@@ -374,7 +370,6 @@ pub const DOGFOOD_FLAGS: &[FeatureFlag] = &[
     FeatureFlag::RemoveAutosuggestionDuringTabCompletions,
     FeatureFlag::ResizeFix,
     FeatureFlag::LazySceneBuilding,
-    FeatureFlag::SshDragAndDrop,
     FeatureFlag::ImeMarkedText,
     FeatureFlag::MSYS2Shells,
     FeatureFlag::RunGeneratorsWithCmdExe,

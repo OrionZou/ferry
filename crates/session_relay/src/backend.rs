@@ -348,6 +348,108 @@ impl Backend {
         .map(|_| ())
     }
 
+    /// Writes rows of the `device_links` table for one device (each must carry `from_device`
+    /// and `target_key`), replacing those with the same target.
+    pub async fn report_device_links(&self, rows: Vec<Value>) -> anyhow::Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.request(
+            Method::Upsert,
+            "/rest/v1/device_links?on_conflict=from_device,target_key",
+            Some(Value::Array(rows)),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Removes the links of `from_device` to targets other than `keep`.
+    pub async fn remove_other_device_links(
+        &self,
+        from_device: &str,
+        keep: &[String],
+    ) -> anyhow::Result<()> {
+        let from_device = uuid::Uuid::parse_str(from_device)?;
+        let mut path = format!("/rest/v1/device_links?from_device=eq.{from_device}");
+        if !keep.is_empty() {
+            let list = keep
+                .iter()
+                .map(|key| postgrest_quoted(key))
+                .collect::<Vec<_>>()
+                .join(",");
+            path.push_str("&target_key=not.in.(");
+            path.push_str(&percent_encode(&list));
+            path.push(')');
+        }
+        self.request(Method::Delete, &path, None).await.map(|_| ())
+    }
+
+    /// Writes rows of the `device_visitors` table for one device (each must carry `device` and
+    /// `visitor_key`), replacing those with the same visitor.
+    pub async fn report_device_visitors(&self, rows: Vec<Value>) -> anyhow::Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        self.request(
+            Method::Upsert,
+            "/rest/v1/device_visitors?on_conflict=device,visitor_key",
+            Some(Value::Array(rows)),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Removes the visitors of `device` other than `keep`.
+    pub async fn remove_other_device_visitors(
+        &self,
+        device: &str,
+        keep: &[String],
+    ) -> anyhow::Result<()> {
+        let device = uuid::Uuid::parse_str(device)?;
+        let mut path = format!("/rest/v1/device_visitors?device=eq.{device}");
+        if !keep.is_empty() {
+            let list = keep
+                .iter()
+                .map(|key| postgrest_quoted(key))
+                .collect::<Vec<_>>()
+                .join(",");
+            path.push_str("&visitor_key=not.in.(");
+            path.push_str(&percent_encode(&list));
+            path.push(')');
+        }
+        self.request(Method::Delete, &path, None).await.map(|_| ())
+    }
+
+    /// The visitors of all of the signed-in account's devices.
+    pub async fn device_visitors(&self) -> anyhow::Result<Vec<Value>> {
+        let rows = self
+            .request(
+                Method::Get,
+                "/rest/v1/device_visitors?select=*&limit=2000",
+                None,
+            )
+            .await?;
+        match rows {
+            Value::Array(rows) => Ok(rows),
+            other => bail!("the device visitors came back as {other}"),
+        }
+    }
+
+    /// The links of all of the signed-in account's devices.
+    pub async fn device_links(&self) -> anyhow::Result<Vec<Value>> {
+        let rows = self
+            .request(
+                Method::Get,
+                "/rest/v1/device_links?select=*&limit=2000",
+                None,
+            )
+            .await?;
+        match rows {
+            Value::Array(rows) => Ok(rows),
+            other => bail!("the device links came back as {other}"),
+        }
+    }
+
     /// Makes a request, repeating it a few times when it did not get through: proxies and
     /// flaky networks fail requests now and then before they reach the service.
     pub(crate) async fn request(
@@ -480,6 +582,26 @@ pub(crate) enum Method {
     Upsert,
     Patch,
     Delete,
+}
+
+/// A value in a PostgREST `in.(...)` list: double-quoted, with `"` and `\` escaped, so that
+/// commas and parentheses in it are taken literally.
+fn postgrest_quoted(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Percent-encodes what may not appear as is in a URL's query.
+fn percent_encode(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b',' | b':' => {
+                encoded.push(byte as char)
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
 }
 
 fn first_row(rows: &Value) -> Option<&Value> {

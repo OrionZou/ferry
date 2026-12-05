@@ -4087,7 +4087,7 @@ dependencies = [
 
 [[package]]
 name = "ferry_remote"
-version = "0.5.6"
+version = "0.5.10"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4096,6 +4096,7 @@ dependencies = [
  "libc",
  "miniz_oxide",
  "rand 0.8.6",
+ "secret_redact",
  "serde",
  "serde_json",
  "sha2",
@@ -10318,6 +10319,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "secret_redact"
+version = "0.1.0"
+dependencies = [
+ "regex",
+]
+
+[[package]]
 name = "security-framework"
 version = "2.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10787,6 +10795,7 @@ dependencies = [
  "http_client",
  "instant",
  "log",
+ "lz4_flex 0.11.6",
  "serde",
  "serde_json",
  "session-sharing-protocol",
@@ -13247,6 +13256,7 @@ dependencies = [
  "rust-embed 8.7.2",
  "rustls",
  "schemars",
+ "secret_redact",
  "security-framework-sys",
  "sentry",
  "sentry-log",

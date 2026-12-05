@@ -16,12 +16,14 @@
 
 pub mod client;
 pub mod clipboard;
+pub mod config;
 #[cfg(windows)]
 mod conpty;
 pub mod daemon;
 pub mod datagram;
 pub mod firewall;
 pub mod history;
+pub mod identity;
 pub mod integration;
 pub mod ipc;
 pub mod local;
@@ -38,3 +40,4 @@ pub mod terminal;
 pub mod trace;
 pub mod udp_client;
 pub mod udp_server;
+pub mod visitors;

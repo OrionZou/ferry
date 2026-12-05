@@ -24,9 +24,9 @@ use crate::workspaces::user_workspaces::UserWorkspaces;
 )]
 pub enum SecretDisplayMode {
     /// Fully obscure secrets with asterisks
+    #[default]
     Asterisks,
     /// Show secrets with gray color and strikethrough styling
-    #[default]
     Strikethrough,
     /// Show secrets normally with no visual treatment (but are still detected/redacted)
     AlwaysShow,
@@ -47,7 +47,7 @@ impl SecretDisplayMode {
         if hide_secrets {
             SecretDisplayMode::Asterisks
         } else {
-            SecretDisplayMode::Strikethrough
+            SecretDisplayMode::default()
         }
     }
 
@@ -72,8 +72,9 @@ impl SecretDisplayMode {
 
 define_settings_group!(SafeModeSettings, settings: [
     safe_mode_enabled: SafeModeEnabled {
+        // Ferry: on by default, with the built-in patterns of `secret_redact` always in use.
         type: bool,
-        default: false,
+        default: true,
         supported_platforms: SupportedPlatforms::ALL,
         sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
         private: false,
@@ -82,7 +83,7 @@ define_settings_group!(SafeModeSettings, settings: [
     },
     secret_display_mode: SecretDisplayModeSetting {
         type: SecretDisplayMode,
-        default: SecretDisplayMode::Strikethrough,
+        default: SecretDisplayMode::Asterisks,
         supported_platforms: SupportedPlatforms::ALL,
         sync_to_cloud: SyncToCloud::Globally(RespectUserSyncSetting::Yes),
         private: false,

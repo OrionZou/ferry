@@ -1271,12 +1271,15 @@ impl Network {
         );
 
         if let PtyBytesBatchStatus::Batching {
-            accumulated,
+            mut accumulated,
             abort_handle,
         } = current_batch_status
         {
             // Abort the existing timer if it's running.
             abort_handle.abort();
+
+            // Viewers never get secrets that are whole within the batch.
+            crate::terminal::shared_session::redact_for_sharing(&mut accumulated);
 
             // Send the bytes as a single event.
             // TODO: think more deeply about the best compression algorithm for our use-case.

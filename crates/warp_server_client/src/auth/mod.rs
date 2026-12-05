@@ -1,3 +1,4 @@
+pub mod oauth_callback;
 mod session;
 pub mod supabase;
 
@@ -14,7 +15,7 @@ use mockall::automock;
 pub use session::*;
 pub use supabase::{
     AccountAuthError, AccountLogin, AccountUpdate, EmailCodeKind, MAX_DISPLAY_NAME_LENGTH,
-    MIN_PASSWORD_LENGTH, SignUpOutcome,
+    MIN_PASSWORD_LENGTH, OAuthProvider, SignUpOutcome, new_oauth_pkce_pair, oauth_authorize_url,
 };
 use thiserror::Error;
 pub use user_uid::{TEST_USER_EMAIL, TEST_USER_UID, UserUid};
@@ -196,6 +197,14 @@ pub trait AuthClient: Send + Sync {
         kind: EmailCodeKind,
         email: String,
         code: String,
+    ) -> StdResult<AccountLogin, AccountAuthError>;
+
+    /// Exchanges the code that the browser brought back from signing in with Google or
+    /// GitHub for a session, proving with `code_verifier` that this app started the flow.
+    async fn exchange_oauth_code(
+        &self,
+        auth_code: String,
+        code_verifier: String,
     ) -> StdResult<AccountLogin, AccountAuthError>;
 
     /// Changes the password or display name of the account that `access_token` belongs to
@@ -548,6 +557,16 @@ impl AuthClient for AuthClientImpl {
     ) -> StdResult<AccountLogin, AccountAuthError> {
         self.auth_session
             .verify_email_code(kind, &email, &code)
+            .await
+    }
+
+    async fn exchange_oauth_code(
+        &self,
+        auth_code: String,
+        code_verifier: String,
+    ) -> StdResult<AccountLogin, AccountAuthError> {
+        self.auth_session
+            .exchange_oauth_code(&auth_code, &code_verifier)
             .await
     }
 

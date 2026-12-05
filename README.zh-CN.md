@@ -14,6 +14,8 @@
   ·
   <a href="#功能">功能</a>
   ·
+  <a href="#弱网实验">弱网实验</a>
+  ·
   <a href="#基于-warp-修改">基于 Warp 修改</a>
   ·
   <a href="#许可证">许可证</a>
@@ -29,15 +31,38 @@ Ferry 是一个跨平台终端，基于开源的 [Warp](https://github.com/warpd
 
 ## 功能
 
-- **远程主机面板**：列出 `~/.ferry/ssh_config` 里的主机，以及同一账号下的其他设备，可以检查状态、一键连接。
+- **设备面板**：列出 `~/.ferry/ssh_config` 里的主机，以及同一账号下的其他设备，可以检查状态、一键连接。
 - **ferry-remote**：自研的远程终端会话，像 mosh 一样不怕断线，像 zellij 一样让会话一直留在远程。
   - 断线或换网络后自动重连，并从断开的地方续上输出；关掉 Ferry 再打开，会话也还在。
   - 在弱网下走加密的 UDP（端口 60001–61000），有输入预测和丢包重传。UDP 不通时自动退回 SSH，并可以一键放行远端防火墙。
   - 远程主机可以是 Linux、macOS 或 Windows。第一次连接时会自动安装 worker，之后跟着 Ferry 的版本自动升级。
   - 也能单独当命令行工具用：`ferry-remote <主机> <会话名>`。
-- **会话共享**：通过链接把正在运行的终端会话分享给别人查看。
+  - 与 mosh 的弱网对比见下面的[弱网实验](#弱网实验)。
+- **会话共享**：通过链接把正在运行的终端会话分享给别人查看。对方不装 Ferry 也行，用 Ferry 账号登录后直接在浏览器里实时观看（只读）。
 - **快捷命令**：用短命令代替常用的长命令，可以按主机区分，配置在 `~/.ferry/quick_commands.toml`。
 - **自动更新**：Ferry 会定期检查本仓库的稳定版。有新版就在后台下载，然后提示重启；不重启的话，退出时自动装上。
+
+## 弱网实验
+
+在同样的模拟网络（局域网、弱 4G、差 Wi-Fi，用 `tc netem` 整形）下，把 ferry-remote 和 mosh 1.4.0 放在一起比。ferry-remote 0.5.7，2026-12-04。
+
+<p align="center">
+  <a href="docs/ferry-remote-weaknet.md"><img src="docs/images/weaknet/readme-summary-zh.png" width="900" alt="差 Wi-Fi 下 ferry-remote 与 mosh：按键往返 108 对 120 ms，换网络后恢复 0.16 对 3.05 秒，断网 5 秒后恢复 0.13 对 0.11 秒，断网 30 秒后恢复 1.36 对 0.16 秒，空闲流量 4.5 对 6.8 KiB，5000 行输出保留 5000 对 28 行" /></a>
+</p>
+
+| | ferry-remote（UDP） | mosh |
+|---|:---:|:---:|
+| 打字手感（弱网下预测回显） | **< 1 ms** · 局域网 1.3 ms | < 1 ms · 局域网 10.5 ms |
+| 按键往返，弱 4G / 差 Wi-Fi | **305 / 108 ms** | 317 / 120 ms |
+| 换网络后恢复 | **0.1–0.4 秒** | 0.2–3.3 秒 |
+| 断网 5 秒后恢复 | 0.1–0.3 秒 | 0.1–0.3 秒 |
+| 弱网下断网 30 秒以上后恢复 | 0.9–1.8 秒 | **0.2–0.7 秒** |
+| 杀掉客户端后会话还在 | **9 / 9** | 0 / 9 |
+| 5000 行输出保留的行数 | **5000** | 28 |
+
+均为中位数，加粗的是更好的一方。ferry-remote 只有一处落后于 mosh：弱网下断网 30 秒以上，恢复要慢约 1 秒，这是下一步要改的。UDP 被挡、只能走 SSH 时，打字手感一样，但断网后要 0.7–11 秒恢复。
+
+**[查看完整实验报告 →](docs/ferry-remote-weaknet.md)**：实验方法、全部九项测试、图表，以及怎样用 `script/weaknet_bench/run` 复现。
 
 ## 下载安装
 
@@ -60,7 +85,7 @@ Ferry 由 [warpdotdev/warp](https://github.com/warpdotdev/warp) 的开源代码�
 - 删除了 AI 模块、Agent 相关功能和工具面板。
 - 账号改用自建的 Supabase（邮箱 + 密码），会话共享改走 Supabase Realtime。
 - 不再访问 Warp 的更新和遥测服务；更新改为从本仓库的 GitHub Releases 获取。
-- 新增远程主机面板、ferry-remote、快捷命令，界面翻译为简体中文。
+- 新增设备面板、ferry-remote、快捷命令，界面翻译为简体中文。
 - 产品名、图标、包名和应用标识改为 Ferry（`dev.ferry.Ferry`）。
 
 Ferry 不是 Warp 官方产品，与 Warp（Denver Technologies, Inc.）没有隶属关系。界面里提到 Warp 自家服务（如 Warp Drive、文档）的地方仍然保留了 Warp 的名字。

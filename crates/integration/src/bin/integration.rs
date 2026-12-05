@@ -257,12 +257,9 @@ fn register_tests() -> HashMap<&'static str, BoxedBuilderFn> {
     register_test!(test_bash_bootstraps_with_prompt_command_array);
     register_test!(test_bash_bootstraps_with_prompt_command_array_that_sets_ps1);
     register_test!(test_zsh_bootstraps_with_nounset_option);
-    register_test!(test_ssh_wrapper_into_bash);
-    register_test!(test_ssh_wrapper_into_zsh);
     register_test!(test_ssh_into_fish);
     register_test!(test_ssh_into_sh);
     register_test!(test_ssh_into_ash);
-    register_test!(test_ssh_with_shell_override);
 
     // Remote server integration tests
     register_test!(test_custom_open_completions_menu_binding);

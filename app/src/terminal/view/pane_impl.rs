@@ -366,12 +366,12 @@ impl BackingView for TerminalView {
     }
 
     fn should_render_header(&self, app: &AppContext) -> bool {
-        let is_shared = self
-            .model
-            .lock()
-            .shared_session_status()
-            .is_sharer_or_viewer();
-        is_shared || self.split_pane_state(app).is_in_split_pane()
+        let status = self.model.lock().shared_session_status().clone();
+        // A remote session's bar shows that the session is shared, with its viewers and the
+        // sharing buttons, so the header is only needed in a split pane, to drag or close it.
+        let has_remote_bar = self.remote_link_state.is_some() && !status.is_viewer();
+        (status.is_sharer_or_viewer() && !has_remote_bar)
+            || self.split_pane_state(app).is_in_split_pane()
     }
 
     fn render_header_content(
@@ -444,7 +444,10 @@ impl TerminalView {
     }
 
     /// Render shared session header content (participant avatars and role controls).
-    fn render_shared_session_header_content(&self, app: &AppContext) -> Option<Box<dyn Element>> {
+    pub(super) fn render_shared_session_header_content(
+        &self,
+        app: &AppContext,
+    ) -> Option<Box<dyn Element>> {
         let Some(shared_session) = &self.shared_session else {
             return None;
         };

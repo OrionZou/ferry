@@ -453,8 +453,11 @@ fn test_merge_ranges_with_same_end() {
 }
 
 #[test]
+#[serial]
 fn test_detect_secrets_no_regexes_configured() {
-    // With no regexes configured, no secrets should be detected
+    // With no regexes configured, only Ferry's built-in patterns apply, and they do not
+    // treat domains as secrets.
+    set_user_and_enterprise_secret_regexes(std::iter::empty(), std::iter::empty());
     let text = "foo warp-server-staging.firebaseapp.com bar";
     let detected_secrets = find_secrets_in_text(text);
     assert_eq!(detected_secrets, vec![]);
@@ -656,4 +659,32 @@ fn test_redact_secrets_replaces_detected_secrets() {
     let mut text = "foo ABCD bar ABCD".to_owned();
     redact_secrets(&mut text);
     assert_eq!(text, "foo **** bar ****");
+}
+
+#[test]
+#[serial]
+fn test_ferry_builtin_patterns_always_apply() {
+    // No user or enterprise patterns: Ferry's built-in ones are still in use, which also
+    // shows that the grid's DFAs could be built with them (nothing is replaced otherwise).
+    set_user_and_enterprise_secret_regexes(std::iter::empty(), std::iter::empty());
+    assert_eq!(
+        SECRETS_REGEX.lock().level_metadata.user_count,
+        secret_redact::BUILTIN.len()
+    );
+
+    let token = format!("sk-ant-oat01-{}", "Ab1_".repeat(10));
+    let text = format!("CLAUDE_CODE_OAUTH_TOKEN={token} claude");
+    let detected = find_secrets_in_text(&text);
+    assert!(
+        detected
+            .iter()
+            .any(|secret| secret.byte_range.end == "CLAUDE_CODE_OAUTH_TOKEN=".len() + token.len()),
+        "{detected:?}"
+    );
+
+    // Addresses and plain numbers are left alone.
+    assert_eq!(
+        find_secrets_in_text("connect 192.168.0.193 with MAX_TOKENS=1024"),
+        vec![]
+    );
 }

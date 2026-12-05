@@ -92,6 +92,7 @@ pub(crate) fn initialize_app(app: &mut App) {
     app.add_singleton_model(|_ctx| RelaunchModel::new());
     app.add_singleton_model(|ctx| ChangelogModel::new(ServerApiProvider::as_ref(ctx).get()));
     app.add_singleton_model(|_ctx| SyncedInputState::mock());
+    app.add_singleton_model(crate::terminal::remote_clipboard_sync::ClipboardSync::mock);
     app.add_singleton_model(|_| ResizableData::default());
     app.add_singleton_model(LocalWorkflows::new);
     app.add_singleton_model(UndoCloseStack::new);

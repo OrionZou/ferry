@@ -38,26 +38,13 @@ use crate::terminal::shared_session::SharedSessionActionSource;
 pub enum RememberForWarpification {
     /// If yes, need to transmit the command itself so it can be persisted to user-defaults
     RememberSubshellCommand(String),
-    RememberSSHHost(String),
     DoNotRememberSubshellCommand,
-    DoNotRememberSSHHost,
 }
 
 impl RememberForWarpification {
     pub fn as_bool(&self) -> bool {
         match self {
             RememberForWarpification::RememberSubshellCommand(_) => true,
-            RememberForWarpification::RememberSSHHost(_) => true,
-            RememberForWarpification::DoNotRememberSubshellCommand => false,
-            RememberForWarpification::DoNotRememberSSHHost => false,
-        }
-    }
-
-    pub fn is_ssh(&self) -> bool {
-        match self {
-            RememberForWarpification::RememberSSHHost(_) => true,
-            RememberForWarpification::DoNotRememberSSHHost => true,
-            RememberForWarpification::RememberSubshellCommand(_) => false,
             RememberForWarpification::DoNotRememberSubshellCommand => false,
         }
     }
@@ -239,8 +226,6 @@ pub enum TerminalAction {
     DragAndDropFiles(Vec<String>),
 
     HyperlinkClick(HyperlinkUrl),
-    StartFileDropTarget,
-    StopFileDropTarget,
     SetMarkedText {
         marked_text: UserInput<String>,
         selected_range: Range<usize>,
@@ -429,8 +414,6 @@ impl fmt::Debug for TerminalAction {
             MiddleClickOnInput => write!(f, "MiddleClickOnInput"),
             DragAndDropFiles(_) => write!(f, "DragAndDropFiles"),
             HyperlinkClick(hyperlink_url) => write!(f, "HyperlinkClick({hyperlink_url:?})"),
-            StartFileDropTarget => write!(f, "StartFileDropTarget"),
-            StopFileDropTarget => write!(f, "StopFileDropTarget"),
             RunNativeShellCompletions { buffer_text, .. } => {
                 write!(f, "RunNativeShellCompletions({buffer_text:?})")
             }

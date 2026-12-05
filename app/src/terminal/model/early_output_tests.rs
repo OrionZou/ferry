@@ -32,7 +32,6 @@ fn new_block_list(event_proxy: ChannelEventListener, mode: TypeaheadMode) -> Blo
         None,
         None,
         None,
-        None,
     )
     .merge_from_bootstrapped_value(bootstrapped_value.clone());
 

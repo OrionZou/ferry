@@ -22,6 +22,10 @@ pub struct DeviceRecord {
     pub addresses: Vec<String>,
     #[serde(default)]
     pub app_version: String,
+    /// The hash of the machine's id (see ferry-remote's `identity`), which tells the account's
+    /// devices apart from the hosts they reach.
+    #[serde(default)]
+    pub machine_hash: String,
     /// When the device last reported, as written by the database.
     #[serde(default, skip_serializing)]
     pub last_seen: Option<String>,
@@ -239,6 +243,33 @@ pub(crate) fn port_in_sshd_config(text: &str) -> Option<u16> {
         }
     }
     None
+}
+
+/// Keeps one record per installation, where an installation is a user on a machine.
+///
+/// A machine reports again under a new id when Ferry's data directory is lost or a test build
+/// runs with a scratch one, which would otherwise list the same machine twice. Of records with
+/// the same machine and user, the one that reported last is kept, in the place of the first.
+/// Records without a machine hash are all kept.
+pub fn dedupe_devices(devices: Vec<DeviceRecord>) -> Vec<DeviceRecord> {
+    let mut kept: Vec<DeviceRecord> = Vec::with_capacity(devices.len());
+    for device in devices {
+        let same = (!device.machine_hash.is_empty())
+            .then(|| {
+                kept.iter_mut().find(|other| {
+                    other.machine_hash == device.machine_hash
+                        && other.username.eq_ignore_ascii_case(&device.username)
+                })
+            })
+            .flatten();
+        match same {
+            // Timestamps are written by the database in one format, so they sort as text.
+            Some(other) if device.last_seen > other.last_seen => *other = device,
+            Some(_) => {}
+            None => kept.push(device),
+        }
+    }
+    kept
 }
 
 #[cfg(test)]

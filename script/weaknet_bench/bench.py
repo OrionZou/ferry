@@ -39,6 +39,10 @@ COLS, ROWS = 100, 30
 STALL_LIMIT = 180
 USER = getpass.getuser()
 NESTED_USER = ["unshare", "--user", "--map-user=1000", "--map-group=1000", "--"]
+# The clients compared: ferry-remote over UDP (F) and kept on SSH with --no-udp (FS), mosh
+# with its default prediction (M) and without prediction (M0, key echo only).
+FERRY_GROUPS = ("F", "FS")
+GROUPS = ["F", "FS", "M"]
 
 # netem settings, applied to each direction (so delay is half the round trip, and loss and
 # rate apply both ways). `rate` keeps netem from reordering packets when there is jitter.
@@ -335,11 +339,12 @@ class Job:
 
     def client_argv(self, session=None):
         target = f"{USER}@{SERVER_IP}"
-        if self.group == "F":
+        if self.group in FERRY_GROUPS:
             if session is None:
                 self.sessions += 1
                 session = f"s{self.sessions}"
-            return [str(self.work / "ferry-remote"), "--ssh", str(self.ssh), target, session]
+            udp = ["--no-udp"] if self.group == "FS" else []
+            return [str(self.work / "ferry-remote"), "--ssh", str(self.ssh), *udp, target, session]
         predict = "never" if self.group == "M0" else "adaptive"
         return ["mosh", "--experimental-remote-ip=local", f"--ssh={self.ssh}",
                 f"--predict={predict}", target]
@@ -463,6 +468,11 @@ class Job:
             up_us = now_us()
             seen = term.wait_for(self.fresh_tick_after(term, up_us), 180)
             got = term.wait_for(lambda: self.received(term)[0] >= len(typed), 60)
+            # The count and the keys are on one line, which a client that passes output on
+            # as it comes (ferry-remote) may show half redrawn for a moment while it catches
+            # up after a long outage: give the line time to settle before judging the keys.
+            if got is not None:
+                term.wait_for(lambda: typed.endswith(self.received(term)[1]), 5)
             count, tail = self.received(term)
             trials.append({
                 "recovery_s": None if seen is None else seen - up,
@@ -494,7 +504,7 @@ class Job:
     # T5: Ctrl-C during an output flood
     def t5(self, n):
         trials = []
-        render = self.group != "F"
+        render = self.group not in FERRY_GROUPS
         flood_line = re.compile(r"F\d{9} x")
         for _ in range(n):
             term = self.connect()
@@ -633,7 +643,7 @@ def plan_reduced():
     """P0, P3 and P4 with half the design's trial counts."""
     phase_a, phase_b = [], []
     for profile in ["P0", "P3", "P4"]:
-        for group in ["F", "M"]:
+        for group in GROUPS:
             phase_a.append({"profile": profile, "group": group, "test": "T0", "n": 10})
             phase_a.append({"profile": profile, "group": group, "test": "T2", "n": 150})
             for seconds in [5, 30, 120]:
@@ -645,18 +655,18 @@ def plan_reduced():
             # Output floods load the CPU, so they run after the latency measurements.
             phase_b.append({"profile": profile, "group": group, "test": "T5", "n": 5})
             phase_b.append({"profile": profile, "group": group, "test": "T8", "n": 3})
-        for group in ["F", "M", "M0"]:
+        for group in [*GROUPS, "M0"]:
             phase_a.append({"profile": profile, "group": group, "test": "T1", "n": 150})
     # Run alone at the end, to check that running in parallel did not skew the latencies.
-    calibration = [{"profile": "P0", "group": "F", "test": "T2", "n": 50, "calibration": True},
-                   {"profile": "P0", "group": "M", "test": "T2", "n": 50, "calibration": True}]
+    calibration = [{"profile": "P0", "group": group, "test": "T2", "n": 50, "calibration": True}
+                   for group in GROUPS]
     return [phase_a, phase_b, calibration]
 
 
 def plan_smoke():
     """Every test once or twice, to check the harness before a real run."""
     phase = []
-    for group in ["F", "M"]:
+    for group in GROUPS:
         for test, n in [("T0", 2), ("T1", 5), ("T2", 5), ("T4", 1), ("T6", 1), ("T7", 1),
                         ("T5", 1), ("T8", 1)]:
             phase.append({"profile": "P4", "group": group, "test": test, "n": n})
@@ -669,7 +679,7 @@ def plan_retry():
     """Smoke tests filtered by WEAKNET_TESTS / WEAKNET_GROUPS, on WEAKNET_PROFILE (default P4)."""
     tests = os.environ.get("WEAKNET_TESTS", "T4,T5").split(",")
     profile = os.environ.get("WEAKNET_PROFILE", "P4")
-    groups = os.environ.get("WEAKNET_GROUPS", "F,M,M0").split(",")
+    groups = os.environ.get("WEAKNET_GROUPS", "F,FS,M,M0").split(",")
     outage = int(os.environ.get("WEAKNET_OUTAGE", "15"))
     n = os.environ.get("WEAKNET_N")
     return [[dict(spec, profile=profile, **({"outage_s": outage} if spec["test"] == "T3" else {}),

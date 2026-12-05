@@ -59,7 +59,6 @@ use crate::workspace::TabMovement;
 #[derive(Clone, Serialize, Deserialize)]
 pub struct BootstrappingInfo {
     pub shell: &'static str,
-    pub is_ssh: bool,
     pub is_subshell: bool,
     pub is_wsl: bool,
     pub is_msys2: bool,
@@ -84,7 +83,6 @@ pub struct BootstrappingInfo {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SlowBootstrapInfo {
     pub shell: &'static str,
-    pub is_ssh: bool,
     pub is_subshell: bool,
     pub is_wsl: bool,
     pub is_msys2: bool,
@@ -114,7 +112,6 @@ pub enum DownloadSource {
 pub struct BlockLatencyInfo {
     pub command: &'static str,
     pub shell: &'static str,
-    pub is_ssh: bool,
     pub execution_ms: u64,
 }
 
@@ -573,7 +570,6 @@ pub enum TelemetryEvent {
     /// Logged when a pending session is abandoned before it hits Bootstrapped.
     SessionAbandonedBeforeBootstrap {
         pending_shell: Option<ShellType>,
-        has_pending_ssh_session: bool,
         was_ever_visible: bool,
         duration_since_start: Duration,
     },
@@ -615,10 +611,6 @@ pub enum TelemetryEvent {
     /// The download source, if it can be determined. Will only be sent when
     /// the app is launched while logged out.
     DownloadSource(DownloadSource),
-    /// We attempted to bootstrap an SSH session via the SSH wrapper.  The
-    /// argument is the name of the remote shell.
-    SSHBootstrapAttempt(String),
-    SSHControlMasterError,
     KeybindingChanged {
         action: String,
         keystroke: Keystroke,
@@ -864,15 +856,8 @@ pub enum TelemetryEvent {
     AddAddedSubshellCommand,
     RemoveAddedSubshellCommand,
     ReceivedSubshellRcFileDcs,
-    ToggleSshWarpification {
-        enabled: bool,
-    },
-    WarpifyFooterShown {
-        is_ssh: bool,
-    },
-    WarpifyFooterAcceptedWarpify {
-        is_ssh: bool,
-    },
+    WarpifyFooterShown,
+    WarpifyFooterAcceptedWarpify,
     ShowAliasExpansionBanner,
     EnableAliasExpansionFromBanner,
     DismissAliasExpansionBanner,
@@ -1186,12 +1171,10 @@ impl TelemetryEvent {
             TelemetryEvent::BootstrappingSlowContents(info) => Some(json!(info)),
             TelemetryEvent::SessionAbandonedBeforeBootstrap {
                 pending_shell,
-                has_pending_ssh_session,
                 was_ever_visible,
                 duration_since_start,
             } => Some(json!({
                 "pending_shell": pending_shell.map(|shell| shell.name()),
-                "has_pending_ssh_session": has_pending_ssh_session,
                 "was_ever_visible": was_ever_visible,
                 "duration_since_start_secs": duration_since_start.as_secs_f32(),
             })),
@@ -1237,9 +1220,6 @@ impl TelemetryEvent {
                 "terminal_session_id": terminal_session_id,
             })),
             TelemetryEvent::BootstrappingSucceeded(info) => Some(json!(info)),
-            TelemetryEvent::SSHBootstrapAttempt(remote_shell) => {
-                Some(json!({ "shell": remote_shell.as_str() }))
-            }
             TelemetryEvent::OpenContextMenu { context_menu_info } => Some(
                 json!({ "type": context_menu_info.type_for_telemetry(), "open_method": context_menu_info.open_method_for_telemetry() }),
             ),
@@ -1458,10 +1438,6 @@ impl TelemetryEvent {
             TelemetryEvent::DeclineSubshellBootstrap { remember } => {
                 Some(json!({ "remember": remember }))
             }
-            TelemetryEvent::WarpifyFooterShown { is_ssh }
-            | TelemetryEvent::WarpifyFooterAcceptedWarpify { is_ssh } => {
-                Some(json!({ "is_ssh": is_ssh }))
-            }
             TelemetryEvent::ToggleSameLinePrompt { enabled } => Some(json!({ "enabled": enabled })),
             TelemetryEvent::TriggerSubshellBootstrap {
                 triggered_by_rc_file_snippet,
@@ -1529,7 +1505,6 @@ impl TelemetryEvent {
             TelemetryEvent::ToggleNewWindowsAtCustomSize { enabled } => {
                 Some(json!({"enabled": enabled}))
             }
-            TelemetryEvent::ToggleSshWarpification { enabled } => Some(json!({"enabled": enabled})),
             TelemetryEvent::JoinedSharedSession { session_id } => Some(json!({
                 "session_id": session_id,
             })),
@@ -1750,7 +1725,8 @@ impl TelemetryEvent {
             | TelemetryEvent::AddAddedSubshellCommand
             | TelemetryEvent::RemoveAddedSubshellCommand
             | TelemetryEvent::ReceivedSubshellRcFileDcs
-            | TelemetryEvent::SSHControlMasterError
+            | TelemetryEvent::WarpifyFooterShown
+            | TelemetryEvent::WarpifyFooterAcceptedWarpify
             | TelemetryEvent::ShowAliasExpansionBanner
             | TelemetryEvent::EnableAliasExpansionFromBanner
             | TelemetryEvent::DismissAliasExpansionBanner
@@ -1852,8 +1828,6 @@ impl TelemetryEvent {
             | TelemetryEvent::AppStartup(_)
             | TelemetryEvent::LoggedOutStartup
             | TelemetryEvent::DownloadSource(_)
-            | TelemetryEvent::SSHBootstrapAttempt(_)
-            | TelemetryEvent::SSHControlMasterError
             | TelemetryEvent::KeybindingChanged { .. }
             | TelemetryEvent::KeybindingResetToDefault { .. }
             | TelemetryEvent::KeybindingRemoved { .. }
@@ -1961,8 +1935,8 @@ impl TelemetryEvent {
             | TelemetryEvent::AddAddedSubshellCommand
             | TelemetryEvent::RemoveAddedSubshellCommand
             | TelemetryEvent::ReceivedSubshellRcFileDcs
-            | TelemetryEvent::WarpifyFooterShown { .. }
-            | TelemetryEvent::WarpifyFooterAcceptedWarpify { .. }
+            | TelemetryEvent::WarpifyFooterShown
+            | TelemetryEvent::WarpifyFooterAcceptedWarpify
             | TelemetryEvent::ShowAliasExpansionBanner
             | TelemetryEvent::EnableAliasExpansionFromBanner
             | TelemetryEvent::DismissAliasExpansionBanner
@@ -2023,7 +1997,6 @@ impl TelemetryEvent {
             | TelemetryEvent::WorkflowAliasRemoved { .. }
             | TelemetryEvent::WorkflowAliasEnvVarsAttached { .. }
             | TelemetryEvent::WorkflowAliasArgumentEdited { .. }
-            | TelemetryEvent::ToggleSshWarpification { .. }
             | TelemetryEvent::SettingsImportInitiated
             | TelemetryEvent::ImageReceived { .. }
             | TelemetryEvent::ShellTerminatedPrematurely { .. }
@@ -2149,8 +2122,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::AppStartup => EnablementState::Always,
             Self::LoggedOutStartup => EnablementState::Always,
             Self::DownloadSource => EnablementState::Always,
-            Self::SSHBootstrapAttempt => EnablementState::Always,
-            Self::SSHControlMasterError => EnablementState::Always,
             Self::KeybindingChanged => EnablementState::Always,
             Self::KeybindingResetToDefault => EnablementState::Always,
             Self::KeybindingRemoved => EnablementState::Always,
@@ -2248,7 +2219,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::TriggerSubshellBootstrap => EnablementState::Always,
             Self::AddDenylistedSubshellCommand => EnablementState::Always,
             Self::RemoveDenylistedSubshellCommand => EnablementState::Always,
-            Self::ToggleSshWarpification => EnablementState::Always,
             Self::WarpifyFooterShown | Self::WarpifyFooterAcceptedWarpify => {
                 EnablementState::Always
             }
@@ -2402,8 +2372,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::LoggedOutStartup => "Logged-out App Startup",
             Self::DownloadSource => "App Download Source",
             Self::BaselineCommandLatency => "BaselineCommand Latency",
-            Self::SSHBootstrapAttempt => "SSH Bootstrap Attempt",
-            Self::SSHControlMasterError => "SSH ControlMaster Error",
             Self::SetNewWindowsAtCustomSize => "Set New Windows at Custom Size",
             Self::ToggleNewWindowsAtCustomSize => "Toggle New Windows at Custom Size",
             Self::KeybindingChanged => "Keybinding Changed",
@@ -2510,7 +2478,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::AddAddedSubshellCommand => "Add Added Subshell Command",
             Self::RemoveAddedSubshellCommand => "Remove Added Subshell Command",
             Self::ReceivedSubshellRcFileDcs => "Received Subshell RC File DCS",
-            Self::ToggleSshWarpification => "Toggle SSH Warpification",
             Self::WarpifyFooterShown => "Warpify Footer Shown",
             Self::WarpifyFooterAcceptedWarpify => "Warpify Footer Accepted Warpify",
             Self::ShowAliasExpansionBanner => "Show Alias Expansion Banner",
@@ -2704,10 +2671,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
             Self::LoggedOutStartup => "Started Warp in the logged-out / signed-out state",
             Self::DownloadSource => {
                 "Whether the Warp was installed from the home page or through homebrew"
-            }
-            Self::SSHBootstrapAttempt => "Attempted bootstrapping for an SSH session",
-            Self::SSHControlMasterError => {
-                "Encountered a ControlMaster error during an SSH session"
             }
             Self::KeybindingChanged => "Edited a custom keybinding",
             Self::KeybindingResetToDefault => "Reset a custom keybinding to its default",
@@ -2908,7 +2871,6 @@ impl TelemetryEventDesc for TelemetryEventDiscriminants {
                 "Removed a command from the list of commands to automatically Warpify via Warp's subshell wrapper"
             }
             Self::ReceivedSubshellRcFileDcs => "Spawned a subshell to be automatically Warpified",
-            Self::ToggleSshWarpification => "Changed the setting for SSH sessions to be warified",
             Self::WarpifyFooterShown => {
                 "Displayed the warpify footer for a detected subshell or SSH session"
             }

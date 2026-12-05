@@ -46,6 +46,15 @@ impl ClipboardSync {
         me
     }
 
+    /// One that never syncs on its own, for tests.
+    #[cfg(test)]
+    pub fn mock(_ctx: &mut ModelContext<Self>) -> Self {
+        Self {
+            running: false,
+            again: false,
+        }
+    }
+
     fn schedule(after: Duration, ctx: &mut ModelContext<Self>) {
         ctx.spawn(async move { Timer::after(after).await }, |me, _, ctx| {
             me.sync(ctx);

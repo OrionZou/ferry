@@ -68,7 +68,7 @@ use crate::settings::{
     ExtraMetaKeys, GPUSettings, GlobalHotkeyMode, InputSettings, InputSettingsChangedEvent,
     LinuxSelectionClipboard, MiddleClickPasteEnabled, MouseScrollMultiplier, PreferLowPowerGPU,
     PreferredGraphicsBackend, QuakeModeSettings, ScrollSettings, ScrollSettingsChangedEvent,
-    SelectionSettings, ShowAutosuggestionIgnoreButton, ShowChangelogAfterUpdate, SshSettings,
+    SelectionSettings, ShowAutosuggestionIgnoreButton, ShowChangelogAfterUpdate,
     SyntaxHighlighting, TabBehavior, UserNativeRedirectPreference, VimModeEnabled, VimStatusBar,
     VimUnnamedSystemClipboard, DEFAULT_QUAKE_MODE_SIZE_PERCENTAGES,
     QUAKE_WINDOW_AUTOHIDE_SUPPORTED,
@@ -298,15 +298,6 @@ pub fn init_actions_from_parent_view<T: Action + Clone>(
         )
         .with_enabled(|| FeatureFlag::AllowIgnoringInputSuggestions.is_enabled()),
     ];
-
-    toggle_binding_pairs.push(ToggleSettingActionPair::new(
-        "reuse existing SSH ControlMaster in the Warp SSH wrapper",
-        builder(SettingsAction::FeaturesPageToggle(
-            FeaturesPageAction::ToggleSshReuseControlMaster,
-        )),
-        context,
-        flags::SSH_REUSE_CONTROL_MASTER_CONTEXT_FLAG,
-    ));
 
     toggle_binding_pairs.push(ToggleSettingActionPair::new(
         "show tooltip on click on links",
@@ -609,7 +600,6 @@ pub enum FeaturesPageAction {
     ToggleAutocompleteSymbols,
     ToggleLinuxClipboardSelection,
     ToggleOpenLinksInDesktopApp,
-    ToggleSshReuseControlMaster,
     ToggleSnackbar,
     ToggleLinkTooltip,
     ToggleCompletionsOpenWhileTyping,
@@ -788,14 +778,6 @@ impl FeaturesPageAction {
             Self::ToggleAutocompleteSymbols => TelemetryEvent::FeaturesPageAction {
                 action: "ToggleAutocompleteSymbols".to_string(),
                 value: to_string(*AppEditorSettings::as_ref(ctx).autocomplete_symbols),
-            },
-            Self::ToggleSshReuseControlMaster => TelemetryEvent::FeaturesPageAction {
-                action: "ToggleSshReuseControlMaster".to_string(),
-                value: to_string(
-                    *SshSettings::as_ref(ctx)
-                        .reuse_existing_control_master
-                        .value(),
-                ),
             },
             Self::SetGlobalHotkeyMode(mode) => TelemetryEvent::FeaturesPageAction {
                 action: "SetGlobalHotkeyMode".to_string(),
@@ -1308,13 +1290,6 @@ impl TypedActionView for FeaturesPageView {
                         .autocomplete_symbols
                         .toggle_and_save_value(ctx));
                 })
-            }
-            ToggleSshReuseControlMaster => {
-                SshSettings::handle(ctx).update(ctx, |ssh_settings, ctx| {
-                    report_if_error!(ssh_settings
-                        .reuse_existing_control_master
-                        .toggle_and_save_value(ctx));
-                });
             }
             OpenUrl(url) => {
                 ctx.open_url(url.as_str());

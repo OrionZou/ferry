@@ -1,8 +1,8 @@
 //! Client for this build's own account backend, a Supabase project.
 //!
 //! Accounts live in Supabase Auth rather than in Warp's Firebase project. Only the calls the
-//! app needs are implemented: password sign-in and sign-up, the one-time codes that confirm a
-//! sign-up or reset a password, changing the password or display name, refreshing a session,
+//! app needs are implemented: password sign-in and sign-up, signing in with Google or GitHub
+//! in the browser, the one-time codes that confirm a sign-up or reset a password, changing the password or display name, refreshing a session,
 //! and signing out. See <https://supabase.com/docs/reference/api/introduction> for the REST
 //! API.
 //!
@@ -111,6 +111,71 @@ impl EmailCodeKind {
             Self::Recovery => "recovery",
         }
     }
+}
+
+/// An identity provider the user can sign in with in the browser, instead of with a password.
+/// Supabase links the provider's identity to an existing account with the same verified email
+/// address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OAuthProvider {
+    Google,
+    GitHub,
+}
+
+impl OAuthProvider {
+    /// The provider's name in Supabase Auth.
+    fn id(self) -> &'static str {
+        match self {
+            Self::Google => "google",
+            Self::GitHub => "github",
+        }
+    }
+
+    /// The provider's name as shown to the user.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Google => "Google",
+            Self::GitHub => "GitHub",
+        }
+    }
+}
+
+/// The page that starts signing in with `provider`, to be opened in the browser. After the
+/// user has signed in there, Supabase sends the browser to `redirect_to` with a `code` query
+/// parameter (or `error` and `error_description`), which [`exchange_oauth_code`] turns into a
+/// session together with the verifier that `code_challenge` was derived from (PKCE, S256).
+pub fn oauth_authorize_url(
+    provider: OAuthProvider,
+    redirect_to: &str,
+    code_challenge: &str,
+) -> String {
+    let mut url = url::Url::parse(&format!("{}/auth/v1/authorize", project_url()))
+        .expect("the project URL is a valid URL");
+    url.query_pairs_mut()
+        .append_pair("provider", provider.id())
+        .append_pair("redirect_to", redirect_to)
+        .append_pair("code_challenge", code_challenge)
+        .append_pair("code_challenge_method", "s256");
+    url.into()
+}
+
+/// A fresh PKCE verifier and the S256 challenge derived from it, for one sign-in with a
+/// provider. Returns `(code_challenge, code_verifier)`.
+pub fn new_oauth_pkce_pair() -> (String, String) {
+    let (challenge, verifier) = oauth2::PkceCodeChallenge::new_random_sha256();
+    (challenge.as_str().to_owned(), verifier.into_secret())
+}
+
+/// Exchanges the code that the browser brought back from signing in with a provider for a
+/// session. A code can be used once, and only with the verifier of the flow that started it.
+pub async fn exchange_oauth_code(
+    client: &http_client::Client,
+    auth_code: &str,
+    code_verifier: &str,
+) -> Result<AccountLogin, AccountAuthError> {
+    let body = serde_json::json!({ "auth_code": auth_code, "code_verifier": code_verifier });
+    let response = post(client, "/auth/v1/token?grant_type=pkce", None, &body).await?;
+    parse_session(&response)
 }
 
 /// Changes to make to the signed-in account. Fields that are `None` are left as they are.
@@ -453,7 +518,13 @@ impl UserBody {
             local_id: UserUid::new(&self.id),
             metadata: UserMetadata {
                 email: self.email.clone().unwrap_or_default(),
-                display_name: metadata_text(&["display_name", "full_name", "name"]),
+                display_name: metadata_text(&[
+                    "display_name",
+                    "full_name",
+                    "name",
+                    "user_name",
+                    "preferred_username",
+                ]),
                 photo_url: metadata_text(&["avatar_url", "picture"]),
             },
             is_onboarded: true,

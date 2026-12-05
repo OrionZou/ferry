@@ -250,6 +250,15 @@ impl AuthSession {
         supabase::verify_email_code(&self.client, kind, email, code).await
     }
 
+    /// Exchanges the code from signing in with a provider in the browser for a session.
+    pub async fn exchange_oauth_code(
+        &self,
+        auth_code: &str,
+        code_verifier: &str,
+    ) -> StdResult<AccountLogin, AccountAuthError> {
+        supabase::exchange_oauth_code(&self.client, auth_code, code_verifier).await
+    }
+
     /// Changes the account that `access_token` belongs to.
     pub async fn update_account(
         &self,

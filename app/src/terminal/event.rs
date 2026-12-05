@@ -62,19 +62,8 @@ pub enum Event {
     Exit {
         reason: ExitReason,
     },
-    /// An indication that we are about to initiate an interactive SSH session
-    /// (which may or may not use the SSH wrapper).
-    PreInteractiveSSHSession,
-    /// An indication that a successful SSH connection was initiated via the
-    /// SSH wrapper.  The argument is the name of the remote shell.
-    SSH(String),
-    /// Sent when the model detects an SSH ControlMaster error, which means that
-    /// completions reliant on command execution will not work.
-    SSHControlMasterError,
     TerminalModeSwapped(TerminalMode),
     ExecutedInBandCommand(ExecutedExecutorCommandEvent),
-    /// See comment above [crate::terminal::ModelEvent::DetectedEndOfSshLogin].
-    DetectedEndOfSshLogin(SshLoginStatus),
     InitSubshell(InitSubshellEvent),
     /// Emitted when the user's RC file has been executed in a subshell.
     SourcedRcFileInSubshell(SourcedRcFileInSubshellEvent),
@@ -144,14 +133,6 @@ pub struct SourcedRcFileInSubshellEvent {
 pub enum TerminalMode {
     AltScreen,
     BlockList,
-}
-
-#[derive(Clone, Debug)]
-pub enum SshLoginStatus {
-    /// We have some evidence login is complete but should check again.
-    RecheckBeforeWarpifying,
-    /// We have high confidence login is complete.
-    ReadyToWarpify,
 }
 
 #[derive(Clone, Debug)]
@@ -413,13 +394,7 @@ impl Debug for Event {
             Event::Bell => write!(f, "Bell"),
             Event::Exit { reason } => write!(f, "Exit({reason:?})"),
             Event::CursorBlinkingChange(blinking) => write!(f, "CursorBlinking({blinking})"),
-            Event::PreInteractiveSSHSession => write!(f, "Pre-Interactive SSH Session"),
-            Event::SSH(remote_shell) => write!(f, "SSH(remote shell: {remote_shell}"),
-            Event::SSHControlMasterError => write!(f, "SSH ControlMaster error"),
             Event::TerminalModeSwapped(_) => write!(f, "Terminal mode swapped"),
-            Event::DetectedEndOfSshLogin(check_type) => {
-                write!(f, "DetectedEndOfSshLogin: {check_type:?}")
-            }
             Event::ExecutedInBandCommand(event) => write!(
                 f,
                 "Executed in-band command with ID {} and exit code {}",

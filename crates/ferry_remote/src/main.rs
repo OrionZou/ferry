@@ -22,7 +22,7 @@ mod cli {
     };
     use ferry_remote::remote::{self, SshTarget};
     use ferry_remote::terminal::text;
-    use ferry_remote::{clipboard, daemon, firewall, history, proxy};
+    use ferry_remote::{clipboard, config, daemon, firewall, history, identity, proxy, visitors};
 
     const USAGE: &str = "\
 Usage:
@@ -35,6 +35,13 @@ Usage:
 
 On the remote host:
   ferry-remote list [--json]                   sessions on this host
+  ferry-remote status                          this host's version, settings, daemon and
+                                                   sessions, as JSON
+  ferry-remote config set KEY=VALUE...         change this host's settings (see
+                                                   ~/.ferry-remote/config.toml)
+  ferry-remote restart-daemon                  stop the daemon when it runs no sessions, so
+                                                   that it starts again with the current
+                                                   settings (~/.ferry-remote/config.toml)
   ferry-remote kill SESSION                    end a running session
   ferry-remote clipboard [--latest | --dir]    files pasted into this host's sessions
   ferry-remote history [--session NAME] [--max-bytes N] [--before-attach]
@@ -64,6 +71,22 @@ Options:
             Some("daemon") => daemon::run().map(|_| 0),
             Some("proxy") => proxy::run().map(|_| 0),
             Some("list") => list_local(args.iter().any(|arg| arg == "--json")),
+            Some("status") => status_local(),
+            Some("config") if args.get(1).map(String::as_str) == Some("set") => {
+                set_config(&args[2..])
+            }
+            Some("restart-daemon") => {
+                let restarted = proxy::restart_daemon()?;
+                println!(
+                    "{}",
+                    if restarted {
+                        "stopped the daemon; the next connection starts it with the current settings"
+                    } else {
+                        "no daemon is running"
+                    }
+                );
+                Ok(0)
+            }
             Some("kill") => {
                 let name = args.get(1).context("missing SESSION")?;
                 kill_local(name)
@@ -322,6 +345,67 @@ Options:
             return Ok(0);
         }
         print!("{}", sessions_table(&sessions, now_unix()));
+        Ok(0)
+    }
+
+    /// `ferry-remote status`: what Ferry's settings show of this host as a remote host.
+    fn status_local() -> Result<i32> {
+        let (config, config_warnings) = config::load();
+        let daemon = proxy::running_daemon_info();
+        let sessions = match proxy::connect_existing()? {
+            None => Vec::new(),
+            Some(mut stream) => {
+                let hello = ClientMessage::Hello(Hello {
+                    version: PROTOCOL_VERSION,
+                    request: Request::List,
+                });
+                write_frame(&mut stream, &hello.encode())?;
+                match ServerMessage::read_from(&mut stream)? {
+                    ServerMessage::Sessions(sessions) => sessions,
+                    _ => Vec::new(),
+                }
+            }
+        };
+        let status = serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "machine_hash": identity::local_machine_hash(),
+            "hostname": identity::local_hostname(),
+            "username": identity::local_username(),
+            "visitors": visitors::load(),
+            "config_path": config::path().ok(),
+            "config": config,
+            "config_warnings": config_warnings,
+            "daemon": daemon,
+            "sessions": sessions,
+        });
+        println!("{status}");
+        Ok(0)
+    }
+
+    /// `ferry-remote config set KEY=VALUE...`: changes settings in `~/.ferry-remote/config.toml`,
+    /// keeping the others, and refuses values the daemon would not accept.
+    fn set_config(pairs: &[String]) -> Result<i32> {
+        anyhow::ensure!(
+            !pairs.is_empty(),
+            "usage: ferry-remote config set KEY=VALUE..."
+        );
+        let (current, _) = config::load();
+        let mut text = current.to_toml();
+        for pair in pairs {
+            let (key, value) = pair
+                .split_once('=')
+                .with_context(|| format!("expected KEY=VALUE, got {pair:?}"))?;
+            text.push_str(&format!("{} = {}\n", key.trim(), value.trim()));
+        }
+        let (updated, warnings) = config::parse(&text);
+        anyhow::ensure!(warnings.is_empty(), "{}", warnings.join("; "));
+        let path = config::path()?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(&path, updated.to_toml())
+            .with_context(|| format!("could not write {}", path.display()))?;
+        println!("{}", serde_json::to_string(&updated)?);
         Ok(0)
     }
 

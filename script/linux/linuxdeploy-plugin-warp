@@ -81,4 +81,16 @@ echo "Copying bundled resources to $DEST_RESOURCES"
 mkdir -p "$DEST_RESOURCES"
 cp -R "$WARP_BUNDLED_RESOURCES_DIR/." "$DEST_RESOURCES/"
 
+# Ferry's ferry-remote and the workers it installs on remote hosts were staged next to the
+# resources (see bundle_install); Ferry looks for them next to its binary.
+STAGED_INSTALL_DIR="$(dirname "$WARP_BUNDLED_RESOURCES_DIR")"
+if [ -f "$STAGED_INSTALL_DIR/ferry-remote" ]; then
+  echo "Copying ferry-remote to $OPT_DIR"
+  cp -p "$STAGED_INSTALL_DIR/ferry-remote" "$OPT_DIR/ferry-remote"
+fi
+if [ -d "$STAGED_INSTALL_DIR/ferry-remote-binaries" ]; then
+  echo "Copying ferry-remote-binaries to $OPT_DIR"
+  cp -R "$STAGED_INSTALL_DIR/ferry-remote-binaries" "$OPT_DIR/"
+fi
+
 echo "Successfully restructured AppDir for Warp"

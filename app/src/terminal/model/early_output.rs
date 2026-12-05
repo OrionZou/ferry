@@ -16,7 +16,6 @@ use super::session::SessionInfo;
 use crate::safe_debug;
 use crate::terminal::event::Event as TerminalEvent;
 use crate::terminal::event_listener::ChannelEventListener;
-use crate::terminal::view::CONTROL_MASTER_ERROR_REGEX;
 
 #[cfg(test)]
 #[path = "early_output_tests.rs"]
@@ -381,23 +380,7 @@ impl ansi::Handler for EarlyOutputHandler<'_> {
 
             ScrollDelta::zero()
         } else {
-            let lines_scrolled = delegate!(self.linefeed());
-
-            // SSH ControlMaster errors _should_ be categorized as background output.
-            // To avoid checking on every character of background input, we only
-            // match the most recent line after it is completed.
-            if let Some(block) = self.block_list.background_block_mut() {
-                let last_line = block
-                    .output_grid()
-                    .contents_to_string(false /* include_escape_sequences */, Some(1));
-                if CONTROL_MASTER_ERROR_REGEX.is_match(&last_line) {
-                    self.inner()
-                        .event_proxy
-                        .send_terminal_event(TerminalEvent::SSHControlMasterError);
-                }
-            }
-
-            lines_scrolled
+            delegate!(self.linefeed())
         }
     }
 

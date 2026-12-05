@@ -1483,7 +1483,8 @@ fn render_new_tab_button(
     .finish()
 }
 
-/// The "Tabs | Remote hosts" switch at the top of the panel.
+/// The "Tabs | Devices" switch at the top of the panel. The selected tab is wider and filled with
+/// a dark (in light themes) solid color, so which one is showing reads at a glance.
 fn render_mode_switcher(
     state: &VerticalTabsPanelState,
     appearance: &Appearance,
@@ -1495,27 +1496,29 @@ fn render_mode_switcher(
         let theme = appearance.theme();
         let is_selected = state.mode == mode;
         let font = appearance.ui_font_family();
+        let selected_background: WarpThemeFill = internal_colors::neutral_7(theme).into();
         let text_color = if is_selected {
-            theme.main_text_color(theme.background())
+            theme.main_text_color(selected_background)
         } else {
             theme.sub_text_color(theme.background())
         };
-        Shrinkable::new(
-            1.,
+        Expanded::new(
+            if is_selected { 1.6 } else { 1. },
             Hoverable::new(mouse_state, move |hover| {
-                let text = Text::new_inline(i18n::tr(label).to_owned(), font, 12.)
-                    .with_style(if is_selected {
-                        Properties::default().weight(Weight::Semibold)
-                    } else {
-                        Properties::default()
-                    })
-                    .with_color(text_color.into())
-                    .finish();
+                let text =
+                    Text::new_inline(i18n::tr_ctx("panel mode", label).to_owned(), font, 12.)
+                        .with_style(if is_selected {
+                            Properties::default().weight(Weight::Bold)
+                        } else {
+                            Properties::default()
+                        })
+                        .with_color(text_color.into())
+                        .finish();
                 let mut container = Container::new(Align::new(text).finish())
-                    .with_padding(Padding::uniform(4.))
+                    .with_padding(Padding::uniform(5.))
                     .with_corner_radius(CornerRadius::with_all(CONTROL_BAR_BUTTON_RADIUS));
                 if is_selected {
-                    container = container.with_background(internal_colors::fg_overlay_3(theme));
+                    container = container.with_background(selected_background);
                 } else if hover.is_hovered() {
                     container = container.with_background(internal_colors::fg_overlay_2(theme));
                 }
@@ -1539,7 +1542,7 @@ fn render_mode_switcher(
                 state.tabs_mode_mouse_state.clone(),
             ))
             .with_child(segment(
-                "Remote hosts",
+                "Devices",
                 VerticalTabsPanelMode::RemoteHosts,
                 state.remote_hosts_mode_mouse_state.clone(),
             ))

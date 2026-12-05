@@ -146,38 +146,6 @@ fn verify_login_shell(shell: &str) -> TestStep {
 }
 
 /// A macro to generate a test function to validate that we are able to
-/// bootstrap a given remote shell when using ssh.
-macro_rules! generate_can_bootstrap_ssh_wrapper_test_for_shell {
-    ($fn_name:ident, $shell:literal) => {
-        /// Ensure we can successfully ssh into a $shell remote shell and bootstrap it
-        /// successfully.
-        pub fn $fn_name() -> Builder {
-            new_builder()
-                // TODO(CORE-2333) PowerShell has no SSH wrapper.
-                .set_should_run_test(|| {
-                    let (starter, _) = current_shell_starter_and_version();
-                    starter.shell_type() != ShellType::PowerShell
-                })
-                .with_step(wait_until_bootstrapped_single_pane_for_tab(0))
-                .with_step(setup_gcloud_sdk())
-                .with_step(enter_ssh_command($shell))
-                .with_step(wait_for_password_prompt(0 /*tab_idx*/, $shell))
-                .with_step(
-                    enter_ssh_password().set_post_step_pause(std::time::Duration::from_millis(250)),
-                )
-                .with_step(wait_until_bootstrapped_single_pane_for_tab(0))
-                .with_step(
-                    new_step_with_default_assertions(
-                        "Assert active block is part of a remote session",
-                    )
-                    .add_assertion(assert_active_block_is_remote($shell, "ubuntu-14-04")),
-                )
-                .with_step(verify_login_shell($shell))
-        }
-    };
-}
-
-/// A macro to generate a test function to validate that we are able to
 /// successfully start (but not bootstrap) an ssh connection with the given
 /// remote shell.  Verifies that the ssh connection worked by asserting that
 /// there is still a long-running block after entering the password, and that
@@ -220,36 +188,6 @@ macro_rules! generate_long_running_block_ssh_test_for_shell {
 
 // Generate test methods to validate expected ssh behavior for a variety of
 // remote shells.
-generate_can_bootstrap_ssh_wrapper_test_for_shell!(test_ssh_wrapper_into_bash, "bash");
-generate_can_bootstrap_ssh_wrapper_test_for_shell!(test_ssh_wrapper_into_zsh, "zsh");
 generate_long_running_block_ssh_test_for_shell!(test_ssh_into_fish, "fish", prompt_regex: r"\nfish@ubuntu-14-04 ~>$");
 generate_long_running_block_ssh_test_for_shell!(test_ssh_into_sh, "sh", prompt_regex: r"\n\$ $");
 generate_long_running_block_ssh_test_for_shell!(test_ssh_into_ash, "ash", prompt_regex: r"\n\$ $");
-
-/// Tests a regression with the startup shell setting and SSH proxies.
-/// See WAR-6337 for details - if `$SHELL` is not set to a valid executable file
-/// path, SSH fails to execute proxy commands (like the one this test uses for
-/// gcloud).
-pub fn test_ssh_with_shell_override() -> Builder {
-    new_builder()
-        // TODO(CORE-2333) PowerShell has no SSH wrapper.
-        .set_should_run_test(|| {
-            let (starter, _) = current_shell_starter_and_version();
-            starter.shell_type() != ShellType::PowerShell
-        })
-        .with_user_defaults(HashMap::from([(
-            StartupShellOverride::storage_key().to_owned(),
-            serde_json::to_string(&StartupShell::Zsh).expect("Can serialize setting as JSON"),
-        )]))
-        .with_step(wait_until_bootstrapped_single_pane_for_tab(0))
-        .with_step(setup_gcloud_sdk())
-        .with_step(enter_ssh_command("bash"))
-        .with_step(wait_for_password_prompt(0, "bash"))
-        .with_step(enter_ssh_password())
-        .with_step(wait_until_bootstrapped_single_pane_for_tab(0))
-        .with_step(
-            new_step_with_default_assertions("Assert active block is part of a remote session")
-                .add_assertion(assert_active_block_is_remote("bash", "ubuntu-14-04")),
-        )
-        .with_step(verify_login_shell("bash"))
-}

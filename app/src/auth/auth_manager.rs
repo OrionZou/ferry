@@ -1,4 +1,5 @@
 use std::result::Result as StdResult;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
@@ -27,8 +28,9 @@ use crate::persistence::ModelEvent;
 use crate::server::cloud_objects::update_manager::UpdateManager;
 use crate::server::graphql::get_user_facing_error_message;
 use crate::server::server_api::auth::{
-    AccountAuthError, AccountLogin, AccountUpdate, AnonymousUserCreationError, AuthClient,
-    EmailCodeKind, FetchUserResult, SignUpOutcome, UserAuthenticationError,
+    new_oauth_pkce_pair, oauth_authorize_url, AccountAuthError, AccountLogin, AccountUpdate,
+    AnonymousUserCreationError, AuthClient, EmailCodeKind, FetchUserResult, OAuthCallback,
+    OAuthCallbackListener, OAuthProvider, OAuthWaitError, SignUpOutcome, UserAuthenticationError,
     MAX_DISPLAY_NAME_LENGTH, MIN_PASSWORD_LENGTH,
 };
 use crate::server::server_api::{ServerApi, ServerApiProvider};
@@ -168,6 +170,24 @@ pub struct AuthManager {
     /// refresh succeeds first, the startup one, one of its retries or one made because a
     /// token was needed, completes the sign-in.
     account_sign_in_pending: bool,
+    /// Stops the sign-in with Google or GitHub that is waiting for the browser, if any.
+    browser_sign_in_cancel: Option<Arc<AtomicBool>>,
+    /// Identifies the latest sign-in in the browser. One that finishes to find another
+    /// number here was cancelled or superseded, and its outcome is dropped.
+    browser_sign_in_attempt: u64,
+}
+
+/// How long a sign-in with Google or GitHub waits for the browser to come back.
+const BROWSER_SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// Why a sign-in in the browser did not produce a session.
+enum BrowserSignInFailure {
+    /// The user started another sign-in or cancelled this one.
+    Cancelled,
+    /// The browser never came back.
+    TimedOut,
+    /// The provider or the account service refused, or could not be reached.
+    Account(AccountAuthError),
 }
 
 impl AuthManager {
@@ -189,6 +209,8 @@ impl AuthManager {
             failed_account_refreshes: 0,
             account_refresh_retry: 0,
             account_sign_in_pending: false,
+            browser_sign_in_cancel: None,
+            browser_sign_in_attempt: 0,
         }
     }
 
@@ -210,6 +232,8 @@ impl AuthManager {
             failed_account_refreshes: 0,
             account_refresh_retry: 0,
             account_sign_in_pending: false,
+            browser_sign_in_cancel: None,
+            browser_sign_in_attempt: 0,
         }
     }
 
@@ -470,6 +494,88 @@ impl AuthManager {
                 Err(error) => Self::on_password_auth_failed(error, ctx),
             },
         );
+    }
+
+    /// Signs in with Google or GitHub: opens the provider's sign-in page in the browser and
+    /// waits for the browser to come back to a port on the loopback interface. An account
+    /// is created on the first sign-in, or linked to the account with the same verified
+    /// email address. Emits [`AuthManagerEvent::AuthComplete`] or
+    /// [`AuthManagerEvent::PasswordAuthFailed`]; nothing if the sign-in is cancelled with
+    /// [`Self::cancel_browser_sign_in`] or replaced by another one.
+    pub fn sign_in_with_browser(&mut self, provider: OAuthProvider, ctx: &mut ModelContext<Self>) {
+        self.cancel_browser_sign_in();
+
+        let listener = match OAuthCallbackListener::bind() {
+            Ok(listener) => listener,
+            Err(error) => {
+                log::warn!("Could not listen for the sign-in in the browser: {error}");
+                ctx.emit(AuthManagerEvent::PasswordAuthFailed {
+                    message: i18n::tr("Could not start signing in in the browser.").to_owned(),
+                });
+                return;
+            }
+        };
+        let (code_challenge, code_verifier) = new_oauth_pkce_pair();
+        let url = oauth_authorize_url(provider, &listener.redirect_uri(), &code_challenge);
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.browser_sign_in_cancel = Some(cancel.clone());
+        let attempt = self.browser_sign_in_attempt;
+        log::info!("Signing in with {} in the browser", provider.display_name());
+        ctx.open_url(&url);
+
+        let auth_client = self.auth_client.clone();
+        let _ = ctx.spawn(
+            async move {
+                let callback =
+                    blocking::unblock(move || listener.wait(BROWSER_SIGN_IN_TIMEOUT, &cancel))
+                        .await;
+                match callback {
+                    Ok(OAuthCallback::Code(code)) => auth_client
+                        .exchange_oauth_code(code, code_verifier)
+                        .await
+                        .map_err(BrowserSignInFailure::Account),
+                    Ok(OAuthCallback::Error { code, description }) => {
+                        Err(BrowserSignInFailure::Account(AccountAuthError::Rejected {
+                            code,
+                            message: description,
+                        }))
+                    }
+                    Err(OAuthWaitError::Cancelled) => Err(BrowserSignInFailure::Cancelled),
+                    Err(OAuthWaitError::TimedOut) => Err(BrowserSignInFailure::TimedOut),
+                    Err(OAuthWaitError::Io(error)) => Err(BrowserSignInFailure::Account(
+                        AccountAuthError::Unexpected(anyhow!(error)),
+                    )),
+                }
+            },
+            move |me, result, ctx| {
+                if me.browser_sign_in_attempt != attempt {
+                    return;
+                }
+                me.browser_sign_in_cancel = None;
+                let message = match result {
+                    Ok(login) => return me.on_account_login(login, false, ctx),
+                    Err(BrowserSignInFailure::Cancelled) => return,
+                    Err(BrowserSignInFailure::TimedOut) => {
+                        i18n::tr("Signing in in the browser took too long. Please try again.")
+                            .to_owned()
+                    }
+                    Err(BrowserSignInFailure::Account(error)) => {
+                        log::warn!("Signing in in the browser failed: {error:#}");
+                        browser_sign_in_error_message(&error)
+                    }
+                };
+                ctx.emit(AuthManagerEvent::PasswordAuthFailed { message });
+            },
+        );
+    }
+
+    /// Stops waiting for the browser to come back from signing in with a provider.
+    pub fn cancel_browser_sign_in(&mut self) {
+        if let Some(cancel) = self.browser_sign_in_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.browser_sign_in_attempt += 1;
     }
 
     /// Creates an account with an email address and password. Emits
@@ -1364,6 +1470,30 @@ fn reveals_nothing_about_accounts(error: &AccountAuthError) -> bool {
 
 /// Describes a failed request to the account backend to the user, in the UI language.
 /// Neither passwords nor codes are part of the message.
+/// What to tell the user when signing in with Google or GitHub failed.
+fn browser_sign_in_error_message(error: &AccountAuthError) -> String {
+    let AccountAuthError::Rejected { code, message } = error else {
+        return password_auth_error_message(error);
+    };
+    let known = match code.as_str() {
+        "access_denied" => "Signing in was cancelled in the browser.",
+        "provider_email_needs_verification" => {
+            "Verify your email address with the provider, then try again."
+        }
+        "user_banned" => "This account has been disabled.",
+        "signup_disabled" => "Sign-ups are currently disabled.",
+        // The provider's or the account service's own description, which is only
+        // available in English.
+        _ => {
+            return i18n::tr!(
+                "Signing in in the browser failed: {message}",
+                message = message
+            )
+        }
+    };
+    i18n::tr(known).to_owned()
+}
+
 fn password_auth_error_message(error: &AccountAuthError) -> String {
     let AccountAuthError::Rejected { code, message } = error else {
         return i18n::tr("Could not reach the account service. Check your network connection.")

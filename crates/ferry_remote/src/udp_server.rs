@@ -34,7 +34,7 @@ use crate::skip;
 use crate::terminal::AltScreenTracker;
 
 /// The ports tried by default, as mosh does.
-pub const DEFAULT_PORTS: (u16, u16) = (60001, 61000);
+pub const DEFAULT_PORTS: (u16, u16) = crate::config::DEFAULT_UDP_PORTS;
 
 /// The most channels the daemon keeps; the one heard from least recently goes first.
 const MAX_CHANNELS: usize = 256;
@@ -103,20 +103,10 @@ pub fn get() -> Option<Arc<UdpServer>> {
         .clone()
 }
 
-/// The port range from `FERRY_REMOTE_UDP_PORTS` (`60001-61000`, `60001` or `off`).
+/// The ports clients may use: the daemon's settings (see [`crate::config`]), which
+/// `FERRY_REMOTE_UDP_PORTS` overrides.
 fn port_range() -> Option<(u16, u16)> {
-    let Ok(value) = std::env::var("FERRY_REMOTE_UDP_PORTS") else {
-        return Some(DEFAULT_PORTS);
-    };
-    let value = value.trim();
-    if value.eq_ignore_ascii_case("off") || value == "0" {
-        return None;
-    }
-    let (low, high) = value.split_once('-').unwrap_or((value, value));
-    match (low.trim().parse(), high.trim().parse()) {
-        (Ok(low), Ok(high)) if low <= high => Some((low, high)),
-        _ => Some(DEFAULT_PORTS),
-    }
+    crate::config::load().0.udp_port_range()
 }
 
 pub struct UdpServer {

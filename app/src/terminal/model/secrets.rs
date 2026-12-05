@@ -346,15 +346,25 @@ pub fn set_user_and_enterprise_secret_regexes<'a>(
     let mut seen_patterns: std::collections::HashSet<&str> =
         enterprise_secrets_vec.iter().map(|r| r.as_str()).collect();
 
+    // Ferry's built-in patterns (shared with ferry-remote and session sharing) always apply,
+    // whatever the user's list holds; they count as the user's.
+    let builtin_secrets_vec: Vec<&str> = secret_redact::BUILTIN
+        .iter()
+        .map(|pattern| pattern.regex)
+        .filter(|pattern| seen_patterns.insert(*pattern))
+        .collect();
+
     let filtered_user_secrets_vec: Vec<&'a regex::Regex> = user_secrets_vec
         .into_iter()
         .filter(|r| seen_patterns.insert(r.as_str()))
         .collect();
 
-    // Combine all secrets additively: enterprise first (highest priority), then filtered user
+    // Combine all secrets additively: enterprise first (highest priority), then built-in and
+    // filtered user ones
     let all_secrets = enterprise_secrets_vec
         .iter()
         .map(|regex| regex.as_str())
+        .chain(builtin_secrets_vec.iter().copied())
         .chain(filtered_user_secrets_vec.iter().map(|regex| regex.as_str()))
         .collect_vec();
 
@@ -373,7 +383,7 @@ pub fn set_user_and_enterprise_secret_regexes<'a>(
             dfas,
             level_metadata: RegexLevelMetadata {
                 enterprise_count: enterprise_secrets_vec.len(),
-                user_count: filtered_user_secrets_vec.len(),
+                user_count: builtin_secrets_vec.len() + filtered_user_secrets_vec.len(),
             },
         },
         Err(err) => {
