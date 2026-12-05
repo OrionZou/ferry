@@ -6,10 +6,10 @@
 //! not have the app's URL scheme registered. The code that arrives is useless without the
 //! PKCE verifier, which never leaves the app.
 
+use instant::{Duration, Instant};
 use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use instant::{Duration, Instant};
 
 use thiserror::Error;
 
