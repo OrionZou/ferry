@@ -372,12 +372,15 @@ mkdir -p "$d"
 t="$d/.upload.$$"
 cat > "$t"
 mv -f "$t" "$d/"{name}
-total=0
-for f in $(ls -t "$d"); do
-  s=$(wc -c < "$d/$f")
-  total=$((total + s))
-  if [ "$total" -gt {limit} ]; then rm -f "$d/$f"; fi
-done
+# Names may hold spaces (files saved by older versions): one per line, not split on words.
+ls -t "$d" | {{
+  total=0
+  while IFS= read -r f; do
+    s=$(wc -c < "$d/$f" 2>/dev/null) || s=0
+    total=$((total + s))
+    if [ "$total" -gt {limit} ]; then rm -f "$d/$f"; fi
+  done
+}}
 printf "%s
 " "$d/"{name}"#,
             name = remote::quote(&name),

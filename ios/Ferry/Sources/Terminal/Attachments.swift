@@ -14,8 +14,11 @@ enum Attachments {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        let forbidden = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
-        var base = original.unicodeScalars.map { forbidden.contains($0) ? "_" : String($0) }.joined()
+        // The path is put into the input field to be used in commands, so the name keeps to
+        // letters, digits and `-_.+,@=`: no spaces, quotes or other characters a shell reads.
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.+,@="))
+        var base = original.unicodeScalars.map { allowed.contains($0) ? String($0) : "_" }.joined()
+        while base.contains("__") { base = base.replacingOccurrences(of: "__", with: "_") }
         while base.hasPrefix(".") { base.removeFirst() }
         if base.isEmpty { base = "file" }
         if base.count > 150 { base = String(base.suffix(150)) }
