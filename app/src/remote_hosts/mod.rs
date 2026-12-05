@@ -362,6 +362,7 @@ impl RemoteHosts {
             })
             .filter(|device: &DeviceRecord| device.id != self.device_id)
             .collect();
+        let devices = device::dedupe_devices(devices);
 
         let mut entries: Vec<HostEntry> = self
             .entries

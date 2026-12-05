@@ -127,3 +127,50 @@ fn socket_unit_ports() {
         [2022]
     );
 }
+
+fn record(id: &str, machine: &str, user: &str, last_seen: Option<&str>) -> DeviceRecord {
+    DeviceRecord {
+        id: id.into(),
+        name: "orion-wp".into(),
+        os: "linux".into(),
+        username: user.into(),
+        ssh_port: 22,
+        ssh_listening: true,
+        addresses: vec![],
+        app_version: String::new(),
+        machine_hash: machine.into(),
+        last_seen: last_seen.map(str::to_owned),
+    }
+}
+
+#[test]
+fn duplicate_installations_keep_the_latest_report() {
+    let devices = vec![
+        record("old", "m1", "orion", Some("2026-12-03T22:16:00+00:00")),
+        record(
+            "other-user",
+            "m1",
+            "root",
+            Some("2026-12-01T00:00:00+00:00"),
+        ),
+        record("new", "m1", "Orion", Some("2026-12-03T22:44:00+00:00")),
+        record("never", "m1", "orion", None),
+        record("other-machine", "m2", "orion", None),
+        record("no-hash-1", "", "orion", None),
+        record("no-hash-2", "", "orion", None),
+    ];
+    let ids: Vec<_> = dedupe_devices(devices)
+        .into_iter()
+        .map(|device| device.id)
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "new",
+            "other-user",
+            "other-machine",
+            "no-hash-1",
+            "no-hash-2"
+        ]
+    );
+}
