@@ -7,6 +7,7 @@
 pub mod backend;
 pub mod clipboard;
 pub mod host;
+pub mod http;
 pub mod realtime;
 pub mod transport;
 pub mod wire;

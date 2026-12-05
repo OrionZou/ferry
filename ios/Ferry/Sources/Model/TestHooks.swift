@@ -7,6 +7,11 @@ import Foundation
 /// - `FERRY_TEST_KEY_B64`: an OpenSSH private key, base64.
 /// - `FERRY_TEST_HOST`: `user@host:port`, added as the host "test".
 /// - `FERRY_TEST_SESSION`: a session to open on it right away.
+/// - `FERRY_TEST_ACCOUNT`: `email access-token refresh-token`, signed in at launch.
+/// - `FERRY_TEST_SHARE`: share the session opened with `FERRY_TEST_SESSION` once attached;
+///   the link is printed as `FERRY_SHARE_LINK <link>`.
+/// - `FERRY_TEST_SHOW_SHARE`: open the share sheet once sharing.
+/// - `FERRY_TEST_WATCH`: a shared session's id or link, opened at launch.
 enum TestHooks {
     static var environment: [String: String] { ProcessInfo.processInfo.environment }
 
@@ -28,5 +33,19 @@ enum TestHooks {
     }
 
     static var session: String? { environment["FERRY_TEST_SESSION"] }
+
+    static var account: (email: String, access: String, refresh: String)? {
+        guard let parts = environment["FERRY_TEST_ACCOUNT"]?.split(separator: " "), parts.count == 3 else {
+            return nil
+        }
+        return (String(parts[0]), String(parts[1]), String(parts[2]))
+    }
+
+    static var share: Bool { environment["FERRY_TEST_SHARE"] != nil }
+
+    static var watch: String? { environment["FERRY_TEST_WATCH"] }
+
+    /// The test's watch is opened once.
+    @MainActor static var watchOpened = false
 }
 #endif

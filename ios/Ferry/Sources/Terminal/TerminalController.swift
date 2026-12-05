@@ -2,10 +2,16 @@ import SwiftTerm
 import SwiftUI
 import UIKit
 
+/// Where the key row and the input bar send what is typed.
+protocol KeySink: AnyObject {
+    func sendKey(_ bytes: [UInt8])
+    @MainActor func sendText(_ text: String, submit: Bool)
+}
+
 /// One attached session: the terminal view, the session in the Rust core, and what the
 /// screen shows about the link.
 final class TerminalController: NSObject, ObservableObject, TerminalViewDelegate, SessionListener,
-    @unchecked Sendable
+    KeySink, @unchecked Sendable
 {
     enum Link: Equatable {
         case connecting
@@ -86,6 +92,11 @@ final class TerminalController: NSObject, ObservableObject, TerminalViewDelegate
 
     func detach() {
         session?.detach()
+    }
+
+    /// Shares the attached session; nil until it is attached.
+    func share(account: ShareAccount, link: AccountLink, listener: ShareListener) -> SessionShare? {
+        session?.share(account: account, link: link, listener: listener)
     }
 
     /// Sends text as typed or, when it has several lines and the program asked for it, as a

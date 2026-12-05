@@ -7,4 +7,6 @@ mac="${FERRY_IOS_MAC:-macmini-m6:/Volumes/ssd-mac-os/repos/ferry-ios}"
 rsync -a --delete --exclude Core --exclude Ferry.xcodeproj --exclude build "$root/ios/Ferry/" "$mac/ios/Ferry/"
 rsync -a --delete --exclude target "$root/ios/FerryCore/" "$mac/ios/FerryCore/"
 rsync -a "$root/ios/scripts/" "$mac/ios/scripts/"
-rsync -a --delete "$root/crates/ferry_remote/" "$mac/crates/ferry_remote/"
+for crate in ferry_remote session_relay secret_redact websocket; do
+  rsync -a --delete "$root/crates/$crate/" "$mac/crates/$crate/"
+done

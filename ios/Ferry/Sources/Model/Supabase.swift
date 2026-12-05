@@ -39,6 +39,16 @@ actor Supabase {
         {
             tokens = saved
         }
+        #if DEBUG
+        if let account = TestHooks.account {
+            tokens = Tokens(
+                accessToken: account.access,
+                refreshToken: account.refresh,
+                expiresAt: Date().addingTimeInterval(50 * 60),
+                email: account.email
+            )
+        }
+        #endif
     }
 
     var email: String? { tokens?.email }
@@ -224,6 +234,27 @@ actor Supabase {
         let (data, response) = try await URLSession.shared.data(for: request)
         try Self.check(response, data)
         return (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []
+    }
+
+    /// The account as session sharing needs it: who it is, and the project to share through.
+    func shareAccount() async throws -> ShareAccount {
+        let token = try await accessToken()
+        guard let userID = Self.userID(fromToken: token) else { throw Failure.signedOut }
+        let shown = tokens?.email ?? ""
+        let email = shown.contains("@") ? shown : nil
+        let name = email.map { String($0.prefix(while: { $0 != "@" })) } ?? shown
+        return ShareAccount(
+            projectUrl: Self.projectURL.absoluteString,
+            apiKey: Self.publishableKey,
+            userId: userID,
+            displayName: name,
+            email: email
+        )
+    }
+
+    /// A currently valid access token, renewed when it is about to expire.
+    func currentAccessToken() async throws -> String {
+        try await accessToken()
     }
 
     /// The user id (`sub`) in an access token.

@@ -27,6 +27,13 @@ ferry_remote = { path = "../../crates/ferry_remote" }
 getrandom = "0.2"
 russh = { version = "0.65", default-features = false, features = ["ring", "flate2"] }
 serde_json = "1"
+futures = "0.3"
+lz4_flex = "0.11"
+secret_redact = { path = "../../crates/secret_redact" }
+session_relay = { path = "../../crates/session_relay", default-features = false }
+session-sharing-protocol = { git = "https://github.com/warpdotdev/session-sharing-protocol.git", rev = "b30fdd06379a3d073b398eabd106abed5b443aae" }
+uuid = { version = "1", features = ["v4"] }
+websocket = { path = "../../crates/websocket" }
 thiserror = "2"
 toml = "0.8"
 serde = { version = "1", features = ["derive"] }

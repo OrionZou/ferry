@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::backend::{Backend, Method};
+use crate::http::{HttpError, HttpMethod, HttpRequest};
 
 /// The storage bucket of the files.
 const BUCKET: &str = "clipboard";
@@ -156,48 +157,63 @@ impl Backend {
             .await
             .map_err(|error| (false, error))?;
         let base = format!("{}/storage/v1/object", self.project_url);
-        let builder = match request {
-            StorageRequest::Upload { path, data } => self
-                .client
-                .post(format!("{base}/{BUCKET}/{path}"))
-                .header("x-upsert", "true")
-                .header("Content-Type", "application/octet-stream")
-                .body(data.clone()),
-            StorageRequest::Download { path } => self
-                .client
-                .get(format!("{base}/authenticated/{BUCKET}/{path}")),
+        let mut headers = vec![
+            ("apikey", self.api_key.clone()),
+            ("Authorization", format!("Bearer {access_token}")),
+        ];
+        let (method, url, body) = match request {
+            StorageRequest::Upload { path, data } => {
+                headers.push(("x-upsert", "true".to_owned()));
+                headers.push(("Content-Type", "application/octet-stream".to_owned()));
+                (
+                    HttpMethod::Post,
+                    format!("{base}/{BUCKET}/{path}"),
+                    Some(data.clone()),
+                )
+            }
+            StorageRequest::Download { path } => (
+                HttpMethod::Get,
+                format!("{base}/authenticated/{BUCKET}/{path}"),
+                None,
+            ),
             StorageRequest::Delete(body) => {
-                self.client.delete(format!("{base}/{BUCKET}")).json(body)
+                headers.push(("Content-Type", "application/json".to_owned()));
+                (
+                    HttpMethod::Delete,
+                    format!("{base}/{BUCKET}"),
+                    Some(body.to_string().into_bytes()),
+                )
             }
         };
-        let response = builder
-            .header("apikey", self.api_key.as_str())
-            .bearer_auth(access_token)
-            .timeout(TRANSFER_TIMEOUT)
-            .send()
+        let response = self
+            .client
+            .send(HttpRequest {
+                method,
+                url,
+                headers,
+                body,
+                timeout: TRANSFER_TIMEOUT,
+            })
             .await
-            .map_err(|error| {
-                (
-                    true,
-                    anyhow!(error).context("clipboard storage request failed"),
-                )
+            .map_err(|error| match error {
+                HttpError::NotSent(error) => {
+                    (true, error.context("clipboard storage request failed"))
+                }
+                HttpError::CutShort(error) => {
+                    (true, error.context("clipboard storage response cut short"))
+                }
             })?;
-        let status = response.status();
-        let bytes = response.bytes().await.map_err(|error| {
-            (
-                true,
-                anyhow!(error).context("clipboard storage response cut short"),
-            )
-        })?;
-        if !status.is_success() {
+        let status = response.status;
+        let bytes = response.body;
+        if !(200..300).contains(&status) {
             let detail: String = String::from_utf8_lossy(&bytes).chars().take(200).collect();
-            let transient = matches!(status.as_u16(), 502..=504);
+            let transient = matches!(status, 502..=504);
             return Err((
                 transient,
                 anyhow!("clipboard storage answered with status {status}: {detail}"),
             ));
         }
-        Ok(bytes.to_vec())
+        Ok(bytes)
     }
 }
 

@@ -11,6 +11,8 @@ struct HomeView: View {
     @State private var openingRecent: String?
     @State private var recentError: String?
     @State private var editingConnection: HostTarget?
+    @State private var openingShared = false
+    @State private var watching: WatchedSession?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -30,6 +32,14 @@ struct HomeView: View {
                 SessionsView(target: target)
             }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        openingShared = true
+                    } label: {
+                        Image(systemName: "person.2.wave.2")
+                    }
+                    .accessibilityLabel(Text("Open shared session"))
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showingSettings = true
@@ -44,8 +54,38 @@ struct HomeView: View {
                 if let target = model.autoOpen?.target, path.isEmpty {
                     path = [target]
                 }
+                #if DEBUG
+                if let watch = TestHooks.watch, !TestHooks.watchOpened,
+                   let id = sharedSessionId(text: watch)
+                {
+                    TestHooks.watchOpened = true
+                    watching = WatchedSession(id: id)
+                }
+                #endif
             }
             .sheet(isPresented: $showingAdd) { AddHostView() }
+            .sheet(isPresented: $openingShared) {
+                OpenSharedSessionView { id in
+                    // Shown once this sheet is gone.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        watching = WatchedSession(id: id)
+                    }
+                }
+                .environmentObject(model)
+            }
+            .fullScreenCover(item: $watching) { session in
+                SharedSessionScreen(sessionID: session.id)
+                    .environmentObject(model)
+                    .environmentObject(quickCommands)
+            }
+            // Share links (`ferry://shared_session/<id>`) open the session.
+            .onOpenURL { url in
+                guard url.host() == "shared_session" || url.path().contains("shared_session"),
+                      let id = sharedSessionId(text: url.absoluteString)
+                else { return }
+                opened = nil
+                watching = WatchedSession(id: id)
+            }
             .sheet(item: $editingConnection) { target in
                 ConnectionSettingsView(target: target) {}
                     .environmentObject(model)

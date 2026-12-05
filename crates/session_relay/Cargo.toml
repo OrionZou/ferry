@@ -6,6 +6,11 @@ authors.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+default = ["http_client"]
+# The desktop app's HTTP client as the `HttpClient`; the iOS core brings its own.
+http_client = ["dep:http_client"]
+
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
@@ -14,7 +19,7 @@ async-io.workspace = true
 base64.workspace = true
 flate2 = "1.0.17"
 futures.workspace = true
-http_client.workspace = true
+http_client = { workspace = true, optional = true }
 instant.workspace = true
 log.workspace = true
 serde.workspace = true

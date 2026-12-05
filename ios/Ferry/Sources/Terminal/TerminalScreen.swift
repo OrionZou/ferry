@@ -17,6 +17,8 @@ struct TerminalScreen: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("terminalFontSize") private var fontSize = 11.0
     @State private var selectingText: String?
+    @StateObject private var sharing = ShareController()
+    @State private var showingShare = false
 
     init(target: HostTarget, host: FerryHost, session: String, hostname: String?) {
         self.target = target
@@ -58,6 +60,39 @@ struct TerminalScreen: View {
         .onChange(of: fontSize) { _, size in
             controller.setFontSize(CGFloat(size))
         }
+        .onChange(of: controller.link) { _, link in
+            if case .ended = link { sharing.stop() }
+            #if DEBUG
+            if link == .up && TestHooks.share && !sharing.isSharing {
+                sharing.start(terminal: controller, model: model)
+            }
+            #endif
+        }
+        #if DEBUG
+        .onChange(of: sharing.state) { _, state in
+            print("FERRY_SHARE_STATE \(state)")
+            if case .on = state, TestHooks.environment["FERRY_TEST_SHOW_SHARE"] != nil {
+                showingShare = true
+            }
+        }
+        #endif
+        .sheet(isPresented: $showingShare) {
+            ShareSheet(sharing: sharing, terminal: controller)
+                .environmentObject(model)
+        }
+        .alert(
+            Text("\(sharing.requests.first?.name ?? "") asks for edit access"),
+            isPresented: Binding(
+                get: { sharing.requests.first != nil && !showingShare },
+                set: { _ in }
+            ),
+            presenting: sharing.requests.first
+        ) { request in
+            Button("Allow") { sharing.answer(request, approve: true) }
+            Button("Decline", role: .cancel) { sharing.answer(request, approve: false) }
+        } message: { _ in
+            Text("They will be able to type into this session.")
+        }
         .sheet(isPresented: Binding(
             get: { selectingText != nil },
             set: { if !$0 { selectingText = nil } }
@@ -69,6 +104,7 @@ struct TerminalScreen: View {
     private var statusBar: some View {
         HStack(spacing: 8) {
             Button {
+                sharing.stop()
                 controller.detach()
                 dismiss()
             } label: {
@@ -87,6 +123,7 @@ struct TerminalScreen: View {
                     .lineLimit(2)
             }
             Spacer()
+            shareButton
             Menu {
                 Button {
                     selectingText = controller.bufferText()
@@ -116,6 +153,24 @@ struct TerminalScreen: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(barColor)
+    }
+
+    /// Opens the share sheet; while sharing, shows how many are watching.
+    private var shareButton: some View {
+        Button {
+            showingShare = true
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: sharing.isSharing ? "person.2.fill" : "person.badge.plus")
+                if sharing.isSharing && sharing.presentCount > 0 {
+                    Text(verbatim: "\(sharing.presentCount)")
+                        .font(.caption.weight(.semibold))
+                }
+            }
+            .foregroundStyle(sharing.isSharing ? Theme.accent : .primary)
+            .frame(minWidth: 32, minHeight: 32)
+        }
+        .accessibilityLabel(Text("Share"))
     }
 
     private var linkColor: SwiftUI.Color {
@@ -157,8 +212,8 @@ private struct TerminalHost: UIViewRepresentable {
 }
 
 /// Keys the iPhone keyboard lacks, in one row above the input bar.
-private struct KeyRow: View {
-    let controller: TerminalController
+struct KeyRow: View {
+    let controller: any KeySink
     let quickCommands: [QuickCommand]
 
     private struct Key: Identifiable {
@@ -238,7 +293,7 @@ private struct KeyRow: View {
 }
 
 /// Puts away whatever keyboard is up.
-private func hideKeyboard() {
+func hideKeyboard() {
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }
 

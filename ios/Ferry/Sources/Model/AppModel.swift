@@ -22,6 +22,8 @@ final class AppModel: ObservableObject {
 
     let store = HostStore()
     let supabase = Supabase()
+    /// The account, lent to the core for session sharing.
+    private(set) lazy var accountLink = AppAccountLink(supabase: supabase)
     private var privateKey = ""
     /// Hosts connected to, with the address that worked.
     private var connections: [String: (address: String, host: FerryHost)] = [:]

@@ -16,8 +16,11 @@ use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::ssh_key::LineEnding;
 use russh::keys::PrivateKey;
 
+pub mod share;
 mod ssh;
 
+use share::sharer::{SessionShare, ShareFeed, ShareListener};
+use share::{AccountLink, ShareAccount};
 use ssh::{RusshTransport, SshConfig, SshLink, AUTH_FAILED, HOST_KEY_CHANGED, PASSWORD_REJECTED};
 
 uniffi::setup_scaffolding!();
@@ -67,6 +70,14 @@ impl FerryError {
             Self::WorkerMissing { message }
         } else {
             Self::Failed { message }
+        }
+    }
+}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for FerryError {
+    fn from(error: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Failed {
+            message: error.reason,
         }
     }
 }
@@ -516,6 +527,8 @@ printf "%s
             size: Mutex::new((config.cols.max(1), config.rows.max(1))),
             changed: AtomicBool::new(false),
         });
+        let feed = Arc::new(ShareFeed::default());
+        feed.resize(config.cols.max(1), config.rows.max(1));
         let mut env = vec![
             ("TERM".to_owned(), "xterm-256color".to_owned()),
             ("COLORTERM".to_owned(), "truecolor".to_owned()),
@@ -541,7 +554,10 @@ printf "%s
                 size: size.clone(),
                 listener: listener.clone(),
             }),
-            Box::new(AppOutput(listener.clone())),
+            Box::new(AppOutput {
+                listener: listener.clone(),
+                feed: feed.clone(),
+            }),
         );
         let control = session.control();
         let link = self.link.clone();
@@ -552,7 +568,11 @@ printf "%s
                 listener.on_ended(end);
             })
             .expect("session thread");
-        Arc::new(FerrySession { control, size })
+        Arc::new(FerrySession {
+            control,
+            size,
+            feed,
+        })
     }
 }
 
@@ -598,6 +618,8 @@ fn run_session(
 pub struct FerrySession {
     control: SessionControl,
     size: Arc<SizeState>,
+    /// The session's output for sharing it.
+    feed: Arc<ShareFeed>,
 }
 
 #[uniffi::export]
@@ -610,6 +632,7 @@ impl FerrySession {
     /// The terminal view's size changed.
     pub fn resize(&self, cols: u16, rows: u16) {
         let size = (cols.max(1), rows.max(1));
+        self.feed.resize(size.0, size.1);
         let mut current = self.size.size.lock().expect("size lock");
         if *current != size {
             *current = size;
@@ -626,6 +649,26 @@ impl FerrySession {
     /// Leaves the session running on the host.
     pub fn detach(&self) {
         self.control.detach();
+    }
+
+    /// Shares the session as the app's account: viewers see its output and, with edit access,
+    /// type into it. Sharing goes on until [`SessionShare::stop`] or the session ends.
+    pub fn share(
+        &self,
+        account: ShareAccount,
+        link: Arc<dyn AccountLink>,
+        listener: Arc<dyn ShareListener>,
+    ) -> Arc<SessionShare> {
+        let control = self.control.clone();
+        share::sharer::start(
+            self.feed.clone(),
+            Arc::new(move |bytes| {
+                control.input(bytes);
+            }),
+            account,
+            link,
+            listener,
+        )
     }
 }
 
@@ -669,12 +712,16 @@ impl Frontend for AppFrontend {
     }
 }
 
-struct AppOutput(Arc<dyn SessionListener>);
+struct AppOutput {
+    listener: Arc<dyn SessionListener>,
+    feed: Arc<ShareFeed>,
+}
 
 impl Write for AppOutput {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if !bytes.is_empty() {
-            self.0.on_output(bytes.to_vec());
+            self.feed.output(bytes);
+            self.listener.on_output(bytes.to_vec());
         }
         Ok(bytes.len())
     }

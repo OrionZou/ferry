@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use session_sharing_protocol::common::Role;
 
 use crate::host::Profile;
+use crate::http::{HttpClient, HttpError, HttpMethod, HttpRequest};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -31,7 +32,7 @@ pub type TokenProvider = Arc<dyn Fn() -> BoxFuture<'static, anyhow::Result<Strin
 /// How to reach the Supabase project, and as whom.
 #[derive(Clone)]
 pub struct Backend {
-    pub client: Arc<http_client::Client>,
+    pub client: Arc<dyn HttpClient>,
     /// The project's base URL, without a trailing slash.
     pub project_url: String,
     /// The project's publishable key.
@@ -481,41 +482,52 @@ impl Backend {
         body: Option<&Value>,
     ) -> Result<Value, RequestError> {
         let access_token = (self.access_token)().await.map_err(RequestError::Fatal)?;
-        let url = format!("{}{path}", self.project_url);
-        let request = match method {
-            Method::Get => self.client.get(url),
-            Method::Post | Method::Upsert => self.client.post(url),
-            Method::Patch => self.client.patch(url),
-            Method::Delete => self.client.delete(url),
-        };
         let prefer = match method {
             Method::Upsert => "return=representation,resolution=merge-duplicates",
             Method::Get | Method::Post | Method::Patch | Method::Delete => "return=representation",
         };
-        let mut request = request
-            .header("apikey", self.api_key.as_str())
-            .header("Prefer", prefer)
-            .bearer_auth(access_token)
-            .timeout(REQUEST_TIMEOUT);
-        if let Some(body) = body {
-            request = request.json(body);
-        }
+        let mut headers = vec![
+            ("apikey", self.api_key.clone()),
+            ("Prefer", prefer.to_owned()),
+            ("Authorization", format!("Bearer {access_token}")),
+        ];
+        let body = body.map(|body| {
+            headers.push(("Content-Type", "application/json".to_owned()));
+            body.to_string().into_bytes()
+        });
+        let request = HttpRequest {
+            method: match method {
+                Method::Get => HttpMethod::Get,
+                Method::Post | Method::Upsert => HttpMethod::Post,
+                Method::Patch => HttpMethod::Patch,
+                Method::Delete => HttpMethod::Delete,
+            },
+            url: format!("{}{path}", self.project_url),
+            headers,
+            body,
+            timeout: REQUEST_TIMEOUT,
+        };
 
-        // Nothing was received when sending failed, so the request may be repeated.
-        let response = request.send().await.map_err(|error| {
-            RequestError::Transient(anyhow!(error).context("request to the session service failed"))
-        })?;
-        let status = response.status();
-        let text = response.text().await.map_err(|error| {
-            RequestError::Fatal(
-                anyhow!(error).context("failed to read the session service response"),
-            )
-        })?;
-        if !status.is_success() {
+        let response = self
+            .client
+            .send(request)
+            .await
+            .map_err(|error| match error {
+                // Nothing was received when sending failed, so the request may be repeated.
+                HttpError::NotSent(error) => {
+                    RequestError::Transient(error.context("request to the session service failed"))
+                }
+                HttpError::CutShort(error) => RequestError::Fatal(
+                    error.context("failed to read the session service response"),
+                ),
+            })?;
+        let status = response.status;
+        let text = String::from_utf8_lossy(&response.body).into_owned();
+        if !response.is_success() {
             // The body names the violated policy or constraint; it holds nothing secret.
             let detail: String = text.chars().take(200).collect();
             let error = anyhow!("the session service answered with status {status}: {detail}");
-            return Err(if is_transient_status(status.as_u16()) {
+            return Err(if is_transient_status(status) {
                 RequestError::Transient(error)
             } else {
                 RequestError::Fatal(error)
