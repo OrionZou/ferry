@@ -64,8 +64,14 @@ fn worker_command_for_an_address_quotes_what_needs_it() {
             Some(0),
             true
         ),
-        "'/Applications/My Ferry.app/Contents/MacOS/ferry-remote' --history 0 \
-         -F /home/me/.ferry/ssh_config -p 1111 -l orion 192.168.0.9 '工作'"
+        if cfg!(windows) {
+            // The local shell is PowerShell, which needs `&` to run a quoted program.
+            "& '/Applications/My Ferry.app/Contents/MacOS/ferry-remote' --history 0 \
+             -F /home/me/.ferry/ssh_config -p 1111 -l orion 192.168.0.9 '工作'"
+        } else {
+            "'/Applications/My Ferry.app/Contents/MacOS/ferry-remote' --history 0 \
+             -F /home/me/.ferry/ssh_config -p 1111 -l orion 192.168.0.9 '工作'"
+        }
     );
 }
 
@@ -79,10 +85,18 @@ fn quotes_paths_with_spaces_and_quotes() {
             port: 22,
         },
     );
-    assert_eq!(
-        command,
-        r"ssh -o RemoteCommand=none -F '/home/it'\''s me/cfg' box"
-    );
+    if cfg!(windows) {
+        // PowerShell doubles a quote inside quotes, and quotes `=`.
+        assert_eq!(
+            command,
+            "ssh -o 'RemoteCommand=none' -F '/home/it''s me/cfg' box"
+        );
+    } else {
+        assert_eq!(
+            command,
+            r"ssh -o RemoteCommand=none -F '/home/it'\''s me/cfg' box"
+        );
+    }
 }
 
 #[test]

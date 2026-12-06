@@ -3,9 +3,8 @@
 //! marked with the request's id so that it can be taken out again when the pairing is undone,
 //! and the phone learns this SSH server's host key fingerprints to check it against.
 
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use base64::Engine as _;
 use serde::Deserialize;
