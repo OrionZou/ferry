@@ -1,0 +1,351 @@
+#!/usr/bin/env bash
+#
+# Builds a Ferry release on every build machine and, with --release, uploads it to a draft
+# GitHub release. Run it on the Linux x86_64 machine, which packages the .deb and the
+# x86_64 AppImage itself and drives the others over SSH:
+#
+#   macOS    the arm64 .dmg, plus the Linux and macOS ferry-remote workers
+#   Windows  the x64 installer, plus the Windows worker
+#   arm      the aarch64 AppImage (Ferry on aarch64 Linux updates itself from it)
+#
+# Stages (each one can be resumed with --from, see below):
+#   check    the commit is on GitHub's main, the build machines are reachable and clean
+#   sync     push the commit to the build machines' checkouts (git push to `main`)
+#   workers  build ferry-remote on macOS and Windows, collect all of them here
+#   package  give every machine all workers, then package on all of them at once
+#   collect  copy the packages here under the names Ferry's updater looks for, and
+#            write SHA256SUMS-<version>
+#   release  (only with --release) create or update the draft release v<version>
+#
+# The release stays a draft: Ferry installs everywhere update from the latest published
+# release, so publishing is a separate, deliberate step (the command is printed at the end).
+#
+# Usage:
+#   script/ferry_release [--commit REF] [--platforms linux,mac,windows,arm]
+#                        [--from STAGE] [--to STAGE] [--release --notes FILE]
+#
+#   --commit REF     What to release (default: HEAD). Must already be on GitHub's main.
+#   --platforms      Which packages to build (default: all four). Workers are always built
+#                    on macOS and Windows, every package carries all of them.
+#   --from, --to     Run only these stages, e.g. `--from package` after fixing a build machine.
+#                    Without --release, the last stage is `collect`.
+#   --release        Also create/update the draft GitHub release; needs --notes.
+#   --notes FILE     Release notes (Markdown), see earlier releases for the format.
+#
+# Output: target/ferry-release/<version>/{workers,assets,logs}.
+#
+# Configuration comes from $FERRY_RELEASE_CONFIG (default ~/.config/ferry/release.env),
+# a shell file setting:
+#   FERRY_GITHUB_REPO   owner/name of the repository with the releases
+#   FERRY_GITHUB_REMOTE git remote of that repository (default: github)
+#   FERRY_MAC_HOST, FERRY_MAC_REMOTE, FERRY_MAC_REPO, FERRY_MAC_ENV (sourced before building),
+#   FERRY_MAC_IDENTITY  ssh host, git remote, checkout, environment file and the SHA-1 of the
+#                       self-signed signing identity (script/macos/bundle --local-identity)
+#   FERRY_WIN_HOST, FERRY_WIN_REMOTE, FERRY_WIN_REPO, FERRY_WIN_HOME
+#                       ssh host, git remote, checkout and home directory (Windows paths)
+#   FERRY_WIN_PROXY     optional HTTP proxy for cargo on Windows, only passed on the command line
+#   FERRY_ARM_HOST, FERRY_ARM_GIT, FERRY_ARM_REPO, FERRY_ARM_PROXY
+#                       ssh host, git URL and checkout (relative to home) of the aarch64 Linux
+#                       machine, and an optional proxy, used only if it is listening there
+#   FERRY_LINUX_WORKTREE  where to check out the commit for the local packages
+#                       (default: <this checkout>-release); its target/ links to ours
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+STAGES=(check sync workers package collect release)
+ALL_PLATFORMS=(linux mac windows arm)
+
+COMMIT=HEAD
+PLATFORMS=("${ALL_PLATFORMS[@]}")
+FROM=check
+TO=""
+RELEASE=false
+NOTES=""
+
+die() {
+  echo "error: $*" >&2
+  exit 1
+}
+
+while (( $# )); do
+  case "$1" in
+    --commit) COMMIT="$2"; shift 2 ;;
+    --platforms) IFS=, read -r -a PLATFORMS <<< "$2"; shift 2 ;;
+    --from) FROM="$2"; shift 2 ;;
+    --to) TO="$2"; shift 2 ;;
+    --release) RELEASE=true; shift ;;
+    --notes) NOTES="$2"; shift 2 ;;
+    -h|--help) sed -n '2,/^set -euo/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown argument: $1 (see --help)" ;;
+  esac
+done
+
+if [[ -z "$TO" ]]; then
+  if [[ "$RELEASE" == true ]]; then TO=release; else TO=collect; fi
+fi
+if [[ "$TO" == release && "$RELEASE" == false ]]; then
+  die "the release stage needs --release"
+fi
+if [[ "$RELEASE" == true ]]; then
+  [[ -n "$NOTES" ]] || die "--release needs --notes FILE"
+  [[ -f "$NOTES" ]] || die "no such file: $NOTES"
+  NOTES="$(cd "$(dirname "$NOTES")" && pwd)/$(basename "$NOTES")"
+fi
+for platform in "${PLATFORMS[@]}"; do
+  [[ " ${ALL_PLATFORMS[*]} " == *" $platform "* ]] || die "unknown platform: $platform"
+done
+
+stage_index() {
+  local i
+  for i in "${!STAGES[@]}"; do
+    [[ "${STAGES[$i]}" == "$1" ]] && { echo "$i"; return; }
+  done
+  die "unknown stage: $1"
+}
+FROM_INDEX="$(stage_index "$FROM")"
+TO_INDEX="$(stage_index "$TO")"
+# Whether stage $1 is between --from and --to.
+runs() {
+  local index
+  index="$(stage_index "$1")"
+  (( index >= FROM_INDEX && index <= TO_INDEX ))
+}
+building() {
+  [[ " ${PLATFORMS[*]} " == *" $1 "* ]]
+}
+
+CONFIG="${FERRY_RELEASE_CONFIG:-$HOME/.config/ferry/release.env}"
+[[ -f "$CONFIG" ]] || die "missing configuration $CONFIG (see --help)"
+# shellcheck source=/dev/null
+source "$CONFIG"
+FERRY_GITHUB_REMOTE="${FERRY_GITHUB_REMOTE:-github}"
+FERRY_LINUX_WORKTREE="${FERRY_LINUX_WORKTREE:-$ROOT-release}"
+for var in FERRY_GITHUB_REPO FERRY_MAC_HOST FERRY_MAC_REMOTE FERRY_MAC_REPO FERRY_MAC_ENV \
+  FERRY_MAC_IDENTITY FERRY_WIN_HOST FERRY_WIN_REMOTE FERRY_WIN_REPO FERRY_WIN_HOME \
+  FERRY_ARM_HOST FERRY_ARM_GIT FERRY_ARM_REPO; do
+  [[ -n "${!var:-}" ]] || die "$var is not set in $CONFIG"
+done
+
+SHA="$(git rev-parse --verify "$COMMIT^{commit}")"
+VERSION="0.1.0+$(git rev-list --count "$SHA").g$(git rev-parse --short=8 "$SHA")"
+WORKER_VERSION="$(git show "$SHA:crates/ferry_remote/Cargo.toml" | sed -n 's/^version = "\(.*\)"/\1/p' | head -n 1)"
+WORK="$ROOT/target/ferry-release/$VERSION"
+LOGS="$WORK/logs"
+mkdir -p "$WORK/workers" "$WORK/assets" "$LOGS"
+
+# Remote locations of this release's workers.
+MAC_WORKERS="ferry-release/$VERSION/workers"
+ARM_WORKERS="ferry-release/$VERSION/workers"
+WIN_RELEASE_DIR="$FERRY_WIN_HOME\\ferry-release\\$VERSION"
+# scp wants forward slashes for Windows paths.
+win_scp_path() {
+  echo "${1//\\//}"
+}
+
+# Runs a command on Windows through cmd.exe, converting its (GBK) output to UTF-8.
+win() {
+  ssh "$FERRY_WIN_HOST" "$1" 2>&1 | iconv -f gbk -t utf-8 -c
+  return "${PIPESTATUS[0]}"
+}
+win_env() {
+  local env="cd /d $FERRY_WIN_REPO"
+  if [[ -n "${FERRY_WIN_PROXY:-}" ]]; then
+    env+=" && set \"HTTPS_PROXY=$FERRY_WIN_PROXY\" && set \"HTTP_PROXY=$FERRY_WIN_PROXY\""
+  fi
+  echo "$env"
+}
+mac() {
+  ssh "$FERRY_MAC_HOST" "cd '$FERRY_MAC_REPO' && source '$FERRY_MAC_ENV' && $1"
+}
+arm() {
+  local proxy=""
+  if [[ -n "${FERRY_ARM_PROXY:-}" ]]; then
+    local hostport="${FERRY_ARM_PROXY#*://}"
+    hostport="${hostport##*@}"
+    proxy="if (exec 3<>/dev/tcp/${hostport%:*}/${hostport##*:}) 2>/dev/null; then export HTTPS_PROXY='$FERRY_ARM_PROXY' HTTP_PROXY='$FERRY_ARM_PROXY' NO_PROXY=localhost,127.0.0.1; fi; "
+  fi
+  ssh "$FERRY_ARM_HOST" "export PATH=\$HOME/.local/bin:\$HOME/.cargo/bin:\$PATH; ${proxy}cd '$FERRY_ARM_REPO' && $1"
+}
+
+# Background jobs, each with its own log; `wait_jobs` fails if any of them did.
+JOB_NAMES=()
+JOB_PIDS=()
+job() {
+  local name="$1"
+  shift
+  echo "  $name: started (log: ${LOGS#"$ROOT"/}/$name.log)"
+  ("$@") > "$LOGS/$name.log" 2>&1 &
+  JOB_NAMES+=("$name")
+  JOB_PIDS+=("$!")
+}
+wait_jobs() {
+  local failed=() i
+  for i in "${!JOB_PIDS[@]}"; do
+    if wait "${JOB_PIDS[$i]}"; then
+      echo "  ${JOB_NAMES[$i]}: done"
+    else
+      failed+=("${JOB_NAMES[$i]}")
+      echo "  ${JOB_NAMES[$i]}: FAILED, end of its log:"
+      tail -n 25 "$LOGS/${JOB_NAMES[$i]}.log" | sed 's/^/    /'
+    fi
+  done
+  JOB_NAMES=()
+  JOB_PIDS=()
+  (( ${#failed[@]} == 0 )) || die "failed: ${failed[*]}"
+}
+
+needs_mac() { runs workers || building mac; }
+needs_win() { runs workers || building windows; }
+
+echo "Ferry $VERSION (commit ${SHA:0:12}, ferry-remote $WORKER_VERSION)"
+echo "Platforms: ${PLATFORMS[*]}; stages: ${STAGES[$FROM_INDEX]} to ${STAGES[$TO_INDEX]}"
+echo "Output: ${WORK#"$ROOT"/}"
+
+if runs check; then
+  echo "== check"
+  git fetch -q "$FERRY_GITHUB_REMOTE" main
+  git merge-base --is-ancestor "$SHA" "$FERRY_GITHUB_REMOTE/main" ||
+    die "${SHA:0:12} is not on $FERRY_GITHUB_REMOTE/main; push it first (git push $FERRY_GITHUB_REMOTE main)"
+  if needs_mac; then
+    [[ -z "$(mac 'git status --porcelain --untracked-files=no')" ]] ||
+      die "$FERRY_MAC_HOST:$FERRY_MAC_REPO has uncommitted changes"
+  fi
+  if needs_win; then
+    [[ -z "$(win "cd /d $FERRY_WIN_REPO && git status --porcelain --untracked-files=no")" ]] ||
+      die "$FERRY_WIN_HOST:$FERRY_WIN_REPO has uncommitted changes"
+  fi
+  if building arm; then
+    [[ -z "$(arm 'git status --porcelain --untracked-files=no')" ]] ||
+      die "$FERRY_ARM_HOST:$FERRY_ARM_REPO has uncommitted changes"
+  fi
+  if [[ "$RELEASE" == true ]] && gh release view "v$VERSION" -R "$FERRY_GITHUB_REPO" --json isDraft -q .isDraft 2>/dev/null | grep -qx false; then
+    die "v$VERSION is already published; this script only creates and updates drafts"
+  fi
+  echo "  ok"
+fi
+
+if runs sync; then
+  echo "== sync"
+  # The build machines' checkouts accept pushes to their checked-out branch
+  # (receive.denyCurrentBranch=updateInstead). No hooks: the LFS pre-push hook has nothing to do.
+  if needs_mac; then git push -q --no-verify "$FERRY_MAC_REMOTE" "$SHA:refs/heads/main"; fi
+  if needs_win; then git push -q --no-verify "$FERRY_WIN_REMOTE" "$SHA:refs/heads/main"; fi
+  if building arm; then git push -q --no-verify "$FERRY_ARM_GIT" "$SHA:refs/heads/main"; fi
+  if needs_mac; then [[ "$(mac 'git rev-parse HEAD')" == "$SHA" ]] || die "$FERRY_MAC_HOST is not at ${SHA:0:12}"; fi
+  if needs_win; then [[ "$(win "cd /d $FERRY_WIN_REPO && git rev-parse HEAD" | tr -d '\r')" == "$SHA" ]] || die "$FERRY_WIN_HOST is not at ${SHA:0:12}"; fi
+  if building arm; then [[ "$(arm 'git rev-parse HEAD')" == "$SHA" ]] || die "$FERRY_ARM_HOST is not at ${SHA:0:12}"; fi
+  echo "  ok"
+fi
+
+worker_files=(linux-x86_64/ferry-remote linux-aarch64/ferry-remote darwin-arm64/ferry-remote
+  darwin-x86_64/ferry-remote windows-x86_64/ferry-remote.exe)
+
+if runs workers; then
+  echo "== workers"
+  rm -rf "$WORK/workers"
+  mkdir -p "$WORK/workers/windows-x86_64"
+  build_mac_workers() {
+    mac "rm -rf ~/$MAC_WORKERS && script/build_ferry_remote_binaries ~/$MAC_WORKERS"
+    scp -rq "$FERRY_MAC_HOST:$MAC_WORKERS/." "$WORK/workers/"
+  }
+  build_win_worker() {
+    # The C runtime is linked in, so the worker runs on hosts without the VC++ runtime.
+    win "$(win_env) && set \"RUSTFLAGS=-C target-feature=+crt-static\" && cargo build --locked -p ferry_remote --release --target x86_64-pc-windows-msvc"
+    scp -q "$FERRY_WIN_HOST:$(win_scp_path "$FERRY_WIN_REPO")/target/x86_64-pc-windows-msvc/release/ferry-remote.exe" "$WORK/workers/windows-x86_64/ferry-remote.exe"
+  }
+  job workers-mac build_mac_workers
+  job workers-windows build_win_worker
+  wait_jobs
+  for file in "${worker_files[@]}"; do
+    [[ -f "$WORK/workers/$file" ]] || die "missing worker $file"
+    grep -aq "ferry-remote $WORKER_VERSION" "$WORK/workers/$file" ||
+      die "$file doesn't say it is ferry-remote $WORKER_VERSION"
+  done
+  echo "  all five are ferry-remote $WORKER_VERSION"
+fi
+
+if runs package; then
+  echo "== package"
+  for file in "${worker_files[@]}"; do
+    [[ -f "$WORK/workers/$file" ]] || die "missing worker $file (run the workers stage)"
+  done
+  package_linux() {
+    if [[ ! -e "$FERRY_LINUX_WORKTREE" ]]; then
+      git worktree add --detach "$FERRY_LINUX_WORKTREE" "$SHA"
+    fi
+    git -C "$FERRY_LINUX_WORKTREE" checkout -q --detach --force "$SHA"
+    git -C "$FERRY_LINUX_WORKTREE" clean -fdq -e target
+    # Reuse this checkout's build cache; the packages land in our target/packages.
+    if [[ ! -L "$FERRY_LINUX_WORKTREE/target" ]]; then
+      rm -rf "$FERRY_LINUX_WORKTREE/target"
+      ln -s "$ROOT/target" "$FERRY_LINUX_WORKTREE/target"
+    fi
+    PACKAGE_VERSION="$VERSION" GIT_RELEASE_TAG="$VERSION" FERRY_REMOTE_EXTRA_BINARIES="$WORK/workers" \
+      "$FERRY_LINUX_WORKTREE/script/linux/build_slim_packages"
+  }
+  package_mac() {
+    ssh "$FERRY_MAC_HOST" "rm -rf ~/$MAC_WORKERS && mkdir -p ~/$MAC_WORKERS"
+    scp -rq "$WORK/workers/." "$FERRY_MAC_HOST:$MAC_WORKERS/"
+    mac "rm -f target/release-lto/bundle/osx/Ferry.dmg && FERRY_REMOTE_EXTRA_BINARIES=~/$MAC_WORKERS \
+      script/macos/bundle --channel oss --arch aarch64 --local-identity '$FERRY_MAC_IDENTITY' --release-tag '$VERSION'"
+  }
+  package_windows() {
+    win "(if exist $WIN_RELEASE_DIR rmdir /s /q $WIN_RELEASE_DIR) & mkdir $WIN_RELEASE_DIR"
+    scp -rq "$WORK/workers" "$FERRY_WIN_HOST:$(win_scp_path "$WIN_RELEASE_DIR")/workers"
+    win "$(win_env) && (if exist script\\windows\\Output\\FerrySetup.exe del script\\windows\\Output\\FerrySetup.exe) && set \"FERRY_REMOTE_EXTRA_BINARIES=$WIN_RELEASE_DIR\\workers\" && powershell -NoProfile -ExecutionPolicy Bypass -File script\\windows\\bundle.ps1 -CHANNEL oss -RELEASE_TAG $VERSION"
+  }
+  package_arm() {
+    ssh "$FERRY_ARM_HOST" "rm -rf ~/$ARM_WORKERS && mkdir -p ~/$ARM_WORKERS"
+    scp -rq "$WORK/workers/." "$FERRY_ARM_HOST:$ARM_WORKERS/"
+    arm "PACKAGE_VERSION='$VERSION' FERRY_REMOTE_EXTRA_BINARIES=\$HOME/$ARM_WORKERS CARGO_BUILD_JOBS=\$(nproc) \
+      script/linux/build_slim_packages --appimage-only"
+  }
+  if building linux; then job package-linux package_linux; fi
+  if building mac; then job package-mac package_mac; fi
+  if building windows; then job package-windows package_windows; fi
+  if building arm; then job package-arm package_arm; fi
+  wait_jobs
+fi
+
+if runs collect; then
+  echo "== collect"
+  ASSETS="$WORK/assets"
+  rm -f "$ASSETS"/*
+  if building linux; then
+    cp "$ROOT/target/packages/ferry_${VERSION}_amd64.deb" "$ASSETS/"
+    cp "$ROOT/target/packages/ferry-$VERSION-x86_64.AppImage" "$ASSETS/"
+  fi
+  if building mac; then
+    scp -q "$FERRY_MAC_HOST:$FERRY_MAC_REPO/target/release-lto/bundle/osx/Ferry.dmg" "$ASSETS/Ferry-$VERSION-arm64.dmg"
+  fi
+  if building windows; then
+    scp -q "$FERRY_WIN_HOST:$(win_scp_path "$FERRY_WIN_REPO")/script/windows/Output/FerrySetup.exe" "$ASSETS/Ferry-$VERSION-x64-Setup.exe"
+  fi
+  if building arm; then
+    scp -q "$FERRY_ARM_HOST:$FERRY_ARM_REPO/target/packages/ferry-$VERSION-aarch64.AppImage" "$ASSETS/"
+  fi
+  # Small files mean a failed or empty package.
+  for asset in "$ASSETS"/*; do
+    (( $(stat -c %s "$asset") > 20000000 )) || die "$(basename "$asset") is suspiciously small"
+  done
+  (cd "$ASSETS" && sha256sum -- * > "../SHA256SUMS-$VERSION" && mv "../SHA256SUMS-$VERSION" .)
+  ls -l "$ASSETS" | tail -n +2 | sed 's/^/  /'
+fi
+
+if runs release; then
+  echo "== release"
+  if gh release view "v$VERSION" -R "$FERRY_GITHUB_REPO" > /dev/null 2>&1; then
+    gh release edit "v$VERSION" -R "$FERRY_GITHUB_REPO" --notes-file "$NOTES" --title "Ferry $VERSION"
+    gh release upload "v$VERSION" -R "$FERRY_GITHUB_REPO" --clobber "$WORK/assets"/*
+  else
+    gh release create "v$VERSION" -R "$FERRY_GITHUB_REPO" --draft --target "$SHA" \
+      --title "Ferry $VERSION" --notes-file "$NOTES" "$WORK/assets"/*
+  fi
+  gh release view "v$VERSION" -R "$FERRY_GITHUB_REPO" --json assets -q '.assets[].name' | sed 's/^/  /'
+  echo
+  echo "Draft release v$VERSION is ready. Publishing it updates every Ferry installation:"
+  echo "  gh release edit 'v$VERSION' -R $FERRY_GITHUB_REPO --draft=false --latest"
+fi

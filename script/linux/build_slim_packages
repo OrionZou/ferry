@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 #
-# Builds the Ferry Linux packages (.deb and AppImage, x86_64) from a
-# release build of the OSS channel and copies them to target/packages/.
+# Builds the Ferry Linux packages (.deb and AppImage, for this machine's architecture)
+# from a release build of the OSS channel and copies them to target/packages/.
 #
 # Usage:
-#   script/linux/build_slim_packages [--skip-build]
+#   script/linux/build_slim_packages [--skip-build] [--appimage-only]
+#
+#   --appimage-only  Build only the AppImage (ferry-<version>-<arch>.AppImage), without the
+#                    .deb tools (fakeroot, dpkg-shlibdeps, cargo-about). Used for aarch64,
+#                    where Ferry updates itself from the AppImage alone.
 #
 # Environment:
 #   CARGO_BUILD_JOBS    Parallel rustc jobs (default: 3; the ThinLTO link of the
@@ -13,6 +17,8 @@
 #   PACKAGE_VERSION     Override the package version (default: 0.1.0+<commit count>.g<git sha>[.dirty]).
 #   PACKAGE_MAINTAINER  Override the Debian Maintainer field (default: git user.name/email).
 #   PACKAGE_HOMEPAGE    Optional Debian Homepage field.
+#   FERRY_REMOTE_EXTRA_BINARIES  Directory with the ferry-remote workers built elsewhere
+#                       (<platform>/ferry-remote[.exe]), see script/build_ferry_remote_binaries.
 #
 # Required tools: cargo, fakeroot, dpkg-deb, dpkg-shlibdeps (dpkg-dev),
 # cargo-about, linuxdeploy (script/linux/install_linuxdeploy) and, for an
@@ -27,11 +33,16 @@ cd "$WORKSPACE_ROOT_DIR"
 
 BUNDLE_ARGS=()
 SKIP_BUILD=false
+APPIMAGE_ONLY=false
 while (( "$#" )); do
   case "$1" in
     --skip-build)
       SKIP_BUILD=true
       BUNDLE_ARGS+=(--skip-build)
+      shift
+      ;;
+    --appimage-only)
+      APPIMAGE_ONLY=true
       shift
       ;;
     *)
@@ -47,8 +58,12 @@ if [[ -z "${PROTOC:-}" && -x "$HOME/.local/protoc/bin/protoc" ]]; then
 fi
 export PATH="$HOME/.local/bin:$PATH"
 
+REQUIRED_TOOLS=(cargo linuxdeploy)
+if [[ "$APPIMAGE_ONLY" == false ]]; then
+  REQUIRED_TOOLS+=(fakeroot dpkg-deb dpkg-shlibdeps cargo-about)
+fi
 missing=()
-for tool in cargo fakeroot dpkg-deb dpkg-shlibdeps cargo-about linuxdeploy; do
+for tool in "${REQUIRED_TOOLS[@]}"; do
   command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
 done
 if (( ${#missing[@]} )); then
@@ -96,13 +111,27 @@ else
 fi
 
 rm -f "$OUT_DIR"/*.deb "$OUT_DIR"/*.AppImage
+mkdir -p "$PACKAGES_DIR"
+
+if [[ "$APPIMAGE_ONLY" == true ]]; then
+  "$SCRIPT_DIR/bundle" --channel oss --packages appimage "${BUNDLE_ARGS[@]}"
+  # The name Ferry's updater looks for (app/src/autoupdate/linux.rs).
+  APPIMAGE_DEST="$PACKAGES_DIR/ferry-$GIT_RELEASE_TAG-$(uname -m).AppImage"
+  cp "$OUT_DIR/$APPIMAGE_NAME" "$APPIMAGE_DEST"
+  chmod 755 "$APPIMAGE_DEST"
+  (cd "$PACKAGES_DIR" && sha256sum "$(basename "$APPIMAGE_DEST")" > "SHA256SUMS-$GIT_RELEASE_TAG-$(uname -m)")
+  echo
+  echo "Packages:"
+  ls -l "$APPIMAGE_DEST"
+  exit 0
+fi
+
 "$SCRIPT_DIR/bundle" --channel oss --packages deb,appimage "${BUNDLE_ARGS[@]}"
 
 DEB_SRC="$(ls "$OUT_DIR"/*.deb)"
 VERSION="$(dpkg-deb -f "$DEB_SRC" Version)"
 PACKAGE="$(dpkg-deb -f "$DEB_SRC" Package)"
 
-mkdir -p "$PACKAGES_DIR"
 DEB_DEST="$PACKAGES_DIR/$(basename "$DEB_SRC")"
 APPIMAGE_DEST="$PACKAGES_DIR/$PACKAGE-$VERSION-$(uname -m).AppImage"
 cp "$DEB_SRC" "$DEB_DEST"
