@@ -2171,5 +2171,8 @@
   "Signing in in the browser failed: {message}": "浏览器登录失败：{message}",
   "or": "或",
   "Continue with {provider}": "使用 {provider} 登录",
-  "Finish signing in with {provider} in your browser.": "请在浏览器中完成 {provider} 登录。"
+  "Finish signing in with {provider} in your browser.": "请在浏览器中完成 {provider} 登录。",
+  "{name} wants to connect to this computer": "{name} 想连接这台电脑",
+  "Code: {code}": "配对码：{code}",
+  "Code: {code}\n\nCheck that the phone shows the same code. Allowing it adds the phone's key to ~/.ssh/authorized_keys, so that it can open terminal sessions here as {user}. Unpairing on the phone takes it out again.": "配对码：{code}\n\n请确认手机上显示的是同一个配对码。允许后会把手机的密钥加入 ~/.ssh/authorized_keys，手机就能以 {user} 的身份在这里打开终端会话。在手机上取消配对会把密钥移除。"
 }

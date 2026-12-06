@@ -1433,7 +1433,7 @@ impl Workspace {
     }
 
     fn build_pairing_dialog(ctx: &mut ViewContext<Self>) -> ViewHandle<PairingDialog> {
-        let dialog = ctx.add_typed_action_view(|_| PairingDialog::new());
+        let dialog = ctx.add_typed_action_view(PairingDialog::new);
         ctx.subscribe_to_model(&DevicePairings::handle(ctx), |me, pairings, event, ctx| {
             match event {
                 DevicePairingsEvent::Requested => {

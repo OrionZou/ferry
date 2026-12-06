@@ -23,7 +23,11 @@ pub struct PairingDialog {
 }
 
 impl PairingDialog {
-    pub fn new() -> Self {
+    pub fn new(ctx: &mut ViewContext<Self>) -> Self {
+        // The dialog renders from the pending request, so it has to be redrawn when that
+        // changes: views are only redrawn when notified, and this one is first drawn at
+        // startup, with no request.
+        ctx.subscribe_to_model(&DevicePairings::handle(ctx), |_, _, _, ctx| ctx.notify());
         Self {
             deny_mouse_state: Default::default(),
             allow_mouse_state: Default::default(),
