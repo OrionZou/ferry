@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="zh-CN" class="lang-zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ferry（渡）· 不怕断线的终端</title>
+<meta name="description" content="Ferry 是基于开源 Warp 修改的跨平台终端：没有 AI，断线可续的远程会话 Ferry Remote，弱网可用，会话共享，支持 Linux、macOS 和 Windows。" />
+<meta property="og:title" content="Ferry（渡）· 不怕断线的终端" />
+<meta property="og:description" content="断线可续、弱网可用的远程终端会话。Linux · macOS · Windows。" />
+<meta property="og:image" content="img/screenshot-zh.png" />
+<link rel="icon" href="img/ferry-icon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="style.css?v=10" />
+<script>
+  // 在绘制前决定语言，避免闪一下另一种语言。
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem("ferry-lang"); } catch (e) {}
+    var lang = saved || ((navigator.language || "").toLowerCase().indexOf("zh") === 0 ? "zh" : "en");
+    document.documentElement.className = "lang-" + lang;
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  })();
+</script>
+</head>
+<body>
+
+<header class="nav">
+  <a class="brand" href="#top">
+    <img src="img/ferry-icon.svg" alt="" width="32" height="32" />
+    <span>Ferry</span><span class="brand-zh">渡</span>
+  </a>
+  <nav>
+    <a href="#download"><span lang="zh">下载</span><span lang="en">Download</span></a>
+    <a href="#features"><span lang="zh">功能</span><span lang="en">Features</span></a>
+    <a href="#weaknet"><span lang="zh">弱网实验</span><span lang="en">Weak network</span></a>
+    <a href="https://github.com/OrionZou/ferry" target="_blank" rel="noopener">GitHub</a>
+    <button class="lang-toggle" type="button" aria-label="切换语言 / Switch language">
+      <span lang="zh">EN</span><span lang="en">中文</span>
+    </button>
+  </nav>
+</header>
+
+<main id="top">
+
+  <!-- ============ Hero ============ -->
+  <section class="hero">
+    <div class="hero-glyph" aria-hidden="true">渡</div>
+    <div class="hero-copy">
+      <p class="eyebrow mono">
+        <span class="dot"></span>
+        <span lang="zh">最新稳定版</span><span lang="en">Latest stable</span>
+        <span class="js-version">v0.1.0</span>
+      </p>
+      <h1>
+        <span lang="zh">网断了，<br /><em>会话还在。</em></span>
+        <span lang="en">The network drops.<br /><em>Your session doesn't.</em></span>
+      </h1>
+      <p class="lede">
+        <span lang="zh">Ferry 是一个跨平台终端，基于开源的 Warp 修改而来。去掉了内置的 AI，保留命令块、输入编辑器和补全，并把远程主机做成了重点：断线后自动续上，换网络不掉线，弱网下照样能打字。</span>
+        <span lang="en">Ferry is a cross-platform terminal built from the open-source Warp client. The built-in AI is gone; blocks, the input editor and completions stay. Remote hosts come first: sessions resume after a disconnect, survive a network change, and stay responsive on a bad link.</span>
+      </p>
+      <div class="cta">
+        <a class="btn btn-primary js-primary-download" href="https://github.com/OrionZou/ferry/releases/latest">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 20h16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="js-primary-label"><span lang="zh">下载 Ferry</span><span lang="en">Download Ferry</span></span>
+        </a>
+        <a class="btn btn-ghost" href="#download"><span lang="zh">全部平台</span><span lang="en">All platforms</span></a>
+      </div>
+      <p class="platforms mono">Linux x86_64 · macOS Apple Silicon · Windows x64 · 简体中文 / English</p>
+    </div>
+    <figure class="hero-shot">
+      <button class="shot-play js-play" type="button" aria-haspopup="dialog">
+        <img lang="zh" src="img/screenshot-zh.png?v=2" width="1440" height="900" alt="Ferry 界面截图：左侧是设备面板，右侧是远程主机上的终端命令块" />
+        <img lang="en" src="img/screenshot-en.png?v=2" width="1440" height="900" alt="Ferry screenshot: the devices panel on the left, terminal blocks on a remote host on the right" />
+        <span class="play-badge">
+          <span class="play-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></svg></span>
+          <span class="play-text">
+            <span lang="zh">观看演示：弱网与断网下的远程会话</span>
+            <span lang="en">Watch: a remote session on a bad network</span>
+            <span class="mono play-len">0:42</span>
+          </span>
+        </span>
+      </button>
+    </figure>
+  </section>
+
+  <div class="waves" aria-hidden="true">
+    <svg viewBox="0 0 1440 120" preserveAspectRatio="none">
+      <path class="w1" d="M0 70 Q 90 40 180 70 T 360 70 T 540 70 T 720 70 T 900 70 T 1080 70 T 1260 70 T 1440 70 T 1620 70 T 1800 70 T 1980 70 T 2160 70 T 2340 70 T 2520 70 T 2700 70 T 2880 70" />
+      <path class="w2" d="M0 92 Q 90 66 180 92 T 360 92 T 540 92 T 720 92 T 900 92 T 1080 92 T 1260 92 T 1440 92 T 1620 92 T 1800 92 T 1980 92 T 2160 92 T 2340 92 T 2520 92 T 2700 92 T 2880 92" />
+    </svg>
+  </div>
+
+  <!-- ============ Download ============ -->
+  <section class="download" id="download">
+    <h2 class="section-title">
+      <span lang="zh">下载 Ferry</span>
+      <span lang="en">Download Ferry</span>
+    </h2>
+    <p class="dl-meta mono">
+      <span class="js-version">v0.1.0</span>
+      <span class="js-date"></span>
+      · <a href="https://github.com/OrionZou/ferry/releases" target="_blank" rel="noopener"><span lang="zh">历史版本</span><span lang="en">All releases</span></a>
+      · <a class="js-sums" href="https://github.com/OrionZou/ferry/releases/latest" target="_blank" rel="noopener">SHA256SUMS</a>
+    </p>
+
+    <div class="dl-grid">
+      <a class="dl" data-os="mac" data-asset="dmg" href="https://github.com/OrionZou/ferry/releases/latest">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.4 12.6c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9-.7 0-1.8-.8-3-.8-1.5 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7c1.3 0 2.1-1.1 2.8-2.3.9-1.3 1.3-2.6 1.3-2.6s-2.5-1-2.5-3.8zM14.1 5.8c.6-.8 1.1-1.8.9-2.8-.9 0-2 .6-2.6 1.4-.6.7-1.1 1.7-1 2.7 1 .1 2-.5 2.7-1.3z" fill="currentColor"/></svg>
+        <strong>macOS</strong>
+        <span><span lang="zh">Apple 芯片</span><span lang="en">Apple Silicon</span> · .dmg</span>
+        <em class="mono js-size"></em>
+        <i class="rec"><span lang="zh">推荐</span><span lang="en">For you</span></i>
+      </a>
+      <a class="dl" data-os="windows" data-asset="exe" href="https://github.com/OrionZou/ferry/releases/latest">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5.5 10.4 4.5v7H3zM11.4 4.3 21 3v8.5h-9.6zM3 12.5h7.4v7L3 18.5zM11.4 12.5H21V21l-9.6-1.3z" fill="currentColor"/></svg>
+        <strong>Windows</strong>
+        <span>x64 · <span lang="zh">安装程序</span><span lang="en">installer</span> .exe</span>
+        <em class="mono js-size"></em>
+        <i class="rec"><span lang="zh">推荐</span><span lang="en">For you</span></i>
+      </a>
+      <a class="dl" data-os="linux" data-asset="deb" href="https://github.com/OrionZou/ferry/releases/latest">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z M7 10l3 2-3 2 M12 15h5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <strong>Linux · .deb</strong>
+        <span>Debian / Ubuntu x86_64</span>
+        <em class="mono js-size"></em>
+        <i class="rec"><span lang="zh">推荐</span><span lang="en">For you</span></i>
+      </a>
+      <a class="dl" data-os="linux-alt" data-asset="appimage" href="https://github.com/OrionZou/ferry/releases/latest">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12 4 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+        <strong>Linux · AppImage</strong>
+        <span><span lang="zh">x86_64，免安装</span><span lang="en">x86_64, no install</span></span>
+        <em class="mono js-size"></em>
+      </a>
+    </div>
+
+    <div class="notes">
+      <p>
+        <b>macOS</b>
+        <span lang="zh">安装包只做了自签名，没有经过 Apple 公证。第一次打开如被拦截，请到“系统设置 → 隐私与安全性”里选择“仍要打开”。</span>
+        <span lang="en">The app is self-signed and not notarized by Apple. If macOS blocks the first launch, choose “Open Anyway” in System Settings → Privacy &amp; Security.</span>
+      </p>
+      <p>
+        <b>Linux</b>
+        <span lang="zh">安装 .deb：</span><span lang="en">Install the .deb:</span>
+        <code>sudo apt install ./ferry_*_amd64.deb</code>
+        <span lang="zh">；AppImage 需先</span><span lang="en">; for the AppImage run</span>
+        <code>chmod +x</code><span lang="zh">。</span><span lang="en">first.</span>
+      </p>
+      <p>
+        <b>iPhone</b>
+        <span lang="zh">用来在手机上查看和操作远程会话的 iPhone 客户端正在开发中，暂未上架 App Store。</span>
+        <span lang="en">An iPhone client for checking on and nudging remote sessions is in development and not yet on the App Store.</span>
+      </p>
+    </div>
+  </section>
+
+  <!-- ============ Demo ============ -->
+  <section class="demo">
+    <div class="demo-copy">
+      <p class="kicker mono">Ferry Remote</p>
+      <h2>
+        <span lang="zh">像 mosh 一样不怕断线，<br />像 zellij 一样常驻远端。</span>
+        <span lang="en">Survives disconnects like mosh.<br />Stays on the host like zellij.</span>
+      </h2>
+      <p>
+        <span lang="zh">合上笔记本、从 Wi-Fi 换到热点、关掉 Ferry 再打开——远程会话一直在主机上跑，回来时从断开的地方接着输出，之前的历史也都在。网络又慢又不稳时，打字照样跟手，丢掉的内容会自动补上。</span>
+        <span lang="en">Close the laptop, hop from Wi-Fi to a hotspot, quit Ferry and reopen it: the session keeps running on the host, and when you come back the output picks up where it left off, with the history intact. On a slow, shaky connection typing still feels instant, and anything lost along the way is filled back in.</span>
+      </p>
+      <p class="small">
+        <span lang="zh">远端可以是 Linux、macOS 或 Windows，首次连接自动安装 worker。也能单独当命令行工具：</span>
+        <span lang="en">The remote can be Linux, macOS or Windows; the worker installs itself on first connect. It also works as a standalone command:</span>
+        <code>ferry-remote &lt;host&gt; &lt;session&gt;</code>
+      </p>
+    </div>
+    <div class="term" aria-label="Ferry Remote demo">
+      <div class="term-bar">
+        <i></i><i></i><i></i>
+        <span class="mono">dgx-spark · build</span>
+        <span class="net mono js-net"><b></b><span class="js-net-label">Ferry Remote</span></span>
+      </div>
+      <pre class="term-body mono js-term"></pre>
+    </div>
+  </section>
+
+  <!-- ============ Features ============ -->
+  <section class="features" id="features">
+    <h2 class="section-title">
+      <span lang="zh">核心功能</span>
+      <span lang="en">What Ferry does</span>
+    </h2>
+    <p class="section-lede">
+      <span lang="zh">Ferry 是从我们自己每天的需求里长出来的：在远程主机上跑 AI、换着设备看、网络时好时坏。如果你也这样工作，希望它能帮到你。</span>
+      <span lang="en">Ferry grew out of our own daily work: running AI agents on remote hosts, switching between devices, on networks that come and go. If you work the same way, we hope it helps you too.</span>
+    </p>
+    <ol class="feature-list">
+      <li>
+        <span class="num mono">01</span>
+        <div>
+          <h3><span lang="zh">远程终端管理器，让 CLI AI 助手在远端安心干活</span><span lang="en">A remote terminal manager for your CLI AI assistants</span></h3>
+          <p>
+            <span lang="zh">让 Claude Code、Codex 这类 CLI AI 助手在远程电脑上干活：你关掉 Ferry、合上笔记本，它也不会停；回来点一下，就能接着看它做到了哪里。截图直接粘贴进去，AI 就能看到。</span>
+            <span lang="en">Let CLI AI assistants like Claude Code and Codex work on a remote machine. Close Ferry or shut your laptop and they keep going; come back, click once, and pick up where they are. Paste a screenshot in and the AI can see it.</span>
+          </p>
+        </div>
+      </li>
+      <li>
+        <span class="num mono">02</span>
+        <div>
+          <h3><span lang="zh">会话共享</span><span lang="en">Session sharing</span></h3>
+          <p>
+            <span lang="zh">发一个链接，对方登录后就能在浏览器里实时看你的终端，不用装任何软件。想让同伴看看 AI 做到哪一步了，发个链接就行。</span>
+            <span lang="en">Send a link and others can sign in and watch your terminal live in their browser, with nothing to install. Want a teammate to see how far the AI has got? Just send the link.</span>
+          </p>
+        </div>
+      </li>
+      <li>
+        <span class="num mono">03</span>
+        <div>
+          <h3><span lang="zh">弱网下也好用</span><span lang="en">Works on a bad connection</span></h3>
+          <p>
+            <span lang="zh">在高铁上、咖啡馆里，网络又慢又不稳，打字照样跟手。Wi-Fi 换成手机热点不会断；网络断了也不怕，恢复后自动接上，中间的内容一点不丢。<a href="#weaknet">看实测数据 ↓</a></span>
+            <span lang="en">On a train or in a café with a slow, shaky connection, typing still feels instant. Switching from Wi-Fi to your phone's hotspot won't drop you, and after an outage it reconnects by itself with nothing lost. <a href="#weaknet">See the tests ↓</a></span>
+          </p>
+        </div>
+      </li>
+      <li>
+        <span class="num mono">04</span>
+        <div>
+          <h3><span lang="zh">管理多台设备</span><span lang="en">All your machines in one place</span></h3>
+          <p>
+            <span lang="zh">你的服务器和装了 Ferry 的几台电脑都列在一个面板里，哪台在线一眼就能看到，点一下就连上。粘贴过的文件也会在你的几台设备之间同步。</span>
+            <span lang="en">Your servers and every computer running Ferry sit in one panel. See at a glance which are online and connect with one click. Files you paste sync across your devices.</span>
+          </p>
+        </div>
+      </li>
+      <li>
+        <span class="num mono">05</span>
+        <div>
+          <h3><span lang="zh">隐私保护</span><span lang="en">Privacy first</span></h3>
+          <p>
+            <span lang="zh">密码、API 密钥这类敏感信息出现在屏幕上时会自动变成星号，分享给别人时也一样。没有内置 AI，也不收集你的使用数据。</span>
+            <span lang="en">Passwords, API keys and other secrets show up as asterisks automatically, on your screen and in anything you share. No built-in AI, and no tracking of how you use it.</span>
+          </p>
+        </div>
+      </li>
+      <li>
+        <span class="num mono">06</span>
+        <div>
+          <h3><span lang="zh">暗语快捷指令</span><span lang="en">Code-word shortcuts</span></h3>
+          <p>
+            <span lang="zh">把常用的长命令设成一个简短的“暗语”，输入暗语就执行整条命令。每台电脑可以有自己的意思：同一个 <code>st</code>，在训练机上是看显卡，在服务器上是看日志。</span>
+            <span lang="en">Turn a long command you use all the time into a short code word, and type the word to run it. Each machine can have its own meaning: the same <code>st</code> can show the GPUs on your training box and the logs on your server.</span>
+          </p>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <!-- ============ Weak network ============ -->
+  <section class="weaknet" id="weaknet">
+    <div class="weaknet-head">
+      <h2 class="section-title">
+        <span lang="zh">在烂网络上，和 mosh 比一比</span>
+        <span lang="en">On a bad network, next to mosh</span>
+      </h2>
+      <p>
+        <span lang="zh">同样用 <code>tc netem</code> 模拟局域网、弱 4G 和差 Wi-Fi，Ferry Remote 0.5.7 对 mosh 1.4.0，取中位数。</span>
+        <span lang="en">Same simulated LAN, weak 4G and poor Wi-Fi via <code>tc netem</code>; Ferry Remote 0.5.7 against mosh 1.4.0, medians.</span>
+      </p>
+    </div>
+    <div class="stats">
+      <div class="stat">
+        <b class="mono">0.16<small>s</small></b>
+        <span lang="zh">换网络后恢复（mosh 3.05 秒）</span>
+        <span lang="en">to recover after a network change (mosh: 3.05 s)</span>
+      </div>
+      <div class="stat">
+        <b class="mono">9<small>/9</small></b>
+        <span lang="zh">杀掉客户端后会话还在（mosh 0/9）</span>
+        <span lang="en">sessions alive after the client is killed (mosh: 0/9)</span>
+      </div>
+      <div class="stat">
+        <b class="mono">5000</b>
+        <span lang="zh">5000 行输出全部保留（mosh 28 行）</span>
+        <span lang="en">of 5000 output lines kept (mosh: 28)</span>
+      </div>
+      <div class="stat">
+        <b class="mono">108<small>ms</small></b>
+        <span lang="zh">差 Wi-Fi 下按键往返（mosh 120 ms）</span>
+        <span lang="en">key round trip on poor Wi-Fi (mosh: 120 ms)</span>
+      </div>
+    </div>
+    <figure class="chart">
+      <img lang="zh" src="img/readme-summary-zh.png?v=2" alt="差 Wi-Fi 下 Ferry Remote 与 mosh 的对比图" loading="lazy" />
+      <img lang="en" src="img/readme-summary-en.png?v=2" alt="Ferry Remote vs mosh on poor Wi-Fi" loading="lazy" />
+    </figure>
+    <p class="honest">
+      <span lang="zh">也有落后的地方：弱网下断网 30 秒以上，Ferry Remote 恢复要慢约 1 秒，这是下一步要改的。</span>
+      <span lang="en">Where it's behind: after an outage of 30 s or more on a weak link, Ferry Remote takes about a second longer to recover. That's next on the list.</span>
+      <a href="https://github.com/OrionZou/ferry/blob/main/docs/ferry-remote-weaknet.md" target="_blank" rel="noopener">
+        <span lang="zh">完整实验报告 →</span><span lang="en">Full report →</span>
+      </a>
+    </p>
+  </section>
+
+</main>
+
+<dialog class="player js-player" aria-label="Ferry demo">
+  <button class="player-close js-player-close" type="button" aria-label="关闭 / Close">×</button>
+  <video class="js-video" src="media/ferry-remote-demo.mp4?v=2" width="1440" height="900" controls playsinline preload="none"></video>
+</dialog>
+
+
+<footer class="foot">
+  <div class="foot-brand">
+    <img src="img/ferry-icon.svg" alt="" width="40" height="40" />
+    <div>
+      <strong>Ferry（渡）</strong>
+      <span lang="zh">把你渡到远端，再渡回来。</span>
+      <span lang="en">Across to the remote, and back again.</span>
+    </div>
+  </div>
+  <p>
+    <span lang="zh">Ferry 基于 <a href="https://github.com/warpdotdev/warp" target="_blank" rel="noopener">warpdotdev/warp</a> 的开源代码修改，以 AGPL v3 开源（UI 框架为 MIT）。Ferry 不是 Warp 官方产品，与 Warp（Denver Technologies, Inc.）没有隶属关系。</span>
+    <span lang="en">Ferry is built from the open-source <a href="https://github.com/warpdotdev/warp" target="_blank" rel="noopener">warpdotdev/warp</a> code and released under AGPL v3 (the UI framework under MIT). Ferry is not a Warp product and is not affiliated with Warp (Denver Technologies, Inc.).</span>
+  </p>
+  <p class="mono">
+    <a href="https://github.com/OrionZou/ferry" target="_blank" rel="noopener">GitHub</a> ·
+    <a href="https://github.com/OrionZou/ferry/releases" target="_blank" rel="noopener">Releases</a> ·
+    <a href="https://github.com/OrionZou/ferry/issues" target="_blank" rel="noopener">Issues</a>
+  </p>
+</footer>
+
+<script src="main.js?v=11"></script>
+</body>
+</html>

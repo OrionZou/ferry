@@ -1,0 +1,61 @@
+# Ferry 发布页：把 site/ 部署到 GitHub Pages（https://orionzou.github.io/ferry/）。
+#
+# 部署时把最新稳定版（releases/latest，和 App 自动更新同一个来源，即非草稿、非 prerelease 的
+# 最新发布）的版本号和安装包地址写进 latest.json，页面先用它显示下载链接，再用 GitHub 接口实时刷新。
+# 发布新的稳定版、prerelease 改成正式版、site/ 有改动时都会重新部署；每天再跑一次兜底。
+# 仓库设置里 Pages 的来源要选 “GitHub Actions”。
+name: Ferry site
+
+on:
+  release:
+    types: [released]
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/ferry-site.yml"
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: ferry-site
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    # 上游 warpdotdev/warp 没有 site/，只在 Ferry 的仓库里跑。
+    if: github.repository == 'OrionZou/ferry'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: site
+
+      - name: Write latest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p _site
+          cp -r site/. _site/
+          touch _site/.nojekyll
+          gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '{
+            tag_name, published_at, html_url,
+            assets: [.assets[] | {name, size, browser_download_url}]
+          }' > _site/latest.json
+          jq -r '"\(.tag_name): \(.assets | length) assets"' _site/latest.json
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
