@@ -1,75 +1,102 @@
-# Ferry 的规格（specs）
+# Ferry specs
 
-`specs/` 下其他目录是从上游 Warp 继承来的规格，只作参考。Ferry 自己的规格放在 `specs/ferry/<功能名>/`，
-做法借鉴上游（见上游 `CONTRIBUTING.md` 的 “Opening a Spec PR”），按 Ferry 单人 + AI 智能体的开发方式简化。
+Chinese version: [README.zh.md](README.zh.md)
 
-## 什么时候写
+The other directories under `specs/` are specs inherited from upstream Warp, kept for reference only.
+Ferry's own specs live in `specs/ferry/<feature>/`. The approach follows upstream (see "Opening a
+Spec PR" in upstream's `CONTRIBUTING.md`), simplified for Ferry's one-developer-plus-AI-agents workflow.
 
-- **新功能、跨模块或跨平台的改动、改协议/数据格式/存储位置的改动**：先写规格再写代码。规格和实现可以在同一个提交系列里，
-  但规格要先落地，实现时让智能体对照规格做，做完再对照规格检查（每条行为约定都有对应的测试或手动验证）。
-- **修 bug、小改动**：不用写，提交说明里写清楚原因即可。如果 bug 暴露出规格里没写到的情况，顺手补进对应规格。
-- **已经做完的大功能**：补写规格，作为以后改动的依据（本目录现有几份就是补写的）。
+## Languages
 
-## 写什么
+- `product.md` and `tech.md` are written in **English** and are **authoritative**. AI agents read and
+  follow these.
+- `product.zh.md` and `tech.zh.md` are the Chinese copies for people to read. They say exactly the
+  same thing as the English files: same sections, same invariant numbers.
+- Change both in the same commit. When they disagree, the English file wins; fix the Chinese copy.
+- Each file links to its counterpart in the line under its title.
 
-每个功能两份文件，用中文写：
+## When to write one
 
-- `product.md` —— 从使用者（用户、远程主机、API 调用方）的角度描述行为，不写实现细节。
-  核心是**编号的行为约定**：每条都能被测试或手动验证，覆盖正常路径、各种状态、输入和反馈、边界情况
-  （空、出错、加载中、取消、断网、权限不足、竞态、多设备、多平台）。
-- `tech.md` —— 实现方案，落在本仓库的代码上：现状（相关文件和函数）、改动（模块、新类型/接口/状态、数据流、取舍）、
-  测试与验证（product.md 每条约定怎么验证）。可以有流程图（Mermaid）、风险、后续工作。
+- **New features, changes across modules or platforms, and changes to protocols, data formats or
+  storage locations**: write the spec before the code. Spec and implementation can be in the same
+  series of commits, but the spec lands first. Have the agent implement against the spec, then
+  check the result against it (every invariant has a test or a manual check).
+- **Bug fixes and small changes**: no spec needed; explain the reason in the commit message. If the
+  bug shows a case the spec doesn't cover, add it to the spec.
+- **Large features already built**: write the spec afterwards, as the basis for later changes (the
+  specs here so far were written this way).
 
-模板：
+## What goes in it
+
+Two files per feature (plus their Chinese copies):
+
+- `product.md`: the behaviour from the point of view of whoever uses it (the user, a remote host, an
+  API caller), without implementation details. Its core is a list of **numbered behaviour
+  invariants**, each testable or manually verifiable, covering the normal path, states, inputs and
+  feedback, and edge cases (empty, errors, loading, cancel, offline, permission denied, races,
+  several devices, several platforms).
+- `tech.md`: how it is implemented in this repository: current state (relevant files and functions),
+  design (modules, new types/interfaces/state, data flow, trade-offs), and testing and validation
+  (how each invariant in product.md is verified). Diagrams (Mermaid), risks and follow-ups are
+  welcome.
+
+Templates:
 
 ```markdown
-# <功能名> —— 产品规格
+# <Feature> — Product spec
 
-## 概述
-一两段：这个功能是什么、给谁用、解决什么问题。
+Chinese version: [product.zh.md](product.zh.md)
 
-## 目标 / 不做的事
-- 目标：……
-- 不做：……
+## Overview
+A paragraph or two: what it is, who it is for, what problem it solves.
 
-## 行为约定
-1. ……（可验证的一条行为）
-2. ……
+## Goals / non-goals
+- Goals: ...
+- Non-goals: ...
 
-## 未决问题
-- ……
+## Behaviour invariants
+1. ... (one verifiable behaviour)
+2. ...
+
+## Open questions
+- ...
 ```
 
 ```markdown
-# <功能名> —— 技术规格
+# <Feature> — Tech spec
 
-## 现状
-相关代码（`path/to/file.rs` 的 `函数名`）和现有行为。
+Chinese version: [tech.zh.md](tech.zh.md)
 
-## 方案
-模块、类型、协议/数据格式、数据流，以及为什么这么选。
+## Current state
+Relevant code (`function` in `path/to/file.rs`) and current behaviour.
 
-## 测试与验证
-| 约定 | 验证方式 |
+## Design
+Modules, types, protocol/data formats, data flow, and why.
+
+## Testing and validation
+| Invariant | How it is verified |
 |---|---|
 | 1 | `crate::module::tests::name` |
-| 2 | 手动：…… |
+| 2 | Manual: ... |
 
-## 风险与后续
-- ……
+## Risks and follow-ups
+- ...
 ```
 
-## 注意
+## Rules
 
-- 仓库是公开的：规格里不要写密钥、账号、个人设备名、IP、Supabase 项目标识等，这些只放在不进仓库的笔记里。
-- 规格描述的是“应该怎样”。实现改了行为时，同一个提交里更新规格；规格和代码不一致时以规格为准去修代码，
-  或者明确地改规格。
-- 规格里的约定编号一旦被测试或提交引用，就不要重排；删掉的约定标成“（已删除）”。
+- The repository is public: no secrets, accounts, personal device names, IPs, Supabase project
+  identifiers or the like in specs. Those belong in notes kept outside the repository.
+- A spec describes how things **should** be. When an implementation changes behaviour, update the
+  spec in the same commit. When spec and code disagree, either fix the code to match the spec or
+  change the spec explicitly.
+- Once an invariant number is referenced by a test or a commit, don't renumber; mark removed
+  invariants "(removed)".
 
-## 目录
+## Index
 
-| 功能 | 说明 |
+| Feature | Description |
 |---|---|
-| [ferry-remote](ferry-remote/) | 断线可续、会话常驻的远程终端（worker、守护进程、传输） |
-| [device-pairing](device-pairing/) | 手机与账号下电脑配对：确认码、写入公钥、解除配对 |
-| [auto-update](auto-update/) | 从 GitHub 稳定版自动更新各平台的 Ferry 和远端的 ferry-remote |
+| [ferry-remote](ferry-remote/) | Persistent remote terminal that survives disconnects (worker, daemon, transports) |
+| [device-pairing](device-pairing/) | Pairing a phone with the account's computers: confirmation code, adding the key, unpairing |
+| [auto-update](auto-update/) | Updating Ferry on every platform, and ferry-remote on remote hosts, from GitHub stable releases |

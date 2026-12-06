@@ -1,107 +1,109 @@
-# 自动更新 —— 产品规格
+# Auto-update — Product spec
 
-> 补写的规格（功能已上线），描述的是现在的行为。
+Chinese version: [product.zh.md](product.zh.md)
 
-## 概述
+> Retroactive spec (the feature has already shipped); it describes current behaviour.
 
-Ferry 从公开仓库 `OrionZou/ferry` 的 GitHub 发布更新自己：GitHub 认定的 “latest” 发布（非草稿、非 prerelease）
-就是稳定版。Ferry 定期检查，有更新的版本就在后台下载，然后提示重启；用户不重启的话，能在退出时装上的平台会在退出时装上。
-Ferry 安装包里带着各平台的 ferry-remote worker，客户端升级后，远程主机上的 worker 也会在下一次检查或连接时跟着升级。
+## Overview
 
-使用者：在 macOS（Apple 芯片）、Windows x64、Linux x86_64 / aarch64 上安装了 Ferry 正式包的用户，以及他们连接的远程主机。
-发布者是项目维护者，用 `script/ferry_release` 出包、建草稿发布，确认后再发布。
+Ferry updates itself from the GitHub releases of the public repository `OrionZou/ferry`: the release GitHub considers “latest” (not a draft, not a prerelease)
+is the stable version. Ferry checks periodically; when there is a newer version it downloads it in the background and then prompts for a restart; if the user does not restart, platforms that can install on quit install it on quit.
+The Ferry package bundles the ferry-remote worker for every platform; after the client upgrades, the worker on remote hosts is upgraded too at the next check or connection.
 
-## 目标 / 不做的事
+Users: people who have installed an official Ferry package on macOS (Apple silicon), Windows x64, or Linux x86_64 / aarch64, and the remote hosts they connect to.
+The publisher is the project maintainer, who uses `script/ferry_release` to build packages and create a draft release, and publishes it after confirming.
 
-- 目标：正式包无需用户操作就能拿到新版本；只升不降；网络差时不打扰用户、下次再试；
-  一次发布在所有平台的包都上传完之前对任何安装都不可见；远端 worker 跟着客户端版本走。
-- 不做：多个更新渠道（没有 beta/预览渠道，prerelease 只用于手动测试）；增量/差分更新；断点续传；
-  通过系统包管理器仓库（apt 源、rpm 源）分发；Intel Mac 与 Windows ARM 的安装包；强制更新或版本下限；
-  客户端校验发布里的 `SHA256SUMS`（目前只靠 HTTPS 和 macOS 的代码签名）。
+## Goals / non-goals
 
-## 行为约定
+- Goals: official packages get new versions without user action; only upgrade, never downgrade; on a poor network, don't bother the user and try again next time;
+  a release is invisible to every installation until the packages for all platforms have been uploaded; the remote worker follows the client version.
+- Non-goals: multiple update channels (there is no beta/preview channel; prereleases are only for manual testing); incremental/delta updates; resumable downloads;
+  distribution through system package manager repositories (apt repos, rpm repos); packages for Intel Mac and Windows ARM; forced updates or minimum versions;
+  client-side verification of the release's `SHA256SUMS` (currently we rely only on HTTPS and, on macOS, code signing).
 
-### 检查
+## Behaviour invariants
 
-1. 只有写入了版本号的正式包才会更新。没有版本号的构建（例如本地 `cargo run`）照常运行，但从不下载、从不提示更新。
-2. 应用启动后（新用户在完成引导之后）立即检查一次，之后每 10 分钟检查一次。应用从后台切到前台时，
-   如果当天还没有成功检查过，会额外检查一次。
-3. 用户可以随时手动检查（命令面板 “Check for updates”、设置页的检查按钮）。
-4. 同一时间最多进行一次检查或下载；进行中又来的检查请求排队，前一个结束后再执行，不会并发，也不会丢。
-5. 版本来源只有 GitHub 的 `releases/latest`：草稿和 prerelease 永远不会被任何安装拿到。仓库必须公开，客户端不带任何令牌。
-6. 每次检查最多向 GitHub 请求 3 次，每次超时 60 秒，失败后隔 5 秒再试；3 次都失败就静默放弃，
-   等下一次定时检查，不弹错误、不显示横幅。
-7. 所有更新相关的网络请求遵守 `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` 环境变量；需要代理才能访问 GitHub 的机器，
-   给 Ferry 进程设置这些变量即可。
+### Checking
 
-### 版本比较
+1. Only official packages with a version number baked in are updated. Builds without a version number (e.g. local `cargo run`) run normally but never download and never prompt for updates.
+2. One check runs immediately after the app starts (for new users, after onboarding is completed), then one every 10 minutes. When the app comes from the background to the foreground,
+   an extra check runs if there has not yet been a successful check that day.
+3. The user can check manually at any time (the command palette's “Check for updates”, the check button on the settings page).
+4. At most one check or download runs at a time; check requests that arrive while one is in progress are queued and run after the previous one finishes — never concurrently, and never dropped.
+5. The only version source is GitHub's `releases/latest`: drafts and prereleases are never picked up by any installation. The repository must be public; the client carries no token.
+6. Each check makes at most 3 requests to GitHub, each with a 60-second timeout, waiting 5 seconds after a failure before retrying; if all 3 fail it gives up silently
+   and waits for the next scheduled check — no error popup, no banner.
+7. All update-related network requests honour the `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` environment variables; on machines that need a proxy to reach GitHub,
+   setting these variables for the Ferry process is enough.
 
-8. 版本号形如 `0.1.0+<提交数>.g<8 位提交 sha>`，发布的 tag 是 `v<版本号>`。tag 不是这种格式（读不出语义版本和提交数）的
-   latest 发布当作检查失败处理，不会更新。
-9. 先比语义版本（`0.1.0`），相同再比提交数；sha 不参与比较。只有严格更新的版本才会下载；与当前相同或更旧的版本不动——
-   即使把最新发布撤回、让一个更旧的发布重新成为 latest，已经装了更新版本的用户也不会降级。
-10. 当前版本号带的额外后缀（如本地打包得到的 `.dirty`）被忽略，按提交数比较：提交数小于最新发布的 dirty 包会被升级覆盖，
-    提交数相同或更大的不会。
-11. 当前版本号既不是 Ferry 格式也不是上游 Warp 格式时无法比较先后，现在的行为是当作需要更新（见“未决问题”）。
+### Version comparison
 
-### 下载与提示
+8. Versions look like `0.1.0+<commit count>.g<8-character commit sha>`, and the release tag is `v<version>`. A latest release whose tag is not in this format (the semantic version and commit count cannot be read)
+   is treated as a failed check, and no update happens.
+9. The semantic version (`0.1.0`) is compared first; if equal, the commit count is compared; the sha does not take part in the comparison. Only a strictly newer version is downloaded; the same or an older version is left alone —
+   even if the newest release is withdrawn so that an older release becomes latest again, users who already installed the newer version are not downgraded.
+10. Extra suffixes on the current version (such as `.dirty` from a local package build) are ignored and the comparison uses the commit count: a dirty package whose commit count is lower than the latest release is upgraded over,
+    one with the same or a higher commit count is not.
+11. When the current version is in neither the Ferry format nor the upstream Warp format, which one is newer cannot be determined; the current behaviour is to treat it as needing an update (see “Open questions”).
 
-12. 发现新版本后在后台下载，不打断用户；下载期间设置页显示“正在下载更新”。
-13. 下载完成后不弹窗：设置页显示“有可用更新”和“重启 Ferry”按钮，标签栏的菜单里出现“更新并重启 Ferry”，
-    命令面板里出现“安装更新并重启”。
-14. 同一个版本只下载一次：下载好但没重启时，之后的检查直接认为“更新已就绪”。出现更新的版本时下载新的，
-    新的下载成功之前，之前下好的那个仍然可用。
-15. 下载失败（断网、超时、文件不存在、写盘失败）静默处理：状态回到“没有更新”，下次检查时重新下载。
-16. 安装包的下载整体限时 600 秒（含传输），超时即失败（按第 15 条处理）。网速低于约 0.1 MB/s 时 60 MB 级的包会一直失败，
-    这种机器需要按第 7 条配代理。
-17. 系统发起的退出（注销、关机、系统更新重启）不会在退出时安装更新；下次启动后重新检测（可能重新下载）。
+### Download and prompt
 
-### 各平台的安装
+12. When a new version is found it is downloaded in the background without interrupting the user; during the download the settings page shows “正在下载更新” (“downloading update”).
+13. No popup after the download completes: the settings page shows “有可用更新” (“Update available”) and a “重启 Ferry” (“Restart Ferry”) button, the tab bar menu shows “更新并重启 Ferry” (“Update and restart Ferry”),
+    and the command palette shows “安装更新并重启” (“Install update and restart”).
+14. The same version is downloaded only once: when it has been downloaded but not yet restarted, later checks go straight to “update ready”. When an even newer version appears, the new one is downloaded,
+    and the previously downloaded one stays usable until the new download succeeds.
+15. Download failures (no network, timeout, file not found, disk write failure) are handled silently: the state returns to “no update”, and the next check downloads again.
+16. Package downloads have an overall time limit of 600 seconds (including transfer); exceeding it is a failure (handled per invariant 15). Below roughly 0.1 MB/s, a 60 MB-class package will fail every time;
+    such machines need a proxy configured per invariant 7.
+17. System-initiated quits (log out, shutdown, restart for a system update) do not install the update on quit; it is re-detected after the next launch (and may be downloaded again).
 
-18. **macOS**（只发 Apple 芯片包）：下载 `Ferry-<版本>-arm64.dmg`，挂载并复制出 `Ferry.app`，校验 app 和可执行文件的
-    代码签名完整有效（ad hoc 或自签名证书都接受，不要求 Warp 的开发者团队）；签名校验不通过则这次下载作废。
-    用户选择重启时替换 `.app` 再重启；用户直接退出时在退出前替换，下次打开即是新版。替换完成但还没重启期间不再检查新版本。
-19. **macOS 权限**：`Ferry.app` 或它所在的目录当前用户不可写时不下载，显示“有新版本但无法自动更新”（第 23 条）。
-20. **Windows x64**：下载 `Ferry-<版本>-x64-Setup.exe`。用户选择重启时，应用退出后静默运行安装程序（显示进度条、不能取消），
-    装完重新启动 Ferry；用户直接退出时同样静默安装，但装完**不**启动 Ferry。
-21. **Linux AppImage**（从 AppImage 运行，即进程有 `APPIMAGE` 环境变量）：按本机架构下载
-    `ferry-<版本>-x86_64.AppImage` 或 `ferry-<版本>-aarch64.AppImage`，下载完成后**立即**原地替换原文件（保留原文件权限）；
-    正在运行的进程不受影响，重启（或下次启动）就是新版本，所以退出时无需再做什么。
-22. **Linux deb**（x86_64，`dpkg` 显示 `ferry` 包已安装）：下载 `ferry_<版本>_amd64.deb` 到缓存目录（只保留最新的一个）。
-    用户选择更新时，新开一个“Install Update”标签页，输入框里预填 `sudo apt install -y '<deb 路径>'` 和一个结束钩子，
-    由用户回车并输入密码；安装成功后 Ferry 自动重启。用户直接退出时不安装，下次启动后重新提示（已下载的 deb 直接复用）。
-23. **其他安装方式**（Linux 上既不是 AppImage 也不是 dpkg 安装、aarch64 上的 deb、rpm/pacman 等，macOS 不可写）：
-    不自动安装，显示“有新版本但 Ferry 无法完成更新”的横幅（可关闭），设置页和菜单里有“手动更新 Ferry”。
-    macOS 上该按钮打开新版本 dmg 的下载地址。（Windows 非 x64 没有对应的安装包，每次下载直接失败，按第 15 条静默处理。）
+### Installation per platform
 
-### 发布
+18. **macOS** (only Apple silicon packages are published): download `Ferry-<version>-arm64.dmg`, mount it and copy out `Ferry.app`, and verify that the code signatures of the app and the executable are complete and valid
+    (ad hoc or self-signed certificates are both accepted; Warp's developer team is not required); if signature verification fails, this download is discarded.
+    When the user chooses to restart, the `.app` is replaced and then relaunched; when the user just quits, it is replaced before quitting and the next launch is the new version. After the replacement is done but before the restart, no further checks for new versions run.
+19. **macOS permissions**: when `Ferry.app` or its containing directory is not writable by the current user, nothing is downloaded and “有新版本但无法自动更新” (“a new version is available but cannot be updated automatically”) is shown (invariant 23).
+20. **Windows x64**: download `Ferry-<version>-x64-Setup.exe`. When the user chooses to restart, the installer runs silently after the app quits (showing a progress bar, not cancellable),
+    and Ferry is relaunched after installation; when the user just quits, it is also installed silently, but Ferry is **not** launched afterwards.
+21. **Linux AppImage** (running from an AppImage, i.e. the process has the `APPIMAGE` environment variable): download
+    `ferry-<version>-x86_64.AppImage` or `ferry-<version>-aarch64.AppImage` according to the machine's architecture, and replace the original file in place **immediately** after the download completes (keeping the original file's permissions);
+    the running process is not affected, and a restart (or the next launch) is the new version, so nothing more needs to happen on quit.
+22. **Linux deb** (x86_64, `dpkg` shows the `ferry` package installed): download `ferry_<version>_amd64.deb` into the cache directory (only the newest one is kept).
+    When the user chooses to update, a new “Install Update” tab opens with `sudo apt install -y '<deb path>'` and a completion hook prefilled in the input,
+    and the user presses Enter and types their password; after a successful install Ferry relaunches automatically. When the user just quits, nothing is installed, and the prompt appears again after the next launch (the already downloaded deb is reused).
+23. **Other installation methods** (on Linux neither an AppImage nor a dpkg install, a deb on aarch64, rpm/pacman etc., or macOS not writable):
+    no automatic install; a dismissible banner says “有新版本但 Ferry 无法完成更新” (“a new version is available but Ferry cannot complete the update”), and the settings page and menu have “手动更新 Ferry” (“Update Ferry manually”).
+    On macOS that button opens the download URL of the new version's dmg. (There is no package for non-x64 Windows; every download fails immediately and is handled silently per invariant 15.)
 
-24. 资产文件名是客户端和发布之间的契约：客户端只按第 18、20、21、22 条的确切文件名下载，文件名不能改。
-25. 某个平台的安装包在 latest 发布里缺失时，只有该平台的安装每次检查下载失败（按第 15 条静默重试），补传后下一次检查即可更新；
-    其他平台不受影响。
-26. 新发布先以草稿创建并上传全部安装包和 `SHA256SUMS-<版本>`，确认后再单独执行“发布”；发布之前任何安装都看不到它（第 5 条），
-    所以不会出现用户拿到“只传了一半”的发布。
-27. 发布脚本只创建和更新草稿：tag 已经是已发布的版本时直接拒绝；已发布的版本要补传文件只能手动操作。
+### Releasing
 
-### 远程主机上的 worker
+24. Asset file names are the contract between the client and the release: the client downloads only the exact file names in invariants 18, 20, 21 and 22, and the file names must not change.
+25. When one platform's package is missing from the latest release, only installations on that platform fail to download at each check (retried silently per invariant 15); once it is uploaded, the next check updates them;
+    other platforms are unaffected.
+26. A new release is first created as a draft and all packages plus `SHA256SUMS-<version>` are uploaded; “publish” is run as a separate step after confirmation. Before it is published no installation can see it (invariant 5),
+    so users can never get a “只传了一半” (half-uploaded) release.
+27. The release script only creates and updates drafts: it refuses outright when the tag is already a published version; adding files to a published version can only be done manually.
 
-28. 每个 Ferry 安装包都带着全部平台（Linux x86_64/aarch64、macOS arm64/x86_64、Windows x64）同一版本的 ferry-remote worker。
-    客户端更新后，下一次检查某台远程主机（设置“自动安装/升级 worker”打开时，默认打开）或连接到它时，
-    如果远端 worker 的版本比自带的旧，就用自带的替换；版本相同不动，远端比自带的新也不降级。
-29. worker 的版本号就是 `crates/ferry_remote/Cargo.toml` 的版本；worker 代码有改动但版本号没升时，远端不会被替换。
+### Worker on remote hosts
 
-### 发布页
+28. Every Ferry package bundles the ferry-remote worker of the same version for all platforms (Linux x86_64/aarch64, macOS arm64/x86_64, Windows x64).
+    After the client updates, the next time a remote host is checked (when the setting “auto-install/upgrade worker” is on, which is the default) or connected to,
+    if the remote worker's version is older than the bundled one, it is replaced with the bundled one; the same version is left alone, and a remote that is newer than the bundled one is not downgraded.
+29. The worker's version is the version in `crates/ferry_remote/Cargo.toml`; when the worker code changes but the version is not bumped, the remote is not replaced.
 
-30. 发布页（GitHub Pages）在稳定版发布（含 prerelease 改为正式版）时、`site/` 有改动时、每天一次以及手动触发时重新部署，
-    部署时把 `releases/latest` 写成 `latest.json`；页面先用它显示下载链接，再实时请求 GitHub 接口覆盖，两者都失败时指向 Releases 页。
-    它和客户端用同一个来源，所以草稿和 prerelease 也不会出现在发布页上。
+### Release page
 
-## 未决问题
+30. The release page (GitHub Pages) is redeployed when a stable release is published (including a prerelease being changed to a full release), when `site/` changes, once a day, and when triggered manually;
+    on deploy it writes `releases/latest` as `latest.json`; the page first uses it to show download links, then overrides them with a live request to the GitHub API, and when both fail it points to the Releases page.
+    It uses the same source as the client, so drafts and prereleases do not appear on the release page either.
 
-- 第 11 条：版本号读不懂时应该“不更新”更安全（与第 1 条一致），还是保持现状？目前 Ferry 的正式包都是 Ferry 格式，实际碰不到。
-- 第 23 条：Linux 和 Windows 上“手动更新 Ferry”按钮现在没有动作，横幅里“了解更多”还指向 Warp 的文档；
-  应该统一打开 Ferry 的 Releases 页或发布页。
-- 客户端是否应校验 `SHA256SUMS-<版本>`（以及 macOS 是否应把签名固定到发布用的自签名证书），防止 GitHub 账号被盗时推送恶意包。
-- 慢网络：600 秒整体超时 + 无断点续传，是否改为按“无进展时长”超时并支持续传。
-- deb 安装需要用户在新标签页里手动回车输入密码；退出时不装。是否提供 pkexec 等图形化提权，或者改推 AppImage。
-- 坏版本只能通过发布一个提交数更大的新版本来“回滚”（第 9 条），是否需要显式的回滚标记。
+## Open questions
+
+- Invariant 11: when the version cannot be understood, is “don't update” safer (consistent with invariant 1), or should the current behaviour stay? Currently all official Ferry packages are in the Ferry format, so this is not hit in practice.
+- Invariant 23: the “手动更新 Ferry” (“Update Ferry manually”) button currently does nothing on Linux and Windows, and the banner's “了解更多” (“Learn more”) still points to Warp's documentation;
+  both should consistently open Ferry's Releases page or the release page.
+- Should the client verify `SHA256SUMS-<version>` (and should macOS pin the signature to the self-signed certificate used for releases) to prevent malicious packages being pushed if the GitHub account is compromised?
+- Slow networks: 600-second overall timeout + no resumable downloads; should this change to a timeout based on “time without progress” and support resuming?
+- deb installs require the user to press Enter and type a password in a new tab; nothing is installed on quit. Should we offer graphical privilege escalation such as pkexec, or push AppImage instead?
+- A bad version can only be “rolled back” by publishing a new version with a higher commit count (invariant 9); is an explicit rollback marker needed?

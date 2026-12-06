@@ -1,194 +1,261 @@
-# ferry-remote —— 产品规格
+# ferry-remote — Product spec
 
-（补写的规格，描述 ferry-remote 0.5.10 的行为。）
+Chinese version: [product.zh.md](product.zh.md)
 
-## 概述
+(A spec written after the fact, describing the behaviour of ferry-remote 0.5.10.)
 
-ferry-remote 是 Ferry 自己的远程终端，替代 mosh + zellij 的组合：会话常驻在远程主机上，断网、换网络、
-电脑睡眠或重启都不会结束远端的 shell 和其中的程序，连回来就接着用；弱网下打字和恢复不输 mosh。
-和 zellij/tmux 不同，它不画自己的界面：会话的输出原样交给本地终端，所以在 Ferry 里显示为 Ferry 自己的
-命令块，在其他终端里就是普通的终端。
+## Overview
 
-它由三部分组成：装在远程主机上的 worker 程序 `ferry-remote`，远程主机上每个用户一个、持有所有会话的
-守护进程，以及在本地终端里运行的客户端（同一个程序，`ferry-remote DESTINATION SESSION`）。
-客户端先通过用户自己的 `ssh` 接入，能用 UDP 时切到加密的 UDP 通道。Ferry 的远程主机面板（界面上叫“设备”）
-调用它检查主机、列出和结束会话、打开会话；Ferry 安装包带有各平台的 worker，连接时自动安装和升级。
-Linux、macOS、Windows 都可以当客户端和远程主机。
+ferry-remote is Ferry's own remote terminal, replacing the mosh + zellij combination: sessions live on the remote host,
+and losing the network, switching networks, or the computer sleeping or restarting does not end the remote shell or the
+programs in it; you reconnect and carry on. On a weak network, typing and recovery are no worse than mosh.
+Unlike zellij/tmux, it does not draw its own interface: the session's output is handed to the local terminal as is, so in
+Ferry it shows up as Ferry's own command blocks, and in other terminals it is just an ordinary terminal.
 
-## 目标 / 不做的事
+It has three parts: the worker program `ferry-remote` installed on the remote host, a daemon on the remote host (one per
+user) that holds all sessions, and the client that runs in the local terminal (the same program, `ferry-remote DESTINATION SESSION`).
+The client first connects through the user's own `ssh`, and switches to an encrypted UDP channel when UDP is usable. Ferry's
+remote hosts panel (called “设备” (Devices) in the UI) calls it to check a host, list and end sessions, and open sessions;
+the Ferry package ships workers for every platform, which are installed and upgraded automatically when connecting.
+Linux, macOS and Windows can all act as client and as remote host.
 
-- 目标：
-  - 会话常驻：连接断开、客户端被杀、本机重启都不影响远端会话，之后能连回同一个 shell。
-  - 弱网可用：打字回显、往返、换网络、断网恢复各项都不明显输给 mosh（实验见 `docs/ferry-remote-weaknet.md`）。
-  - 输入恰好送达一次，输出不重不漏（在会话保留的范围内）。
-  - 显示交给终端本身：在 Ferry 里有命令块，Ferry 任何时候连上都能直接接管 shell。
-  - 用户不用手动安装或升级远端程序。
-- 不做：
-  - 不做窗口分割、多窗格、状态栏这类终端复用器界面。
-  - 不管 SSH 认证：密钥、密码、主机密钥都由用户的 `ssh` 和 ssh 配置处理，不自动信任主机密钥。
-  - 不同步屏幕状态（mosh 的做法）：会话按字节流保留输出，客户端按字节续传。
-  - 不改云安全组或网络中途对 UDP 的拦截，只能处理远端主机自己的防火墙。
-  - 不把远端更新的 worker 降级。
+## Goals / non-goals
 
-## 行为约定
+- Goals:
+  - Persistent sessions: a dropped connection, a killed client or a restart of the local machine does not affect the remote
+    session, and you can later reconnect to the same shell.
+  - Usable on weak networks: typing echo, round trips, switching networks and recovery after an outage are not noticeably
+    worse than mosh in any respect (experiments in `docs/ferry-remote-weaknet.md`).
+  - Input is delivered exactly once, and output is neither duplicated nor lost (within what the session retains).
+  - Display is left to the terminal itself: in Ferry there are command blocks, and Ferry can take over the shell directly
+    whenever it connects.
+  - Users never have to install or upgrade the remote program by hand.
+- Non-goals:
+  - No terminal multiplexer interface such as window splits, multiple panes or a status bar.
+  - SSH authentication is not handled: keys, passwords and host keys are handled by the user's `ssh` and ssh config, and host
+    keys are never trusted automatically.
+  - Screen state is not synchronised (mosh's approach): the session retains output as a byte stream and the client resumes
+    by byte.
+  - Cloud security groups or UDP blocking along the network path are not changed; only the remote host's own firewall can be
+    handled.
+  - A newer worker on the remote is never downgraded.
 
-### 会话与生命周期
+## Behaviour invariants
 
-1. `ferry-remote DESTINATION SESSION` 连接远程主机上名为 SESSION 的会话，不存在就新建（用远端用户的登录
-   shell，Windows 见 44）。Ferry 界面只接受由字母、数字、`.`、`_`、`-` 组成、最长 64 个字符的会话名。
-2. 会话由远程主机上的守护进程持有：ssh 断开、客户端被杀、本机睡眠或重启后，远端 shell 和其中的程序继续运行；
-   再连同名会话回到原来的 shell，看得到断开期间的输出。
-3. 新会话从 `--cwd` 指定的目录开始（`~` 表示主目录，默认主目录）；目录不存在时从主目录开始，并在会话里
-   提示一行（客户端 `LANG`/`LC_ALL` 为 `zh*` 时用中文）。ssh 配置里该主机的 `RemoteCommand`（如 `cd ~/repos`）
-   只在新会话的 shell 启动后执行一次，连接已有会话时不执行。
-4. 按 `Ctrl-^` 再按 `.` 断开，会话继续运行；连按两次 `Ctrl-^` 向会话发送一个 `Ctrl-^`。
-5. shell 退出时，连着的客户端先收完剩余输出，再以 shell 的退出码结束。已结束的会话在列表里标为已结束
-   （带退出码），最多记住 32 个、7 天；再连同名会话会启动新 shell，并接在之前的输出后面，中间有一行
-   `session started again`。
-6. 断线后续传时，如果会话已经结束，客户端得到“会话已结束”的错误，而不是一个同名的空会话。
-7. `--kill SESSION`（面板里的“结束会话”）先挂断 shell，3 秒内没结束就强制结束，然后返回最新的会话列表；
-   没有这个会话时报错。
-8. 没有任何客户端连着的会话，满设定时长（默认 7 天，从最后一个客户端离开算起，有人连回来就重新计时）
-   后被结束，输出末尾写一行原因；设为 0 永不回收。守护进程在没有会话、没有连接、也没有记住的已结束会话
-   满 60 秒后自己退出，下一次连接时自动启动。
+### Sessions and lifecycle
 
-### 连接与重连
+1. `ferry-remote DESTINATION SESSION` connects to the session named SESSION on the remote host, creating it if it does not
+   exist (using the remote user's login shell; on Windows see 44). The Ferry UI only accepts session names made of letters,
+   digits, `.`, `_` and `-`, at most 64 characters long.
+2. Sessions are held by the daemon on the remote host: after ssh disconnects, the client is killed, or the local machine
+   sleeps or restarts, the remote shell and the programs in it keep running; connecting to the same session name again
+   returns to the original shell, and the output produced while disconnected is visible.
+3. A new session starts in the directory given by `--cwd` (`~` means the home directory; the default is the home directory);
+   if the directory does not exist it starts in the home directory and prints a one-line notice in the session (in Chinese
+   when the client's `LANG`/`LC_ALL` is `zh*`). The host's `RemoteCommand` in the ssh config (e.g. `cd ~/repos`) runs only
+   once, after a new session's shell starts, and does not run when connecting to an existing session.
+4. Pressing `Ctrl-^` then `.` disconnects, and the session keeps running; pressing `Ctrl-^` twice sends one `Ctrl-^` to the
+   session.
+5. When the shell exits, connected clients first receive the remaining output and then exit with the shell's exit code. Ended
+   sessions are marked as ended in the list (with the exit code); at most 32 are remembered, for 7 days. Connecting to the
+   same session name again starts a new shell, appended after the earlier output, with a `session started again` line in
+   between.
+6. When resuming after a disconnect, if the session has already ended, the client gets a “会话已结束” (session has ended)
+   error, not an empty session with the same name.
+7. `--kill SESSION` (“结束会话” (End session) in the panel) first hangs up the shell, forcibly ends it if it has not ended
+   within 3 seconds, and then returns the latest session list; it reports an error when there is no such session.
+8. A session with no connected client is ended after the configured duration (7 days by default, counted from when the last
+   client left; the timer restarts when someone reconnects), with a line giving the reason written at the end of its output;
+   setting it to 0 means never reclaim. The daemon exits by itself after 60 seconds with no sessions, no connections and no
+   remembered ended sessions, and is started automatically on the next connection.
 
-9. 远端已有协议号和版本号都与客户端完全相同的 worker 时，接入只用一次 ssh 连接；否则先检查主机，
-   需要时安装或升级 worker（见 33–36），再连接。
-10. 第一次连接时 ssh 没能连上（退出码 255 且没有输出），客户端提示“未能连上远程主机，正在重试”并重试，
-    最多 6 次，每次连接超时 5 秒；ssh 报密码/认证失败、主机密钥校验失败或已变更、主机名无法解析、
-    连接被拒绝时立即报错，不重试。
-11. 默认先用 ssh 接入，守护进程提供 UDP 通道时切到 UDP 并关掉 ssh；UDP 5 秒内没有回应就留在 ssh 上。
-    `--no-udp`、环境变量 `FERRY_REMOTE_NO_UDP`、Ferry 设置“只用 SSH”都让连接一直走 ssh。
-12. 断线期间和重连前后，输入恰好送达一次：会话没确认的输入在重连后重发，已收到的不会再写一次；
-    输出从客户端收到的最后一个字节续上，不重复、不遗漏（被会话丢弃的除外，见 28）。
-13. 走 UDP 时，网络中断后一恢复，积压的输出立刻补齐，不需要重新 ssh；客户端在无回应时前 10 分钟每 100 ms
-    探测一次，之后每秒一次。
-14. 走 UDP 时换网络（Wi-Fi 与有线互换、漫游、睡眠唤醒后地址改变）不需要重连：客户端发现出口地址变了就换
-    socket 立即发包，守护进程跟随最新一个合法包的来源地址；旧包被重放不能把通道拉到别的地址。
-15. UDP 静默满 15 秒时，客户端另起 ssh 试连（之后间隔加倍，最长 2 分钟）；守护进程重启过、不认识这个通道时，
-    客户端立即改用 ssh 重新接入。
-16. 只用 ssh 时：每 3 秒 ping 一次，10 秒没收到任何消息算断线，按 0.5 秒起加倍、最长 10 秒的间隔重连，
-    直到连上或用户断开。
-17. 断线提示：在 Ferry 里（`FERRY_TERMINAL` 非空），中断约 1.5 秒后窗格顶部的状态栏变红，恢复后变回已连接，
-    会话输出里不写任何提示；在其他终端里，输出一行“连接中断，正在重连…（按 Ctrl-^ 再按 . 可断开）”，恢复后
-    一行“已重新连接。”；全屏程序（备用屏）里不写这些行。
-18. 链路有丢包（估计丢包率超过 1%，或 60 秒内丢过包）时，按键包隔 15 ms 再发一份；Ctrl-C、Ctrl-\、Ctrl-Z
-    总是发两份。重复的包不会让输入重复。
-19. 大量输出时按 Ctrl-C、Ctrl-\ 或 Ctrl-Z，如果客户端还差 24 KB 以上没收到，直接跳到最新约 2 KB（从行首开始）；
-    被跳过部分里改变终端状态的序列（备用屏、模式、字符集、最终颜色、标题、shell 集成序列）照样生效，
-    全屏程序被触发重绘。跳过的内容仍在会话历史里（见 30）。
-20. 有在线客户端（5 秒内有消息）落后超过 1 MB 时，会话里的程序被限速（像在 ssh 下一样），而不是丢输出；
-    按 Ctrl-C 后 2 秒内不限速，让程序能停下来。
-21. 预测回显：往返时间不低于 30 ms 时，键入的可打印字符先在光标处画出（带下划线），同一轮里第一个预测被确认
-    之后才开始显示，猜错就全部撤销。只在客户端确定屏幕内容时预测（清过屏或在备用屏）；Ferry/Warp 的普通
-    屏幕（命令块）里不预测。
-22. UDP 不通时，客户端在会话里提示一次并记下这台主机；下次连接它时，在进入会话前问一次是否放行远端防火墙
-    （ufw、firewalld、iptables、macOS 应用防火墙，Windows 防火墙；要远端的 sudo 或管理员权限）。拒绝过就不再问；
-    UDP 通了就删掉记录，以后又不通会再问。`ferry-remote open-udp DESTINATION` 随时可以手动放行。
+### Connecting and reconnecting
 
-### 多设备
+9. When the remote already has a worker whose protocol number and version are both exactly the same as the client's,
+   connecting uses a single ssh connection; otherwise the host is checked first, the worker is installed or upgraded if
+   needed (see 33–36), and then the connection is made.
+10. When ssh fails to connect on the first connection (exit code 255 with no output), the client shows “未能连上远程主机，正在重试”
+    (Could not reach the remote host, retrying) and retries, at most 6 times, with a 5-second connect timeout each time; when
+    ssh reports a password/authentication failure, a failed or changed host key check, an unresolvable host name or a refused
+    connection, it reports the error immediately without retrying.
+11. By default the client connects over ssh first, switches to UDP and closes ssh when the daemon offers a UDP channel, and
+    stays on ssh if UDP gets no response within 5 seconds. `--no-udp`, the environment variable `FERRY_REMOTE_NO_UDP`, and the
+    Ferry setting “只用 SSH” (SSH only) all keep the connection on ssh.
+12. During a disconnect and across a reconnect, input is delivered exactly once: input the session has not acknowledged is
+    resent after reconnecting, and input already received is not written again; output resumes from the last byte the client
+    received, with nothing duplicated or missed (except what the session has discarded, see 28).
+13. On UDP, as soon as the network comes back after an outage, the backlog of output is delivered immediately, without a new
+    ssh connection; while there is no response, the client probes every 100 ms for the first 10 minutes and once a second
+    after that.
+14. On UDP, switching networks (Wi-Fi to wired and back, roaming, an address change after waking from sleep) needs no
+    reconnect: when the client notices its outbound address has changed it switches socket and sends immediately, and the
+    daemon follows the source address of the latest valid packet; replaying old packets cannot pull the channel to another
+    address.
+15. When UDP has been silent for 15 seconds, the client starts an ssh connection attempt in parallel (the interval then
+    doubles, up to 2 minutes); when the daemon has restarted and does not recognise the channel, the client immediately
+    reconnects over ssh instead.
+16. When using ssh only: a ping every 3 seconds, 10 seconds without any message counts as disconnected, and reconnection is
+    retried at intervals starting at 0.5 seconds and doubling up to 10 seconds, until connected or the user disconnects.
+17. Disconnect notices: in Ferry (`FERRY_TERMINAL` non-empty), about 1.5 seconds into an outage the status bar at the top of
+    the pane turns red, and turns back to connected after recovery, with no notice written into the session output; in other
+    terminals, a line “连接中断，正在重连…（按 Ctrl-^ 再按 . 可断开）” (Connection lost, reconnecting… (press Ctrl-^ then . to
+    disconnect)) is printed, and after recovery a line “已重新连接。” (Reconnected.); these lines are not written inside
+    full-screen programs (alternate screen).
+18. When the link is losing packets (estimated loss rate above 1%, or a loss within the last 60 seconds), keystroke packets are
+    sent a second time 15 ms later; Ctrl-C, Ctrl-\ and Ctrl-Z are always sent twice. Duplicate packets never duplicate input.
+19. When Ctrl-C, Ctrl-\ or Ctrl-Z is pressed during heavy output and the client is still 24 KB or more behind, it jumps
+    straight to the latest ~2 KB (starting at a line start); sequences in the skipped part that change terminal state
+    (alternate screen, modes, character sets, final colours, title, shell integration sequences) still take effect, and
+    full-screen programs are made to redraw. The skipped content remains in the session history (see 30).
+20. When an online client (a message within 5 seconds) is more than 1 MB behind, the programs in the session are throttled
+    (as they would be under ssh) instead of output being dropped; for 2 seconds after Ctrl-C there is no throttling, so the
+    program can stop.
+21. Predictive echo: when the round-trip time is at least 30 ms, typed printable characters are drawn at the cursor first
+    (underlined), shown only after the first prediction in the same round has been confirmed, and all undone if a guess
+    is wrong. Predictions are only made when the client is sure of the screen contents (after the screen was cleared, or on
+    the alternate screen); there are no predictions on the normal screen (command blocks) in Ferry/Warp.
+22. When UDP does not get through, the client shows a notice once in the session and records the host; the next time it
+    connects to that host, before entering the session, it asks once whether to open the remote firewall (ufw, firewalld,
+    iptables, the macOS application firewall, Windows Firewall; requires sudo or administrator rights on the remote). Once
+    declined, it does not ask again; when UDP gets through, the record is removed, and if it stops getting through later it
+    will ask again. `ferry-remote open-udp DESTINATION` can open it by hand at any time.
 
-23. 同一会话可以同时被多台设备、多个客户端连接：都看到同样的输出，任一客户端的输入都送进会话。会话列表里的
-    “已连接”只算 30 秒内有消息的客户端。
-24. 会话只有一个终端尺寸，由最近一次接入、调整窗口或打字的客户端决定（同 tmux 的 `window-size latest`）：
-    客户端打字时，如果会话当前不是它的尺寸，先改成它的尺寸再送输入。报告 0 行或 0 列的不算。
-25. 支持 `focus` 的客户端（iPhone 客户端）切到前台时，即使尺寸没变、还没打字，会话也改成它的尺寸。
-26. 新接入一个正在运行全屏程序的已有会话时，程序被触发重绘。
-27. 在 Ferry 里点击一个已经打开或正在连接的会话，切到那个标签页，不再新开一个（正在连接的标签页最多占用
-    60 秒）。
+### Multiple devices
 
-### 历史输出
+23. The same session can be connected to by several devices and several clients at once: all see the same output, and input
+    from any client is sent into the session. “已连接” (Connected) in the session list only counts clients with a message
+    within the last 30 seconds.
+24. A session has only one terminal size, set by the client that most recently attached, resized its window or typed (like
+    tmux's `window-size latest`): when a client types and the session is not currently at its size, the session is first
+    changed to its size and then the input is sent. Reports of 0 rows or 0 columns do not count.
+25. When a client that supports `focus` (the iPhone client) comes to the foreground, the session is changed to its size even
+    if the size has not changed and it has not typed yet.
+26. When a new client attaches to an existing session that is running a full-screen program, the program is made to redraw.
+27. In Ferry, clicking a session that is already open or connecting switches to that tab instead of opening a new one (a
+    connecting tab holds this claim for at most 60 seconds).
 
-28. 每个会话保留最近的输出（默认 10 MB，可设 1–1024 MB），超出的从最早处丢弃。
-29. 新接入（不是续传）时默认重放之前 256 KB 的输出（`--history BYTES` 可改）；想要的部分已被丢弃时从最早还在
-    的地方开始。
-30. 在会话里运行 `ferry-remote history` 打印清理过的历史：去掉 shell 集成消息、全屏程序的画面、之前 history
-    的输出、Ferry 初始化脚本的回显和输出、后台的补全命令、对终端的查询；`--before-attach` 只打印最后一次新接入
-    之前的部分。Windows 会话的历史先在屏幕模型上画出再输出文字。
-31. 守护进程保存输出时默认对密钥打码（API key、各类 token、URL 里的密码、Authorization 头等，等长替换为 `*`），
-    被两次读取切开的密钥也能遮住；之后接入、重连、history 看到的都是打码后的输出。主机设置
-    `redact_output = false` 关闭。
-32. Ferry 重启后，关闭前连着远程会话、从远程主机面板打开的标签页，在主机被确认在线后自动连回同一会话
-    （最多等 90 秒，可设 10–3600 秒）。主机离线或超时就留在本地 shell，下次启动再试；主机上已没有这个会话、
-    或标签页里已输入了内容或有命令在跑时，不再连。设置“重启后重连”可以关掉。
+### Output history
 
-### worker 的安装与升级
+28. Each session retains its most recent output (10 MB by default, configurable from 1 to 1024 MB); anything beyond that is
+    discarded from the oldest end.
+29. A new attach (not a resume) replays the previous 256 KB of output by default (changeable with `--history BYTES`); when
+    part of what is wanted has already been discarded, it starts from the earliest point still available.
+30. Running `ferry-remote history` inside a session prints the cleaned history: shell integration messages, full-screen
+    programs' screens, the output of earlier history runs, the echo and output of Ferry's initialisation script, background
+    completion commands and queries to the terminal are removed; `--before-attach` prints only the part before the last new
+    attach. For Windows sessions the history is first drawn on a screen model and then output as text.
+31. By default the daemon masks secrets when storing output (API keys, all kinds of tokens, passwords in URLs, Authorization
+    headers, etc., replaced by the same number of `*`), including secrets split across two reads; everything seen afterwards
+    on attach, reconnect and history is the masked output. The host setting `redact_output = false` turns this off.
+32. After Ferry restarts, tabs that were connected to a remote session before closing and had been opened from the remote
+    hosts panel reconnect to the same session automatically once the host is confirmed online (waiting at most 90 seconds,
+    configurable from 10 to 3600 seconds). If the host is offline or the wait times out, the tab stays in a local shell and it
+    tries again on the next launch; it does not reconnect when the session no longer exists on the host, or when something
+    has already been typed in the tab or a command is running. The setting “重启后重连” (Reconnect after restart) turns
+    this off.
 
-33. Ferry 安装包带有 Linux x86_64/aarch64、macOS arm64/x86_64、Windows x86_64 的 worker。远端没有兼容的
-    worker 时，连接会话会自动把对应平台的 worker 装到 `~/.ferry-remote/bin/`。
-34. 版本规则：协议号（现在是 3）不同的 worker 当作没有；远端 worker 比客户端旧、且本机有那个平台的 worker 时
-    替换；同版本或更新的不动，所以 worker 代码改了必须升版本号。本机没有那个平台的 worker、远端也没有兼容的
-    worker 时，报错并说明远端的系统和架构。
-35. 远程主机面板检查主机时，只有设置“自动安装/升级 worker”打开（默认打开）才安装或升级；从面板或命令行连接
-    会话时总是按 34 安装或升级。
-36. 升级后，没有运行中会话的旧版守护进程被停掉、由新版接替；有运行中会话的旧守护进程继续服务，会话不中断。
-    新旧客户端和守护进程之间只用双方都支持的能力。协议号不同的守护进程互不干扰（各自的运行目录）。
+### Installing and upgrading the worker
 
-### shell 集成
+33. The Ferry package ships workers for Linux x86_64/aarch64, macOS arm64/x86_64 and Windows x86_64. When the remote has no
+    compatible worker, connecting to a session automatically installs the worker for the matching platform into
+    `~/.ferry-remote/bin/`.
+34. Version rules: a worker with a different protocol number (currently 3) is treated as absent; a remote worker older than
+    the client is replaced when the local machine has a worker for that platform; one of the same version or newer is left
+    alone, so any change to the worker code requires a version bump. When the local machine has no worker for that platform
+    and the remote has no compatible worker either, an error is reported stating the remote's OS and architecture.
+35. When the remote hosts panel checks a host, it installs or upgrades only if the setting “自动安装/升级 worker”
+    (Automatically install/upgrade worker) is on (on by default); connecting to a session from the panel or the command line
+    always installs or upgrades according to 34.
+36. After an upgrade, an old daemon with no running sessions is stopped and replaced by the new one; an old daemon with
+    running sessions keeps serving them, without interrupting the sessions. Between old and new clients and daemons, only
+    capabilities supported by both sides are used. Daemons with different protocol numbers do not interfere with each other
+    (each has its own runtime directory).
 
-37. Ferry 新建的会话，shell 一启动就加载 Ferry 的 shell 集成：Unix 上的 bash、zsh、fish，Windows 上的
-    PowerShell；用户自己的启动文件照常读取，fish 照常保存历史。会话列表标出哪些会话是这样启动的。
-38. Ferry 接入这样的会话时直接接管：有命令块，不再输入初始化命令，隐藏连接命令所在的块；有命令在跑时显示为
-    运行中的块（带这条命令开始以来的输出），在它结束前不往会话里输入任何东西。其他终端接入同一会话时，
-    输出里没有这些集成消息。
-39. 不是这样启动的会话（旧版 worker 或其他客户端建的）：shell 空闲时 Ferry 连上后再初始化，之前的输出在初始化
-    之后用 `history --before-attach` 显示；有程序在跑、或是 Windows 上的 PowerShell，就按普通终端连接
-    （重放之前的输出），也不弹“Warpify 子 shell”的提示。
+### Shell integration
 
-### 远程剪贴板
+37. Sessions created by Ferry load Ferry's shell integration as soon as the shell starts: bash, zsh and fish on Unix,
+    PowerShell on Windows; the user's own startup files are read as usual, and fish saves history as usual. The session list
+    marks which sessions were started this way.
+38. When Ferry attaches to such a session it takes it over directly: there are command blocks, no initialisation commands are
+    typed, and the block containing the connect command is hidden; when a command is running it is shown as a running block
+    (with that command's output since it started), and nothing is typed into the session until it finishes. When other
+    terminals attach to the same session, these integration messages are not in their output.
+39. Sessions not started this way (created by an older worker or another client): if the shell is idle, Ferry initialises it
+    after connecting, and the earlier output is shown after initialisation using `history --before-attach`; if a program is
+    running, or it is PowerShell on Windows, it connects as an ordinary terminal (replaying the earlier output), and the
+    “Warpify 子 shell” (Warpify subshell) prompt is not shown.
 
-40. 在连着 ferry-remote 会话的窗格里粘贴图片或文件管理器复制的文件，文件存进本机的剪贴板文件夹并同步到主机的
-    `~/.ferry-remote/clipboard/`，粘贴进会话的是文件在主机上的绝对路径；纯文本照常粘贴。Linux 上只有每一行都是
-    `file://` 地址时才算复制的文件。
-41. shell 空闲时路径填进输入框；有程序在跑时，等文件到了主机再把路径打进会话。同步失败时提示一次
-    （全屏程序里不提示）。
-42. 单个文件超过 20 MB 拒绝；文件夹上限 50 MB，按最近使用淘汰；同样内容的文件再贴时复用已有的文件。
-    同步只传主机缺的文件、删掉多余的。这个文件夹跟着登录的账号在同一账号的各台 Ferry 之间同步，换账号先清空。
+### Remote clipboard
 
-### 来访记录
+40. When an image, or files copied in a file manager, are pasted into a pane connected to a ferry-remote session, the files are
+    stored in the local clipboard folder and synced to the host's `~/.ferry-remote/clipboard/`, and what is pasted into the
+    session is the files' absolute paths on the host; plain text is pasted as usual. On Linux, it only counts as copied files
+    when every line is a `file://` address.
+41. When the shell is idle the paths are filled into the input box; when a program is running, the paths are typed into the
+    session once the files have reached the host. A sync failure is reported once (not inside full-screen programs).
+42. A single file over 20 MB is refused; the folder is capped at 50 MB, evicting least recently used first; pasting a file with
+    the same content again reuses the existing file. Syncing transfers only the files the host is missing and deletes extras.
+    The folder follows the signed-in account and is synced between that account's Ferry installations; switching accounts
+    clears it first.
 
-43. 客户端接入时报上身份：机器 ID 的哈希（原值不出本机）、主机名、用户名、是否在 Ferry 里运行及其设备 ID。
-    守护进程把它记进 `~/.ferry-remote/clients.json`，同一来访者只更新不新增，最多 200 个、保留 90 天。
-    不报身份的旧客户端（0.5.9 之前）不记录。
+### Visitor records
 
-### Windows 主机
+43. A client reports its identity when attaching: a hash of the machine ID (the raw value never leaves the machine), host name,
+    user name, whether it is running in Ferry, and its device ID if so. The daemon records it in `~/.ferry-remote/clients.json`;
+    the same visitor is updated rather than added again, with at most 200 entries kept for 90 days. Old clients that do not
+    report an identity (before 0.5.9) are not recorded.
 
-44. 装有 OpenSSH 服务器的 Windows（x86_64）可以当远程主机：检查主机时识别出 Windows 和 sshd 的默认 shell
-    （cmd.exe 或 PowerShell），按那个 shell 的语法运行 worker，并能自动安装和升级 worker。会话的 shell 是
-    `FERRY_REMOTE_SHELL`，否则 PATH 里的 `pwsh.exe`，否则 Windows PowerShell。
-45. Windows 主机上，ssh 断开后会话继续运行；在会话里按 Ctrl-C 能停下程序；会话的输出顺序正确（命令的输出在
-    “命令结束”之前）；结束会话会结束会话启动的所有进程，会话里有任何子进程在跑就算“运行中”。
-46. 升级 Windows 上的 worker 时，正在运行的旧版不会让安装失败或被误报失败；旧文件在不再运行后的某次安装时删除。
-    第一次连接 Windows 主机时，cmd.exe 报的“找不到 sh”不显示在终端里。
+### Windows hosts
 
-### 限制与设置
+44. Windows (x86_64) with the OpenSSH server installed can act as a remote host: checking the host recognises Windows and
+    sshd's default shell (cmd.exe or PowerShell), runs the worker using that shell's syntax, and can install and upgrade the
+    worker automatically. The session's shell is `FERRY_REMOTE_SHELL`, otherwise `pwsh.exe` on PATH, otherwise Windows
+    PowerShell.
+45. On a Windows host, the session keeps running after ssh disconnects; pressing Ctrl-C in the session stops the program; the
+    session's output is in the right order (a command's output comes before “command finished”); ending the session ends all
+    processes the session started, and the session counts as “运行中” (Running) whenever any child process is running in it.
+46. When upgrading the worker on Windows, a running old version does not make the install fail or be falsely reported as
+    failed; the old file is deleted during some later install once it is no longer running. On the first connection to a
+    Windows host, cmd.exe's “sh not found” message is not shown in the terminal.
 
-47. 每台主机默认最多 16 个会话（可设 1–256）；满了时新建会话报 `too many sessions (N)`，已有会话不受影响。
-48. 主机端设置在 `~/.ferry-remote/config.toml`（会话上限、输出保留、回收时长、UDP 开关与端口、打码），每个键都
-    可省略，看不懂的值保持默认并写进守护进程日志。守护进程只在启动时读取，改了要等它重启
-    （`ferry-remote restart-daemon` 只在没有运行中会话时停掉它）。UDP 端口默认 60001–61000，环境变量
-    `FERRY_REMOTE_UDP_PORTS`（范围、单个端口或 `off`）优先于文件。Ferry 的“远程会话”设置页可以改本机作为主机的
-    这些设置，并显示守护进程状态和会话列表；客户端一侧的设置是连接方式、自动安装/升级 worker、重启后重连和等待时长。
+### Limits and settings
 
-### 出错
+47. Each host allows at most 16 sessions by default (configurable from 1 to 256); when full, creating a new session reports
+    `too many sessions (N)`, and existing sessions are unaffected.
+48. Host settings live in `~/.ferry-remote/config.toml` (session limit, output retention, reclaim duration, UDP on/off and
+    ports, redaction); every key may be omitted, and unrecognised values keep their defaults and are written to the daemon
+    log. The daemon reads it only at startup, so changes wait until it restarts (`ferry-remote restart-daemon` stops it only
+    when there are no running sessions). The UDP ports default to 60001–61000, and the environment variable
+    `FERRY_REMOTE_UDP_PORTS` (a range, a single port or `off`) takes precedence over the file. Ferry's “远程会话” (Remote
+    sessions) settings page can change these settings for the local machine acting as a host, and shows the daemon status
+    and the session list; the client-side settings are the connection method, automatic worker install/upgrade, reconnect
+    after restart, and the wait time.
 
-49. 连不上远程主机时报“无法连接到远程主机。”；ssh 自己的错误信息照常显示；命令行出错时退出码为 255。
-    守护进程 5 秒内没启动起来时报错并指向远端的 `daemon.log`。连接中守护进程报的错误显示为一行提示，
-    不结束客户端。
+### Errors
 
-## 未决问题
+49. When the remote host cannot be reached, “无法连接到远程主机。” (Unable to connect to the remote host.) is reported; ssh's
+    own error messages are shown as usual; on command-line errors the exit code is 255. When the daemon has not started
+    within 5 seconds, an error is reported pointing to the remote `daemon.log`. Errors reported by the daemon during a
+    connection are shown as a one-line notice and do not end the client.
 
-- 断网 30 秒以上，弱网下恢复比 mosh 慢约 1 秒（0.9–1.8 秒对 0.2–0.7 秒）；推测是 UDP 静默 15 秒后开始的 ssh
-  重连要先结束，可以在 UDP 恢复时放弃进行中的 ssh 重连。
-- 只用 ssh 时换网络要 10–15 秒（等 ssh 保活超时）；可以像 UDP 那样监视出口地址，变了立即重连。
-- 改了主机的 UDP 端口后，`open-udp` 仍按默认端口放行（它在客户端运行，读不到远端配置）。
-- “自动安装/升级 worker”只管面板的检查，连接会话时仍会安装或升级（35）。要不要让它也管连接？
-- 重启后重连（32）把“主机上还记得的已结束会话”也当作存在，会在那个名字下启动新 shell；是否应该只连运行中的会话？
-- 重启后重连没实测的情况：等待超时，以及重连前标签页里已经输入了内容。重连后回放历史的块标题显示本地路径；
-  没能重连、留在本地 shell 的标签页仍排在主机的标签组里。
-- 从面板结束会话后，对应标签页底部会留下重叠的文字。
-- Windows 主机：只验证过从 Linux 连接；ARM64 的 Windows worker 还没有编译；0.5.5 之前启动的 PowerShell 会话
-  没有命令块；多次重连同一会话时旧输出重复显示的问题应已解决，但没有专门复测。
-- 0.5.9 之前的客户端不报身份，来访记录里看不到它们。
+## Open questions
+
+- After an outage of 30 seconds or more, recovery on a weak network is about 1 second slower than mosh (0.9–1.8 seconds vs
+  0.2–0.7 seconds); presumably the ssh reconnect that starts after 15 seconds of UDP silence has to finish first, and the
+  in-progress ssh reconnect could be abandoned when UDP recovers.
+- When using ssh only, switching networks takes 10–15 seconds (waiting for the ssh keepalive timeout); the outbound address
+  could be watched as with UDP, reconnecting immediately when it changes.
+- After the host's UDP ports are changed, `open-udp` still opens the default ports (it runs on the client and cannot read the
+  remote config).
+- “Automatically install/upgrade worker” only governs the panel's check; connecting to a session still installs or upgrades
+  (35). Should it govern connecting too?
+- Reconnect after restart (32) treats “ended sessions the host still remembers” as existing too, and starts a new shell under
+  that name; should it only connect to running sessions?
+- Cases of reconnect after restart not yet tested: the wait timing out, and text already typed in the tab before
+  reconnecting. After reconnecting, the block title of the replayed history shows the local path; tabs that failed to
+  reconnect and stayed in a local shell are still listed in the host's tab group.
+- After ending a session from the panel, overlapping text is left at the bottom of the corresponding tab.
+- Windows hosts: only connecting from Linux has been verified; the ARM64 Windows worker has not been compiled yet; PowerShell
+  sessions started before 0.5.5 have no command blocks; the problem of old output being shown repeatedly after reconnecting
+  to the same session several times should be solved, but has not been specifically retested.
+- Clients before 0.5.9 do not report an identity, so they do not appear in the visitor records.

@@ -1,173 +1,175 @@
-# 设备配对 —— 技术规格
+# Device pairing — Tech spec
 
-本文是补写的，描述已合入的实现。约定编号指 [product.md](product.md)。
+Chinese version: [tech.zh.md](tech.zh.md)
 
-## 现状
+This document was written after the fact and describes the merged implementation. Invariant numbers refer to [product.md](product.md).
 
-| 位置 | 内容 |
+## Current state
+
+| Location | Contents |
 |---|---|
-| `crates/remote_hosts/src/pairing.rs` | 平台无关的逻辑：`PairingRequest`、`key_body`、`install_key`、`remove_key`、`fingerprint`、`host_key_fingerprints` |
-| `app/src/remote_hosts/pairing.rs` | 电脑端单例模型 `DevicePairings`：轮询、回答、解除 |
-| `app/src/workspace/pairing_dialog.rs` | 应用内对话框 `PairingDialog` |
-| `app/src/workspace/view.rs` | `build_pairing_dialog`：订阅 `DevicePairingsEvent`，发系统通知、聚焦对话框；渲染时有 `pending()` 就叠加对话框 |
-| `app/src/lib.rs` | 启动时 `add_singleton_model(DevicePairings::new)` |
-| `crates/session_relay/src/backend.rs` | `Backend::device_pairings`（查询）、`Backend::update_device_pairing`（PATCH）、`checked_uuid` |
-| `ios/Ferry/Sources/Model/Supabase.swift` | `requestPairing`、`pairingState`、`cancelPairing`、`requestUnpair` |
-| `ios/Ferry/Sources/Model/AppModel.swift` | `requestPairing`（生成确认码）、`pairingApproved`、`unpair`、`installKey(on:password:)`、`connect`、`trustNewHostKey` |
-| `ios/Ferry/Sources/Model/Hosts.swift` | `HostStore`：每台主机的可信指纹、配对记录、`pairedTargets` |
-| `ios/Ferry/Sources/Views/PairingView.swift` | `PairingView`（配对页）、`PasswordPairingView`（密码页） |
-| `ios/Ferry/Sources/Views/SessionsView.swift` | 认证失败时弹配对/密码页；“主机密钥变了”失败页；解除配对菜单 |
-| `ios/FerryCore/src/ssh.rs` | `HostKeyCheck`（握手时校验指纹）、`SshLink::install_key_with_password` |
-| 后端仓库 `supabase/migrations/*_device_pairings.sql` | 表、RLS、触发器（不在本仓库） |
+| `crates/remote_hosts/src/pairing.rs` | Platform-independent logic: `PairingRequest`, `key_body`, `install_key`, `remove_key`, `fingerprint`, `host_key_fingerprints` |
+| `app/src/remote_hosts/pairing.rs` | Computer-side singleton model `DevicePairings`: polling, answering, unpairing |
+| `app/src/workspace/pairing_dialog.rs` | In-app dialog `PairingDialog` |
+| `app/src/workspace/view.rs` | `build_pairing_dialog`: subscribes to `DevicePairingsEvent`, posts the system notification, focuses the dialog; at render time overlays the dialog when there is a `pending()` |
+| `app/src/lib.rs` | `add_singleton_model(DevicePairings::new)` at startup |
+| `crates/session_relay/src/backend.rs` | `Backend::device_pairings` (query), `Backend::update_device_pairing` (PATCH), `checked_uuid` |
+| `ios/Ferry/Sources/Model/Supabase.swift` | `requestPairing`, `pairingState`, `cancelPairing`, `requestUnpair` |
+| `ios/Ferry/Sources/Model/AppModel.swift` | `requestPairing` (generates the confirmation code), `pairingApproved`, `unpair`, `installKey(on:password:)`, `connect`, `trustNewHostKey` |
+| `ios/Ferry/Sources/Model/Hosts.swift` | `HostStore`: per-host trusted fingerprints, pairing records, `pairedTargets` |
+| `ios/Ferry/Sources/Views/PairingView.swift` | `PairingView` (pairing sheet), `PasswordPairingView` (password sheet) |
+| `ios/Ferry/Sources/Views/SessionsView.swift` | Opens the pairing/password sheet on authentication failure; the "主机密钥变了" ("Host key changed") failure page; the unpair menu |
+| `ios/FerryCore/src/ssh.rs` | `HostKeyCheck` (verifies fingerprints during the handshake), `SshLink::install_key_with_password` |
+| Backend repo `supabase/migrations/*_device_pairings.sql` | Table, RLS, triggers (not in this repo) |
 
-## 方案
+## Design
 
-### 数据模型：`device_pairings` 表
+### Data model: the `device_pairings` table
 
-一行就是一个配对请求，也是这次配对此后的记录（解除时还用它）。
+One row is one pairing request, and also the record of that pairing from then on (it is used again for unpairing).
 
-| 列 | 谁写 | 说明 |
+| Column | Written by | Notes |
 |---|---|---|
-| `id` | 服务器 | uuid，也是 `authorized_keys` 注释里的 `ferry-pairing:<id>` |
-| `user_id` | 服务器（默认当前用户） | 行属于哪个账号 |
-| `target_device_id` | 手机 | 目标电脑在 `devices` 表里的 id，等于电脑数据目录里 `device_id` 文件的内容 |
-| `requester_name` | 手机 | 显示给电脑端用户的名字（“iPhone (<手机名>)”），1–100 字符 |
-| `requester_kind` | 服务器默认 | 目前只允许 `ios`，客户端不读 |
-| `public_key` | 手机 | OpenSSH 公钥行，类型限五种，长度 20–2000 |
-| `code` | 手机 | `^[0-9]{4}$` |
-| `status` | 双方 | `pending` / `approved` / `denied` / `revoke_requested` / `revoked` |
-| `username` | 电脑 | 批准时回写的本机登录名（`device::local_username`：`USER`/`LOGNAME`/`USERNAME`） |
-| `host_keys` | 电脑 | 批准时回写的 SHA256 指纹数组，最多 8 个 |
-| `created_at` / `expires_at` | 服务器 | 插入时触发器强制设为 `now()` / `now() + 10 分钟` |
-| `decided_at` | 服务器 | 状态变化时触发器写入 |
+| `id` | Server | uuid; also the `ferry-pairing:<id>` in the `authorized_keys` comment |
+| `user_id` | Server (defaults to the current user) | Which account the row belongs to |
+| `target_device_id` | Phone | The target computer's id in the `devices` table, equal to the contents of the `device_id` file in the computer's data directory |
+| `requester_name` | Phone | Name shown to the user at the computer ("iPhone (<phone name>)"), 1–100 characters |
+| `requester_kind` | Server default | Currently only `ios` is allowed; clients do not read it |
+| `public_key` | Phone | OpenSSH public key line, limited to five types, length 20–2000 |
+| `code` | Phone | `^[0-9]{4}$` |
+| `status` | Both | `pending` / `approved` / `denied` / `revoke_requested` / `revoked` |
+| `username` | Computer | Local login name written back on approval (`device::local_username`: `USER`/`LOGNAME`/`USERNAME`) |
+| `host_keys` | Computer | Array of SHA256 fingerprints written back on approval, at most 8 |
+| `created_at` / `expires_at` | Server | Forced to `now()` / `now() + 10 minutes` by a trigger on insert |
+| `decided_at` | Server | Written by a trigger when the status changes |
 
-状态流转（实际由 RLS 允许本账号做任意更新，流转靠客户端遵守）：
+State transitions (in practice RLS allows the account to make any update; the transitions rely on clients following them):
 
 ```mermaid
 stateDiagram-v2
-    [*] --> pending: 手机 POST
-    pending --> [*]: 手机取消（DELETE ... status=eq.pending）
-    pending --> approved: 电脑“允许”且写入成功
-    pending --> denied: 电脑“拒绝”或写入失败
-    approved --> revoke_requested: 手机“解除配对”
-    revoke_requested --> revoked: 电脑删掉对应行
+    [*] --> pending: phone POST
+    pending --> [*]: phone cancels (DELETE ... status=eq.pending)
+    pending --> approved: computer "Allow" and write succeeded
+    pending --> denied: computer "Deny" or write failed
+    approved --> revoke_requested: phone "Unpair"
+    revoke_requested --> revoked: computer deletes the matching line
 ```
 
-后端约束（来自迁移，客户端依赖它们，约定 4、5、6）：RLS 只允许本账号 select/insert/update/delete 自己的行，插入时 `status` 必须是 `pending`；
-`before insert or update` 触发器在更新时把 `id`、`user_id`、`target_device_id`、`requester_name`、`requester_kind`、`public_key`、`code`、
-`created_at`、`expires_at` 还原成旧值，在插入时重设时间并限制每账号 50 个 `pending`。过期不由数据库改状态，由读取方按 `expires_at` 过滤。
+Backend constraints (from the migration; clients rely on them; invariants 4, 5, 6): RLS only allows the account to select/insert/update/delete its own rows, and on insert `status` must be `pending`;
+a `before insert or update` trigger, on update, restores `id`, `user_id`, `target_device_id`, `requester_name`, `requester_kind`, `public_key`, `code`,
+`created_at` and `expires_at` to their old values, and on insert resets the timestamps and limits each account to 50 `pending`. Expiry does not change the status in the database; readers filter by `expires_at`.
 
-### 电脑端：轮询与对话框
+### Computer: polling and dialog
 
-`DevicePairings`（`SingletonEntity`）持有 `device_id`（`load_or_create_device_id`）、家目录、当前显示的 `pending`、本次运行已显示过的 `seen: HashSet<id>`、`polling` 标志。
+`DevicePairings` (`SingletonEntity`) holds `device_id` (`load_or_create_device_id`), the home directory, the currently shown `pending`, `seen: HashSet<id>` of requests already shown in this run, and a `polling` flag.
 
-- `schedule_poll`：启动后 15 秒第一次，之后每 `POLL_INTERVAL`（6 秒）调用 `poll`。上一次请求未返回时跳过（`polling`）。
-- `poll`：`relay_access(ctx)` 为 `None`（未登录或不是 Supabase 凭据）时什么也不做（约定 11、27）。否则调
-  `Backend::device_pairings(device_id, ["pending", "revoke_requested"], now)`：
-  `GET /rest/v1/device_pairings?select=id,requester_name,public_key,code,status,expires_at&target_device_id=eq.<id>&status=in.(...)&order=created_at.asc&limit=20`，
-  再在客户端去掉 `expires_at <= now` 的 `pending` 行（约定 4）。`device_id` 先经 `checked_uuid` 校验，防止拼进查询串。
-- `on_requests`：
-  1. 每个 `revoke_requested` 行调 `revoke`（约定 26）。
-  2. 当前显示的请求不再以 `pending` 出现在结果里 → 清空并发 `Answered`（约定 14）。
-  3. 没有显示中的请求时，取第一个不在 `seen` 里的 `pending`，放进 `seen`，发 `Requested`（约定 13、15）。
-- `answer(allow)`：取走 `pending` 并发 `Answered`；允许时 `pairing::install_key`，成功回写
-  `{status: approved, username, host_keys: host_key_fingerprints()}`，失败回写 `{status: denied}` 并 `log::warn`（约定 16、17）。
-- `revoke(id)`：`pairing::remove_key`，出错就返回（保持 `revoke_requested`，下次轮询重试）；否则回写 `{status: revoked}`。
-- `send_update`：`PATCH /rest/v1/device_pairings?id=eq.<id>`；失败只记日志，不重试。
+- `schedule_poll`: calls `poll` for the first time 15 seconds after startup and every `POLL_INTERVAL` (6 seconds) after that. Skips if the previous request has not returned (`polling`).
+- `poll`: when `relay_access(ctx)` is `None` (signed out or not Supabase credentials) it does nothing (invariants 11, 27). Otherwise it calls
+  `Backend::device_pairings(device_id, ["pending", "revoke_requested"], now)`:
+  `GET /rest/v1/device_pairings?select=id,requester_name,public_key,code,status,expires_at&target_device_id=eq.<id>&status=in.(...)&order=created_at.asc&limit=20`,
+  then drops `pending` rows with `expires_at <= now` on the client (invariant 4). `device_id` is first validated with `checked_uuid` to prevent it from being spliced into the query string.
+- `on_requests`:
+  1. Calls `revoke` for each `revoke_requested` row (invariant 26).
+  2. If the currently shown request no longer appears as `pending` in the results → clear it and emit `Answered` (invariant 14).
+  3. When no request is being shown, take the first `pending` not in `seen`, add it to `seen`, and emit `Requested` (invariants 13, 15).
+- `answer(allow)`: takes `pending` and emits `Answered`; on allow, calls `pairing::install_key`, and on success writes back
+  `{status: approved, username, host_keys: host_key_fingerprints()}`, on failure writes back `{status: denied}` and calls `log::warn` (invariants 16, 17).
+- `revoke(id)`: `pairing::remove_key`; on error it returns (staying `revoke_requested`, retried at the next poll); otherwise writes back `{status: revoked}`.
+- `send_update`: `PATCH /rest/v1/device_pairings?id=eq.<id>`; on failure it only logs, no retry.
 
-`Workspace::build_pairing_dialog` 订阅模型：`Requested` 时发 `UserNotification`（标题“{name} wants to connect to this computer”，正文“Code: {code}”，失败只记 info 日志）
-并聚焦对话框。`Workspace` 的 render 在 `pending().is_some()` 时把 `PairingDialog` 作为居中覆盖层叠上；对话框直接从单例读请求，
-所以每个窗口显示的是同一个请求（约定 18）。对话框只有“允许 / 拒绝”，按钮分发 `PairingDialogAction::Answer(bool)`；
-`MouseStateHandle` 在 `PairingDialog::new` 里创建一次。文字都走 `i18n::tr`。
+`Workspace::build_pairing_dialog` subscribes to the model: on `Requested` it posts a `UserNotification` (title "{name} wants to connect to this computer", body "Code: {code}"; failure only logs at info level)
+and focuses the dialog. `Workspace`'s render overlays `PairingDialog` as a centred overlay when `pending().is_some()`; the dialog reads the request directly from the singleton,
+so every window shows the same request (invariant 18). The dialog has only "允许 / 拒绝" ("Allow / Deny"); the buttons dispatch `PairingDialogAction::Answer(bool)`;
+the `MouseStateHandle`s are created once in `PairingDialog::new`. All text goes through `i18n::tr`.
 
-### authorized_keys 的编辑（`crates/remote_hosts/src/pairing.rs`）
+### Editing authorized_keys (`crates/remote_hosts/src/pairing.rs`)
 
-- `key_body(public_key)`：取前两个空白分隔的词，第一个必须是五种类型之一、第二个必须能 base64 解码且非空，返回“类型 数据”。
-  带选项的行（第一个词不是类型）返回 `None`，所以不会把 `command=`、`from=` 之类的选项写进去（约定 19）。
-- `install_key(home, id, public_key)`：`line_for` 生成 `"<类型> <数据> ferry-pairing:<id>"`；`create_dir_all(~/.ssh)` 并设 700；
-  读现有文件（不存在当空）；任何一行包含 `key_body` 就直接返回 `Ok`（约定 20）；否则必要时补换行，追加新行，`write_keys`。
-- `remove_key(home, id)`：去掉“按空白切分后有一个词恰好等于 `ferry-pairing:<id>`”的行（精确匹配，`ferry-pairing:12` 不会误删 `ferry-pairing:123`），
-  其他行原样按顺序拼回；没有删掉任何行时返回 `Ok(false)` 且不写文件（约定 21、26）。
-- `write_keys`：写 `authorized_keys.ferry-tmp`，设 600，`rename` 覆盖（约定 22）。`set_mode` 在非 Unix 上是空操作。
+- `key_body(public_key)`: takes the first two whitespace-separated words; the first must be one of the five types and the second must base64-decode to something non-empty; returns "type data".
+  Lines with options (first word is not a type) return `None`, so options such as `command=` or `from=` are never written (invariant 19).
+- `install_key(home, id, public_key)`: `line_for` produces `"<type> <data> ferry-pairing:<id>"`; `create_dir_all(~/.ssh)` and set 700;
+  read the existing file (treated as empty if missing); if any line contains `key_body`, return `Ok` immediately (invariant 20); otherwise add a newline if needed, append the new line, and `write_keys`.
+- `remove_key(home, id)`: removes lines that "when split on whitespace, have a word exactly equal to `ferry-pairing:<id>`" (exact match; `ferry-pairing:12` does not wrongly delete `ferry-pairing:123`),
+  and joins the other lines back unchanged and in order; when no line was removed it returns `Ok(false)` and does not write the file (invariants 21, 26).
+- `write_keys`: writes `authorized_keys.ferry-tmp`, sets 600, and overwrites with `rename` (invariant 22). `set_mode` is a no-op on non-Unix.
 
-### 指纹收集
+### Fingerprint collection
 
-`fingerprint(line)` 对公钥行第二个词 base64 解码后做 SHA-256，输出 `SHA256:<无填充 base64>`，与 `ssh-keygen -l` 和 russh 的
-`key.fingerprint(HashAlg::Sha256)` 一致。`host_key_fingerprints()` 读 `/etc/ssh/ssh_host_*_key.pub`，排序、去重、最多 8 个（与表约束一致）。
-目录不存在或读不到（例如 Windows）时返回空列表，手机就退回“首次信任”（约定 23）。
+`fingerprint(line)` base64-decodes the second word of a public key line, applies SHA-256, and outputs `SHA256:<unpadded base64>`, matching `ssh-keygen -l` and russh's
+`key.fingerprint(HashAlg::Sha256)`. `host_key_fingerprints()` reads `/etc/ssh/ssh_host_*_key.pub`, sorts, deduplicates, and keeps at most 8 (consistent with the table constraint).
+When the directory does not exist or cannot be read (e.g. Windows) it returns an empty list, and the phone falls back to "trust on first use" (invariant 23).
 
-### iOS 端
+### iOS
 
-- **发起**：`SessionsView.load` 连接失败且错误是 `AuthFailed` 时，本次进入只自动弹一次：目标是账号设备（`target.source == .device` 且
-  `model.device(for:)` 找得到）弹 `PairingView`，否则弹 `PasswordPairingView`（约定 7、28）。
-- **请求**：`AppModel.requestPairing` 用 `String(format: "%04d", Int.random(in: 0...9999))` 生成码，`Supabase.requestPairing` 以
-  `POST device_pairings?select=id` 插入并取回 id（约定 1、3）。
-- **等待**：`PairingView.run` 每 2 秒 `GET device_pairings?select=status,username,host_keys&id=eq.<id>`，本地 10 分钟截止；
-  `approved` → `AppModel.pairingApproved`：非空 `host_keys` 覆盖 `HostStore.setHostKeys`，保存 `Pairing { id, username }`，标记已配对，丢弃旧连接；
-  `denied` → 失败页（约定 8、10、23）。取消时 `DELETE device_pairings?id=eq.<id>&status=eq.pending`（约定 9）；等待中 `interactiveDismissDisabled`。
-- **主机密钥校验**：`HostConfig.expected_host_keys` 来自 `HostStore.hostKeys`（新键 `hostKeyLists`，兼容旧的单个 `hostKeys`）。
-  `HostKeyCheck::check_server_key` 在列表为空或包含该指纹时接受，并记下看到的指纹；握手失败且看到的指纹不在列表里时报
-  `HOST_KEY_CHANGED`，映射成 `FerryError::HostKeyChanged`。证书形式的主机密钥直接拒绝。`connect` 成功且列表为空时记住看到的指纹；
-  `trustNewHostKey` 清空列表（约定 24）。
-- **解除**：`AppModel.unpair` 有配对记录时 `PATCH ... {status: revoke_requested}`（错误忽略），然后清本地记录（约定 25）。
-- **密码方式**：`AppModel.installKey(on:password:)` 依次尝试主机地址；`FerryHost::install_key_with_password` → `SshLink::install_key_with_password`：
-  先 `handshake`（含主机密钥校验），再 `authenticate_password`，失败报 `PASSWORD_REJECTED`；成功后在一个 exec 通道里跑
-  `umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && (grep -qF <类型 数据> ... || printf '%s\n' <整行> >> ...) && chmod 700 ~/.ssh && chmod 600 ...`，
-  参数经 `remote::quote`。密码只作为函数参数传入，Swift 侧成功后清空 `@State`，不写 Keychain 或 UserDefaults（约定 29、30）。
-- **重新生成密钥**：`makeKey` 调 `HostStore.forgetPairings`，清 `pairedTargets` 和 `pairings`，不发解除请求（约定 32）。
+- **Initiating**: when `SessionsView.load` fails to connect with an `AuthFailed` error, it automatically opens a sheet only once per visit: if the target is an account device (`target.source == .device` and
+  `model.device(for:)` finds it) it opens `PairingView`, otherwise `PasswordPairingView` (invariants 7, 28).
+- **Request**: `AppModel.requestPairing` generates the code with `String(format: "%04d", Int.random(in: 0...9999))`, and `Supabase.requestPairing` inserts with
+  `POST device_pairings?select=id` and gets the id back (invariants 1, 3).
+- **Waiting**: `PairingView.run` does `GET device_pairings?select=status,username,host_keys&id=eq.<id>` every 2 seconds, with a local 10-minute deadline;
+  `approved` → `AppModel.pairingApproved`: a non-empty `host_keys` overwrites via `HostStore.setHostKeys`, saves `Pairing { id, username }`, marks the target as paired, and drops the old connection;
+  `denied` → failure page (invariants 8, 10, 23). Cancelling does `DELETE device_pairings?id=eq.<id>&status=eq.pending` (invariant 9); `interactiveDismissDisabled` while waiting.
+- **Host key verification**: `HostConfig.expected_host_keys` comes from `HostStore.hostKeys` (new key `hostKeyLists`, compatible with the old single `hostKeys`).
+  `HostKeyCheck::check_server_key` accepts when the list is empty or contains the fingerprint, and records the fingerprint it saw; when the handshake fails and the fingerprint seen is not in the list it reports
+  `HOST_KEY_CHANGED`, mapped to `FerryError::HostKeyChanged`. Host keys in certificate form are rejected outright. When `connect` succeeds and the list is empty, the fingerprint seen is remembered;
+  `trustNewHostKey` clears the list (invariant 24).
+- **Unpairing**: when there is a pairing record, `AppModel.unpair` does `PATCH ... {status: revoke_requested}` (errors ignored), then clears the local record (invariant 25).
+- **Password method**: `AppModel.installKey(on:password:)` tries the host addresses in turn; `FerryHost::install_key_with_password` → `SshLink::install_key_with_password`:
+  first `handshake` (including host key verification), then `authenticate_password`, reporting `PASSWORD_REJECTED` on failure; on success it runs, in one exec channel,
+  `umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && (grep -qF <type data> ... || printf '%s\n' <full line> >> ...) && chmod 700 ~/.ssh && chmod 600 ...`,
+  with arguments passed through `remote::quote`. The password is only passed in as a function argument; on success the Swift side clears the `@State`, and it is not written to the Keychain or UserDefaults (invariants 29, 30).
+- **Regenerating the key**: `makeKey` calls `HostStore.forgetPairings`, which clears `pairedTargets` and `pairings`, and sends no unpair requests (invariant 32).
 
-### 安全考虑
+### Security considerations
 
-- **谁能写请求**：只有登录了同一账号的客户端（RLS：`user_id = auth.uid()`）。别的账号既看不到也写不进本账号的请求，所以电脑只会看到本账号设备发出的请求。
-- **什么挡住陌生人的公钥**：(1) 账号隔离——陌生人需要先拿到本账号的登录凭据；(2) 电脑前的人必须点“允许”，电脑不会自动放行；
-  (3) 确认码让用户确认弹窗里的请求就是自己手里这台手机发的，而不是同时到来的另一个请求。确认码存在账号可读的表里，
-  拿到账号凭据的攻击者也能看到它，所以它防的是“误点了别人的请求”，不防“攻击者在用户眼前伪造同一个码”——最终靠用户只在自己刚发起配对时点允许。
-- 写入的行不带任何 `authorized_keys` 选项，即使请求里的公钥被篡改，也只能是一把普通公钥；类型和 base64 在客户端和数据库两处校验。
-- 电脑在 `remove_key` 里只删带本请求 id 的行，不会因为解除请求删掉用户自己加的密钥。
-- 解除不需要电脑端确认：最坏情况是拿到账号凭据的人把手机的访问撤掉，不会扩大访问。
-- 手机信任的指纹来自本账号的电脑经由后端回传，后端（或拿到账号凭据的人）可以回写假指纹；这只能让手机连到冒充的主机，
-  而冒充主机拿不到手机私钥。指纹为空时退回首次信任。
-- 密码方式在主机密钥校验通过后才发送密码；第一次连接（没有记录）是首次信任，存在被中间人截获密码的风险，与普通 `ssh` 首次连接相同。
+- **Who can write requests**: only clients signed in to the same account (RLS: `user_id = auth.uid()`). Other accounts can neither see nor write this account's requests, so the computer only sees requests sent by this account's devices.
+- **What stops a stranger's public key**: (1) account isolation — a stranger would first need this account's login credentials; (2) the person at the computer must tap "允许" ("Allow"); the computer never grants access automatically;
+  (3) the confirmation code lets the user confirm that the request in the dialog was sent by the phone in their hand, and not by another request arriving at the same time. The confirmation code is stored in a table readable by the account,
+  so an attacker with the account credentials can also see it; it therefore protects against "accidentally allowing someone else's request", not against "an attacker forging the same code in front of the user" — ultimately this relies on the user only tapping Allow when they have just started pairing themselves.
+- The written line carries no `authorized_keys` options, so even if the public key in the request has been tampered with, it can only be a plain public key; type and base64 are validated both on the client and in the database.
+- In `remove_key` the computer only deletes lines carrying this request's id, so an unpair request can never delete keys the user added themselves.
+- Unpairing needs no confirmation on the computer: the worst case is someone with the account credentials revoking the phone's access, which does not widen access.
+- The fingerprints the phone trusts come from this account's computer via the backend; the backend (or someone with the account credentials) could write back fake fingerprints. That can only make the phone connect to an impersonating host,
+  and the impersonating host cannot obtain the phone's private key. When the fingerprints are empty, the phone falls back to trust on first use.
+- The password method only sends the password after host key verification passes; the first connection (no record) is trust on first use, with a risk of the password being intercepted by a man in the middle, the same as a normal first `ssh` connection.
 
-## 测试与验证
+## Testing and validation
 
-单元测试在 `crates/remote_hosts/src/pairing_tests.rs`（`cargo nextest run -p remote_hosts pairing`）。
+Unit tests are in `crates/remote_hosts/src/pairing_tests.rs` (`cargo nextest run -p remote_hosts pairing`).
 
-| 约定 | 验证方式 |
+| Invariant | How it is verified |
 |---|---|
-| 1 | 手动：手动添加的主机认证失败时出现的是密码页而不是配对页；`AppModel.requestPairing` 对非账号设备抛错 |
-| 2、5、6 | 后端迁移的约束和触发器；手动：用 REST 改 `public_key`/`code` 后读回不变 |
-| 3 | 手动：配对页和电脑弹窗的码一致；代码检查 `%04d` |
-| 4 | 手动：发起后不处理，10 分钟后手机提示超时、电脑弹窗消失（`Backend::device_pairings` 的过期过滤，无单元测试） |
-| 7、8、10 | 手动（真机或模拟器）：未配对的账号设备进入主机页 → 配对页；电脑点拒绝 → “没有允许”，重试出新码 |
-| 9、14 | 手动：等待时点取消，电脑弹窗在下一次检查（≤ 6 秒）消失 |
-| 11、27 | 手动：电脑未登录时发起，手机一直等待；登录后 10 分钟内仍会弹出 |
-| 12、18 | 手动：电脑弹系统通知和对话框，多窗口同时显示并同时关闭 |
-| 13、15 | 手动：连发两个请求，回答第一个后出现第二个；重启 Ferry 后未回答的请求重新弹出 |
-| 16 | 手动：拒绝后 `authorized_keys` 未改变 |
-| 17 | 手动：允许后手机能连上，表里有 `username` 和 `host_keys`；把 `~/.ssh` 设为不可写再允许 → `denied` |
+| 1 | Manual: when authentication fails for a manually added host, the password sheet appears, not the pairing sheet; `AppModel.requestPairing` throws for non-account devices |
+| 2, 5, 6 | Backend migration constraints and triggers; manual: change `public_key`/`code` via REST and read back unchanged values |
+| 3 | Manual: the code on the pairing sheet matches the computer dialog; code inspection of `%04d` |
+| 4 | Manual: start a request and leave it; after 10 minutes the phone shows the timeout and the computer dialog disappears (expiry filtering in `Backend::device_pairings`, no unit test) |
+| 7, 8, 10 | Manual (device or simulator): entering the host page of an unpaired account device → pairing sheet; deny on the computer → "没有允许" ("not allowed"), retry gives a new code |
+| 9, 14 | Manual: tap Cancel while waiting; the computer dialog disappears at the next check (≤ 6 seconds) |
+| 11, 27 | Manual: start a request while the computer is signed out; the phone keeps waiting; after signing in within 10 minutes the dialog still appears |
+| 12, 18 | Manual: the computer shows a system notification and the dialog; with multiple windows it is shown in all and closes in all at the same time |
+| 13, 15 | Manual: send two requests in a row; after answering the first, the second appears; after restarting Ferry, unanswered requests are shown again |
+| 16 | Manual: after denying, `authorized_keys` is unchanged |
+| 17 | Manual: after allowing, the phone can connect and the table has `username` and `host_keys`; make `~/.ssh` unwritable and allow → `denied` |
 | 19 | `remote_hosts::pairing::tests::key_body_keeps_type_and_data_only` |
-| 20、21 | `remote_hosts::pairing::tests::installs_once_and_removes_by_id` |
-| 22 | `remote_hosts::pairing::tests::creates_ssh_dir_and_file`；600 权限在 `installs_once_and_removes_by_id` 里检查（仅 Unix）；700 目录权限手动 |
-| 23 | `remote_hosts::pairing::tests::fingerprints_match_ssh_keygen`；手动：配对后对照 `ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub` |
-| 24 | 手动：配对后换掉主机密钥（或指向另一台机器），手机显示“主机密钥变了”，点信任后可连 |
-| 25、26 | `installs_once_and_removes_by_id`（按 id 删除、只删一行）；手动：手机解除后 ≤ 6 秒那一行消失、状态为 `revoked` |
-| 28–30 | `ios/FerryCore` 下 `cargo run --example e2e -- password HOST PORT USER PASSWORD`（错误密码、装两次、再用公钥登录）；手动：密码页 |
-| 31 | 手动：手动主机“忘掉访问”后主机上那行仍在 |
-| 32 | 手动：设置里重新生成密钥后，主机页重新出现配对/密码页 |
+| 20, 21 | `remote_hosts::pairing::tests::installs_once_and_removes_by_id` |
+| 22 | `remote_hosts::pairing::tests::creates_ssh_dir_and_file`; 600 permissions are checked in `installs_once_and_removes_by_id` (Unix only); 700 directory permissions manually |
+| 23 | `remote_hosts::pairing::tests::fingerprints_match_ssh_keygen`; manual: after pairing, compare with `ssh-keygen -lf /etc/ssh/ssh_host_*_key.pub` |
+| 24 | Manual: after pairing, replace the host key (or point at another machine); the phone shows "主机密钥变了" ("Host key changed"), and after tapping trust it can connect |
+| 25, 26 | `installs_once_and_removes_by_id` (deletes by id, only one line); manual: after unpairing on the phone, the line disappears within ≤ 6 seconds and the status is `revoked` |
+| 28–30 | Under `ios/FerryCore`, `cargo run --example e2e -- password HOST PORT USER PASSWORD` (wrong password, install twice, then log in with the public key); manual: password sheet |
+| 31 | Manual: after "忘掉访问" ("Forget access") on a manual host, the line is still on the host |
+| 32 | Manual: after regenerating the key in Settings, the host page shows the pairing/password sheet again |
 
-## 风险与后续
+## Risks and follow-ups
 
-- **写入失败报成 `denied`**：用户分不清拒绝和出错。后续可以加 `error` 字段或单独状态。
-- **回写失败不重试**：`send_update` 失败只记日志，且请求已进 `seen`，本次运行不会再弹；若是“允许”，公钥已经写进去但手机仍在等，直到超时。
-  另外对话框打开时退出登录，`answer` 仍会写入公钥，但因为没有 `relay_access` 回写不出去。
-- **过期竞争**：用户在过期后、下一次轮询前点“允许”，数据库不检查 `expires_at`，公钥照写、状态照改，但手机已停止等待，
-  手机没有配对记录，之后无法从手机撤销这一行。可以在 PATCH 里加 `expires_at=gt.now` 条件，或在 `answer` 前比对过期时间。
-- **幂等跳过导致的孤儿行**：公钥已存在时 `install_key` 不追加，新请求 id 不在文件里；之后用新 id 解除删不掉旧行（例如先用密码方式加过、或旧配对的行还在）。
-  可以在已存在时把那一行的注释改成新 id，或记录“这次没有新写入”。
-- **多窗口重复通知**：每个 `Workspace` 各自订阅并发送系统通知，开了多个窗口时可能收到多条同样的通知。
-- **Windows**：主机密钥不在 `/etc/ssh`，指纹为空，手机退回首次信任；管理员账户的 OpenSSH 读 `administrators_authorized_keys`，配对写入的文件可能不生效；`set_mode` 不设 ACL。
-- **撤销覆盖不全**：重新生成密钥、删除 App、手机丢失时不会发出解除请求，旧公钥留在电脑上；电脑端也没有已配对设备列表。后续考虑电脑端列表和撤销入口。
-- **解除请求发送失败被忽略**：手机离线时 `requestUnpair` 失败，本地记录已清，电脑上那行不会被删。可以在本地保留待发送的解除请求。
-- **`username` 回传后未使用**：手机保存了 `Pairing.username`，但连接用户名仍取设备上报或连接设置里的值。
-- **密码方式依赖 POSIX shell**：主机没有 `sh`/`grep`/`chmod`（如 Windows 默认 shell）时失败。
+- **Write failures reported as `denied`**: the user cannot tell denial from error. An `error` field or a separate status could be added later.
+- **Write-backs are not retried**: when `send_update` fails it only logs, and the request is already in `seen`, so it will not be shown again in this run; if the answer was "Allow", the public key is already written but the phone keeps waiting until it times out.
+  Also, if the user signs out while the dialog is open, `answer` still writes the public key, but cannot write back because there is no `relay_access`.
+- **Expiry race**: if the user taps "Allow" after expiry but before the next poll, the database does not check `expires_at`, so the public key is still written and the status still changed, but the phone has already stopped waiting,
+  has no pairing record, and afterwards cannot revoke that line from the phone. A condition `expires_at=gt.now` could be added to the PATCH, or the expiry time compared before `answer`.
+- **Orphan lines from the idempotent skip**: when the public key already exists `install_key` does not append, so the new request id is not in the file; unpairing later with the new id cannot delete the old line (e.g. it was added earlier via the password method, or a line from an old pairing is still there).
+  The comment on that line could be changed to the new id when it already exists, or "nothing new was written this time" could be recorded.
+- **Duplicate notifications with multiple windows**: each `Workspace` subscribes and posts the system notification on its own, so with several windows open the user may get several identical notifications.
+- **Windows**: host keys are not in `/etc/ssh`, so the fingerprints are empty and the phone falls back to trust on first use; OpenSSH reads `administrators_authorized_keys` for administrator accounts, so the file written by pairing may have no effect; `set_mode` does not set ACLs.
+- **Incomplete revocation coverage**: regenerating the key, deleting the app, or losing the phone sends no unpair request, and the old public key stays on the computer; there is also no paired-device list on the computer. A computer-side list and revocation entry point are under consideration.
+- **Failed unpair requests are ignored**: when the phone is offline `requestUnpair` fails, the local record is already cleared, and the line on the computer is never deleted. A pending unpair request could be kept locally.
+- **`username` is returned but unused**: the phone saves `Pairing.username`, but the connection username is still taken from the value reported by the device or from the connection settings.
+- **The password method depends on a POSIX shell**: it fails when the host has no `sh`/`grep`/`chmod` (e.g. the Windows default shell).
