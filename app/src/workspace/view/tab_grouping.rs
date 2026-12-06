@@ -49,11 +49,9 @@ impl Workspace {
                 .as_ref(ctx)
                 .terminal_views(ctx)
                 .into_iter()
-                .find(|view| {
-                    let view = view.as_ref(ctx);
-                    view.remote_link_state().is_some()
-                        && view.remote_session_name() == Some(session)
-                })
+                // A tab still connecting counts too: clicking the session again (a double
+                // click) while it connects would otherwise open a second tab attached to it.
+                .find(|view| view.as_ref(ctx).is_attached_or_attaching_to(session))
                 .map(|view| (index, pane_group, view.id()))
         });
         let Some((index, pane_group, terminal_view_id)) = found else {

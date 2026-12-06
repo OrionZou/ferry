@@ -6411,6 +6411,7 @@ impl Workspace {
                     *remote_shell,
                     *was_set_up_before,
                     after_setup.clone(),
+                    session.as_deref(),
                     ctx,
                 );
             }
@@ -6425,7 +6426,8 @@ impl Workspace {
 
     /// Opens a terminal tab titled `title` in the tab group of the remote host `host` and runs
     /// `command` in it once its shell is ready. With `remote_shell`, `command` opens that
-    /// shell remotely, and it is set up for Ferry's blocks as soon as it starts.
+    /// shell remotely, and it is set up for Ferry's blocks as soon as it starts. With
+    /// `session`, `command` attaches to that ferry-remote session of `host`.
     #[allow(clippy::too_many_arguments)]
     fn run_in_new_terminal_tab(
         &mut self,
@@ -6435,6 +6437,7 @@ impl Workspace {
         remote_shell: Option<ShellType>,
         was_set_up_before: bool,
         after_setup: Option<String>,
+        session: Option<&str>,
         ctx: &mut ViewContext<Self>,
     ) {
         let startup_directory =
@@ -6455,6 +6458,9 @@ impl Workspace {
         match terminal {
             Some(terminal) => terminal.update(ctx, |terminal, ctx| {
                 terminal.set_remote_host(host.to_owned());
+                if let Some(session) = session {
+                    terminal.mark_remote_attach_started(session.to_owned());
+                }
                 match remote_shell {
                     Some(shell_type) => {
                         terminal.set_pending_subshell_command(

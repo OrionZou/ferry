@@ -391,6 +391,11 @@ pub const EXECUTE_PENDING_COMMAND_DELAY: Duration = Duration::from_millis(100);
 /// Settings choose it (`RemoteSessionSettings::reattach_wait_secs`), within these bounds.
 const REMOTE_REATTACH_TIMEOUT_BOUNDS: (u64, u64) = (10, 3600);
 
+/// How long a terminal opened to attach to a ferry-remote session counts as attached to it
+/// before the session has reported its state (see `TerminalView::is_attached_or_attaching_to`).
+/// An attach that fails reports nothing, so this bounds how long it keeps the session taken.
+const REMOTE_ATTACH_PENDING_TIMEOUT: Duration = Duration::from_secs(60);
+
 pub const WARP_PROMPT_HEIGHT_LINES: f32 = 0.9;
 
 const SCROLLBAR_WIDTH: ScrollbarWidth = ScrollbarWidth::Auto;
@@ -1889,6 +1894,11 @@ pub struct TerminalView {
     /// that the next start tries again.
     pending_remote_reattach: Option<String>,
 
+    /// The ferry-remote session this terminal was opened to attach to, and when. Until the
+    /// session reports its state, the terminal counts as attached to it, so that clicking the
+    /// session again while it connects shows this terminal instead of opening another one.
+    remote_attach_started: Option<(String, Instant)>,
+
     /// Whether the terminal is waiting for [`Self::remote_host`] to be found online to attach
     /// to [`Self::pending_remote_reattach`].
     is_awaiting_remote_host: bool,
@@ -2603,6 +2613,7 @@ impl TerminalView {
             remote_session_name: None,
             remote_host: None,
             pending_remote_reattach: None,
+            remote_attach_started: None,
             is_awaiting_remote_host: false,
             bootstrap_on_link_up: None,
             warpify_footer,
@@ -4835,6 +4846,9 @@ impl TerminalView {
                 };
                 self.update_remote_link_notice(self.remote_link_state, *is_up, ctx);
                 let attached = is_up.is_some();
+                if attached {
+                    self.remote_attach_started = None;
+                }
                 self.input.update(ctx, |input, _| {
                     input.set_attached_to_remote_session(attached)
                 });
@@ -12942,6 +12956,24 @@ impl TerminalView {
     /// `host`, so that it attaches to it again when restored.
     pub fn set_remote_host(&mut self, host: String) {
         self.remote_host = Some(host);
+    }
+
+    /// Records that this terminal is about to attach to the ferry-remote session `session`.
+    pub fn mark_remote_attach_started(&mut self, session: String) {
+        self.remote_attach_started = Some((session, Instant::now()));
+    }
+
+    /// Whether this terminal is attached to the ferry-remote session `session`, or was opened
+    /// to attach to it a short while ago and has not heard from it yet.
+    pub fn is_attached_or_attaching_to(&self, session: &str) -> bool {
+        if self.remote_link_state.is_some() {
+            return self.remote_session_name.as_deref() == Some(session);
+        }
+        self.remote_attach_started
+            .as_ref()
+            .is_some_and(|(name, started)| {
+                name == session && started.elapsed() < REMOTE_ATTACH_PENDING_TIMEOUT
+            })
     }
 
     /// The ferry-remote session to attach to again when this terminal is restored: the one

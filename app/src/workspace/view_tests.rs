@@ -3819,6 +3819,38 @@ fn test_remote_host_tabs_are_kept_together_in_a_group_per_host() {
 }
 
 #[test]
+fn test_a_tab_still_attaching_to_a_remote_session_is_shown_again() {
+    let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+
+        let workspace = mock_workspace(&mut app);
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.add_terminal_tab(false, ctx);
+            workspace.move_active_tab_to_host_group("a", ctx);
+            let attaching_index = workspace.active_tab_index();
+            let terminal = workspace
+                .active_tab_pane_group()
+                .read(ctx, |pane_group, ctx| pane_group.active_session_view(ctx))
+                .expect("the tab has a terminal");
+            // The session has not reported its state yet: it is still connecting.
+            terminal.update(ctx, |terminal, _| {
+                terminal.mark_remote_attach_started("s1".to_owned())
+            });
+
+            workspace.add_terminal_tab(false, ctx);
+            assert_ne!(workspace.active_tab_index(), attaching_index);
+
+            assert!(!workspace.show_tab_attached_to("a", "s2", ctx));
+            assert!(!workspace.show_tab_attached_to("b", "s1", ctx));
+            assert!(workspace.show_tab_attached_to("a", "s1", ctx));
+            assert_eq!(workspace.active_tab_index(), attaching_index);
+        });
+    });
+}
+
+#[test]
 fn test_host_group_colors_are_tab_colors_and_fixed_per_host() {
     use crate::ui_components::color_dot::TAB_COLOR_OPTIONS;
     for host in ["orion-wp", "dgx-spark", "macmini-m6", "orion-win11", ""] {
