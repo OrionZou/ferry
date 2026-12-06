@@ -94,7 +94,7 @@ flowchart TD
   下载到 `cache_dir/updates/`（先写 `.part` 再改名，已有完整文件就复用，删掉目录里其他文件），路径存在 `deb::DOWNLOADED`。
   `apply_update` 新开标签页（`Workspace::add_tab_for_assisted_autoupdate`），shell 启动后把
   `sudo apt install -y '<路径>' && warp_finish_update <update_id>` 填入输入框；shell 集成的 `warp_finish_update` 发回
-  `FinishUpdate` 事件，`terminal/view.rs` 核对 update_id 后 `initiate_relaunch_for_update`（约定 22）。
+  `FinishUpdate` 事件，`app/src/terminal/view.rs` 核对 update_id 后 `initiate_relaunch_for_update`（约定 22）。
 - 退出时：`apply_pending_update` 在 Linux 上什么也不装（AppImage 已替换，deb 需要用户操作）。
 
 ### 资产命名契约

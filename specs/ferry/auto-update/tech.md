@@ -94,7 +94,7 @@ flowchart TD
   downloaded to `cache_dir/updates/` (written to `.part` first then renamed; an existing complete file is reused; other files in the directory are deleted), with the path stored in `deb::DOWNLOADED`.
   `apply_update` opens a new tab (`Workspace::add_tab_for_assisted_autoupdate`), and after the shell starts it fills
   `sudo apt install -y '<path>' && warp_finish_update <update_id>` into the input; the shell integration's `warp_finish_update` sends back a
-  `FinishUpdate` event, and `terminal/view.rs` checks the update_id and then calls `initiate_relaunch_for_update` (invariant 22).
+  `FinishUpdate` event, and `app/src/terminal/view.rs` checks the update_id and then calls `initiate_relaunch_for_update` (invariant 22).
 - On quit: `apply_pending_update` installs nothing on Linux (the AppImage has already been replaced; the deb needs user action).
 
 ### Asset naming contract
