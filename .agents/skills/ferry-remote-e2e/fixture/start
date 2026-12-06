@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # Starts a disposable SSH host for Ferry tests and writes an ssh_config entry for it.
 #
-# Usage: start DIR [NAME] [PORT]
-#   DIR   working directory for the key, the ssh_config and a throwaway HOME (created)
-#   NAME  container and Host name (default: demo-host)
-#   PORT  local port for sshd (default: 2222)
+# Usage: start DIR [NAME] [PORT] [UDP_BASE]
+#   DIR       working directory for the key, the ssh_config and a throwaway HOME (created)
+#   NAME      container and Host name (default: demo-host)
+#   PORT      local port for sshd (default: 2222)
+#   UDP_BASE  first of 10 UDP ports for ferry-remote's UDP transport (default: 60001). They are
+#             published on 127.0.0.1 under the same numbers, and the host's ferry-remote is
+#             configured to use only them, so the client can reach the port the daemon announces.
+#             Use different PORT and UDP_BASE for each fixture running at the same time.
+#
+# The first run builds the image (pulls Ubuntu and installs packages: a few minutes).
 #
 # Afterwards: HOME=DIR/home ssh NAME works, and Ferry started with HOME=DIR/home lists NAME in
 # its remote hosts panel (it reads ~/.ferry/ssh_config). Stop with: docker rm -f NAME
@@ -12,6 +18,8 @@ set -euo pipefail
 DIR="$(mkdir -p "$1" && cd "$1" && pwd)"
 NAME="${2:-demo-host}"
 PORT="${3:-2222}"
+UDP_BASE="${4:-60001}"
+UDP_LAST=$((UDP_BASE + 9))
 FIXTURE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 [[ -f "$DIR/id_test" ]] || ssh-keygen -q -t ed25519 -N '' -C ferry-test -f "$DIR/id_test"
@@ -22,7 +30,9 @@ rm -rf "$BUILD"
 
 docker rm -f "$NAME" > /dev/null 2>&1 || true
 # NET_ADMIN lets tests shape the network inside (tc netem, iptables).
-docker run -d --name "$NAME" --cap-add NET_ADMIN -p "127.0.0.1:$PORT:22" ferry-test-host > /dev/null
+docker run -d --name "$NAME" --cap-add NET_ADMIN -p "127.0.0.1:$PORT:22" \
+  -p "127.0.0.1:$UDP_BASE-$UDP_LAST:$UDP_BASE-$UDP_LAST/udp" ferry-test-host > /dev/null
+docker exec "$NAME" su - tester -c "mkdir -p ~/.ferry-remote && printf 'udp_ports = \"%s-%s\"\\n' $UDP_BASE $UDP_LAST > ~/.ferry-remote/config.toml"
 
 # ssh expands ~ in IdentityFile from the passwd entry, not $HOME: use absolute paths.
 mkdir -p "$DIR/home/.ferry" "$DIR/home/.ssh"
@@ -42,7 +52,7 @@ cp "$DIR/home/.ferry/ssh_config" "$DIR/home/.ssh/config"
 
 for _ in $(seq 1 20); do
   if HOME="$DIR/home" ssh -F "$DIR/home/.ssh/config" -o ConnectTimeout=2 "$NAME" true 2> /dev/null; then
-    echo "$NAME is up on 127.0.0.1:$PORT (HOME=$DIR/home)"
+    echo "$NAME is up: ssh on 127.0.0.1:$PORT, UDP $UDP_BASE-$UDP_LAST (HOME=$DIR/home)"
     exit 0
   fi
   sleep 1

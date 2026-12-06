@@ -13,36 +13,53 @@ Behaviour to check is listed in `specs/ferry/ferry-remote/product.md`.
 ## A disposable host
 
 ```bash
-.agents/skills/ferry-remote-e2e/fixture/start "$T" demo-host 2222   # T: a scratch directory
-export HOME_T="$T/home"
-HOME=$HOME_T ssh demo-host true        # works: key auth as `tester` (password ferry-test-pw)
+F=.agents/skills/ferry-remote-e2e/fixture
+$F/start "$T" demo-host 2222 60001     # T: a short scratch path; ssh port; first of 10 UDP ports
+H=$T/home
+HOME=$H ssh -F $H/.ssh/config demo-host true   # always pass -F (see below)
 docker rm -f demo-host                 # when done
 ```
 
-`start` builds the image `ferry-test-host` (Ubuntu 24.04, sshd, sudo, ufw/firewalld/iptables),
-makes a key, and writes `Host demo-host` into `$T/home/.ferry/ssh_config` (what Ferry's remote
-hosts panel reads) and `$T/home/.ssh/config`. Ports are bound to 127.0.0.1 only.
+`start` builds the image `ferry-test-host` (Ubuntu 24.04, sshd, sudo, ufw/firewalld/iptables;
+the first build takes a few minutes), makes a key, and writes `Host demo-host` into
+`$T/home/.ferry/ssh_config` (what Ferry's remote hosts panel reads) and `$T/home/.ssh/config`.
+
+- ssh finds `~/.ssh/config` through the passwd entry, not `$HOME`, so `HOME=$H ssh demo-host`
+  alone fails to resolve the name: pass `-F $H/.ssh/config` to ssh and to ferry-remote.
+- Logins use the key. The user `tester` also has the password `ferry-test-pw`, for sudo and for
+  testing password logins.
+- Ports are bound to 127.0.0.1 only. The 10 UDP ports are published under the same numbers and
+  the host's ferry-remote is configured to use only them, so the UDP transport really works.
+  Fixtures running at the same time need different ssh ports and UDP ranges.
 
 ## Without the UI: the ferry-remote CLI
 
-Build the worker (`cargo build -p ferry_remote`, or `script/build_ferry_remote_binaries DIR` for
-the static Linux builds that get installed on hosts) and drive it directly:
+Use a worker binary: `cargo build -p ferry_remote` for code you are changing, or an already built
+static one (`target/ferry-release/<version>/workers/linux-x86_64/ferry-remote` after a release
+build, or `script/build_ferry_remote_binaries DIR`). `install` copies the binary that runs it to
+`~/.ferry-remote/bin/ferry-remote` on the host.
 
 ```bash
 FR=target/debug/ferry-remote
-HOME=$HOME_T $FR install -F $HOME_T/.ssh/config demo-host        # puts the worker on the host
-HOME=$HOME_T $FR --list --json -F $HOME_T/.ssh/config demo-host
-HOME=$HOME_T $FR -F $HOME_T/.ssh/config demo-host work           # attach (Ctrl-^ . detaches)
-HOME=$HOME_T $FR --kill work -F $HOME_T/.ssh/config demo-host
+HOME=$H $FR install -F $H/.ssh/config demo-host                  # puts the worker on the host
+HOME=$H $FR --list --json -F $H/.ssh/config demo-host
+HOME=$H $F/attach 4 'make test\r' 10 -- $FR -F $H/.ssh/config demo-host work
+HOME=$H $FR --kill work -F $H/.ssh/config demo-host
 ```
 
-Attaching needs a terminal; script it with `script -qfc '...' /dev/null` or from a pty in a test.
-On the host, `ferry-remote status`, `list --json` and `history --session NAME` show the daemon's
-view (`docker exec -i demo-host su - tester -c '~/.ferry-remote/bin/ferry-remote status'`).
+- Attaching needs a terminal. `fixture/attach WAIT INPUT HOLD -- COMMAND...` runs it in a pty:
+  reads for WAIT seconds, types INPUT (`\r` for Return), reads for HOLD seconds, detaches
+  (Ctrl-^ then `.`, i.e. bytes `\x1e` `.`) and prints what the session showed. There is no other
+  way to start a command in a session: attach, type, detach.
+- On the host, `ferry-remote status`, `list --json` and `history --session NAME` show the daemon's
+  view: `docker exec -i demo-host su - tester -c '~/.ferry-remote/bin/ferry-remote history --session work'`.
+  History is raw terminal output with escape sequences and Ferry's OSC markers; use `grep -a`.
+- `--kill` prints the session as JSON (`"exited":true`, exit code 129 for the hang-up) and the
+  session stays listed as exited: ended sessions are remembered (spec invariants 5 and 7).
 
 ## With the UI
 
-Run Ferry headlessly with `HOME=$HOME_T` (see the `ferry-headless-ui` skill; keep it offline,
+Run Ferry headlessly with `HOME=$H` (see the `ferry-headless-ui` skill; keep it offline,
 remote hosts in ssh_config don't need the account). The remote hosts panel lists `demo-host`;
 connect, type, close the window, start again: the tab should reconnect to the same session.
 
@@ -52,10 +69,16 @@ The container has `NET_ADMIN`:
 
 ```bash
 docker exec demo-host tc qdisc add dev eth0 root netem delay 150ms loss 5%   # weak network
-docker exec demo-host tc qdisc del dev eth0 root
-docker pause demo-host; sleep 40; docker unpause demo-host                    # outage
+docker exec demo-host tc qdisc add dev eth0 root netem loss 100%             # outage, host alive
+docker exec demo-host tc qdisc del dev eth0 root                             # back to normal
 docker exec demo-host iptables -A INPUT -p udp -j DROP                        # UDP blocked
+docker pause demo-host; sleep 40; docker unpause demo-host                    # host frozen
 ```
+
+`docker pause` freezes every process, the session's programs too: it tests surviving a frozen host
+(like a sleeping laptop as server), not a network outage. For "output produced during the outage
+arrives once", use `netem loss 100%` while attached, then check the output for gaps and duplicates:
+`grep -a -o 'tick [0-9]*' out | sort | uniq -d`.
 
 For loss in the other direction too, add `iptables -m statistic --mode random --probability 0.05
 -j DROP` on INPUT. Things to check: the session survives, output missed during the outage arrives
