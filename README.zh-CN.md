@@ -26,7 +26,7 @@ Ferry 是一个跨平台终端，基于开源的 [Warp](https://github.com/warpd
 支持 Linux、macOS（Apple 芯片）和 Windows，界面有简体中文和英文。
 
 <p align="center">
-  <img src="assets/readme/screenshot-zh.png" width="900" alt="Ferry 界面截图：左侧是设备面板，右侧是远程主机上的终端命令块" />
+  <img src="assets/readme/demo-zh.png" width="900" alt="Ferry 界面截图：左侧是设备面板，右侧是远程主机上的终端命令块" />
 </p>
 
 ## 功能

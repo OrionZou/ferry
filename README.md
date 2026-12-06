@@ -26,7 +26,7 @@ Ferry is a cross-platform terminal, modified from the open-source [Warp](https:/
 It runs on Linux, macOS (Apple silicon) and Windows, in Simplified Chinese or English.
 
 <p align="center">
-  <img src="assets/readme/screenshot-en.png" width="900" alt="Ferry screenshot: the devices panel on the left, terminal blocks on a remote host on the right" />
+  <img src="assets/readme/demo-en.png" width="900" alt="Ferry screenshot: the devices panel on the left, terminal blocks on a remote host on the right" />
 </p>
 
 ## Features
