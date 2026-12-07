@@ -11,11 +11,16 @@
     var next = lang() === "zh" ? "en" : "zh";
     root.className = "lang-" + next;
     root.lang = next === "zh" ? "zh-CN" : "en";
-    document.title = next === "zh" ? "Ferry（渡）· 不怕断线的终端" : "Ferry · The terminal that survives the crossing";
+    setTitle();
     try { localStorage.setItem("ferry-lang", next); } catch (e) {}
     demo.restart();
   });
-  if (lang() === "en") document.title = "Ferry · The terminal that survives the crossing";
+  function setTitle() {
+    document.title = lang() === "zh"
+      ? "Ferry · 远程会话不怕断线的终端"
+      : "Ferry · The terminal whose remote sessions survive disconnects";
+  }
+  setTitle();
 
   // ---------- 推荐哪个安装包 ----------
   function detectOs() {

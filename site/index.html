@@ -1,15 +1,16 @@
 <!doctype html>
-<html lang="zh-CN" class="lang-zh">
+<html lang="en" class="lang-en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Ferry（渡）· 不怕断线的终端</title>
-<meta name="description" content="Ferry 是基于开源 Warp 修改的跨平台终端：没有 AI，断线可续的远程会话 Ferry Remote，弱网可用，会话共享，支持 Linux、macOS 和 Windows。" />
-<meta property="og:title" content="Ferry（渡）· 不怕断线的终端" />
-<meta property="og:description" content="断线可续、弱网可用的远程终端会话。Linux · macOS · Windows。" />
+<title>Ferry · The terminal whose remote sessions survive disconnects</title>
+<meta name="description" content="Ferry is a free, open-source terminal app for Linux, macOS and Windows, built from the open-source Warp client without its AI: remote sessions that survive disconnects and bad networks, session sharing, and an optional account to use your devices together." />
+<meta name="google-site-verification" content="5OXdSZYwF6FkyvGWbrj-Tg-nDtYAuBoaId9cND8ATXw" />
+<meta property="og:title" content="Ferry · The terminal whose remote sessions survive disconnects" />
+<meta property="og:description" content="Remote terminal sessions that survive disconnects and bad networks. Linux · macOS · Windows." />
 <meta property="og:image" content="img/screenshot-zh.png" />
 <link rel="icon" href="img/ferry-icon.svg" type="image/svg+xml" />
-<link rel="stylesheet" href="style.css?v=11" />
+<link rel="stylesheet" href="style.css?v=12" />
 <script>
   // 在绘制前决定语言，避免闪一下另一种语言。
   (function () {
@@ -26,7 +27,7 @@
 <header class="nav">
   <a class="brand" href="#top">
     <img src="img/ferry-icon.svg" alt="" width="32" height="32" />
-    <span>Ferry</span><span class="brand-zh">渡</span>
+    <span>Ferry</span><span class="brand-zh" aria-hidden="true">渡</span>
   </a>
   <nav>
     <a href="#download"><span lang="zh">下载</span><span lang="en">Download</span></a>
@@ -303,6 +304,22 @@
     </p>
   </section>
 
+  <!-- ============ Account ============ -->
+  <section class="account" id="account">
+    <h2 class="section-title">
+      <span lang="zh">账号和登录</span>
+      <span lang="en">Your Ferry account</span>
+    </h2>
+    <p class="section-lede">
+      <span lang="zh">Ferry 的终端、远程主机和 Ferry Remote 不登录也能用。登录 Ferry 账号（邮箱，或用 Google、GitHub 登录）后，可以：在任何一台电脑上看到并连接你的其他电脑；让 Ferry for iPhone 配对你的电脑；把粘贴的截图等文件同步到远程会话；把终端会话共享给你邀请的人。</span>
+      <span lang="en">Ferry's terminal, remote hosts and Ferry Remote work without an account. Signing in to a Ferry account (with an email address, or with Google or GitHub) lets you see and connect to your other computers from any of them, pair Ferry for iPhone with your computers, sync pasted files such as screenshots into remote sessions, and share a terminal session with people you invite.</span>
+    </p>
+    <p class="section-lede">
+      <span lang="zh">用 Google 登录时，Ferry 只读取你的邮箱地址、名字和头像，仅用于创建和识别你的 Ferry 账号，不访问你的其他 Google 数据。Ferry 本身不含任何 AI 功能，不生成也不分析图片。你可以随时在 Ferry 的 设置 → 账号 里删除账号和它的全部数据。详见<a href="privacy.html">隐私政策</a>和<a href="terms.html">服务条款</a>。</span>
+      <span lang="en">With Google sign-in, Ferry reads only your email address, name and profile picture, solely to create and identify your Ferry account; it doesn't access any other Google data. Ferry itself contains no AI features and doesn't generate or analyze images. You can delete your account and all of its data at any time in Ferry, under Settings → Account. See the <a href="privacy.html">Privacy Policy</a> and <a href="terms.html">Terms of Service</a>.</span>
+    </p>
+  </section>
+
 </main>
 
 <dialog class="player js-player" aria-label="Ferry demo">
@@ -315,7 +332,7 @@
   <div class="foot-brand">
     <img src="img/ferry-icon.svg" alt="" width="40" height="40" />
     <div>
-      <strong>Ferry（渡）</strong>
+      <strong>Ferry</strong>
       <span lang="zh">把你渡到远端，再渡回来。</span>
       <span lang="en">Across to the remote, and back again.</span>
     </div>
@@ -333,6 +350,6 @@
   </p>
 </footer>
 
-<script src="main.js?v=11"></script>
+<script src="main.js?v=12"></script>
 </body>
 </html>

@@ -2,9 +2,10 @@
 (function () {
   "use strict";
   var root = document.documentElement;
+  var privacy = /privacy/.test(location.pathname);
   var titles = {
-    zh: document.title,
-    en: /隐私/.test(document.title) ? "Privacy Policy · Ferry" : "Terms of Service · Ferry"
+    zh: privacy ? "隐私政策 · Ferry" : "服务条款 · Ferry",
+    en: privacy ? "Privacy Policy · Ferry" : "Terms of Service · Ferry"
   };
   function apply(lang) {
     root.className = "lang-" + lang;

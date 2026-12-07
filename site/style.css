@@ -383,6 +383,10 @@ h1 em {
 .feature-list h3 { margin: 0 0 8px; font-size: 21px; font-weight: 700; }
 .feature-list p { margin: 0; color: var(--mist); font-size: 15.5px; }
 
+/* ---------- Account ---------- */
+.account { width: var(--wrap); margin: 0 auto 160px; }
+.account .section-lede + .section-lede { margin-top: 18px; }
+
 /* ---------- Weak network ---------- */
 .weaknet {
   width: var(--wrap);
