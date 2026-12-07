@@ -94,9 +94,11 @@ settings::macros::implement_setting_for_enum!(
 )]
 pub enum WorkspaceDecorationVisibility {
     /// Always show workspace decorations.
+    // Ferry's default: the top bar holds the search box and account menu, which shouldn't
+    // disappear when the window is fullscreen.
+    #[default]
     AlwaysShow,
     /// Hide workspace decorations if fullscreen.
-    #[default]
     HideFullscreen,
     /// Only show workspace decorations on hover.
     OnHover,
