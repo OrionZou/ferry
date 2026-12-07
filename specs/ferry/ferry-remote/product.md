@@ -153,6 +153,10 @@ Linux, macOS and Windows can all act as client and as remote host.
     tries again on the next launch; it does not reconnect when the session no longer exists on the host, or when something
     has already been typed in the tab or a command is running. The setting “重启后重连” (Reconnect after restart) turns
     this off.
+50. Right after attaching, and after the local terminal's size changes, the client holds the session's output back until it
+    pauses for 400 ms (at most 3 seconds) and then writes it at once. A program that draws itself again from the start
+    when its size changes (Claude Code prints its whole conversation again when the width changes) therefore shows its
+    latest output straight away instead of scrolling the terminal through everything before it.
 
 ### Installing and upgrading the worker
 

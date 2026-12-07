@@ -40,6 +40,11 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(10);
 const NOTICE_DELAY: Duration = Duration::from_millis(1500);
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(10);
 
+/// After attaching or a change of the terminal's size, output is held back (see
+/// [`OutputHold`]) until it pauses this long, or for this long at most.
+const HOLD_QUIET: Duration = Duration::from_millis(400);
+const HOLD_MAX: Duration = Duration::from_secs(3);
+
 /// A UDP channel the daemon has not answered on in this long is given up for this
 /// connection: UDP does not get through.
 const UDP_SETUP_LIMIT: Duration = Duration::from_secs(5);
@@ -339,7 +344,56 @@ struct Client {
     features: Vec<String>,
     /// How many times the user turned to this client (see [`feature::FOCUS`]).
     focus_count: u32,
+    /// Output held back after attaching or a size change.
+    hold: OutputHold,
     stdout: Box<dyn Write + Send>,
+}
+
+/// After attaching or a change of the terminal's size, a program in the session may draw
+/// itself again from the start: Claude Code, for one, prints its whole conversation again when
+/// the width changes. Written as it arrived, that would scroll the terminal through all of it,
+/// for as long as it takes to come over the network. Held back until it pauses (or for
+/// [`HOLD_MAX`] at most) and then written at once, it shows the end straight away.
+#[derive(Default)]
+pub(crate) struct OutputHold {
+    /// While holding: until when at most, and when output last arrived.
+    window: Option<(Instant, Instant)>,
+    held: Vec<u8>,
+}
+
+impl OutputHold {
+    /// Starts holding output back from `now`.
+    pub(crate) fn start(&mut self, now: Instant) {
+        self.window = Some((now + HOLD_MAX, now));
+    }
+
+    pub(crate) fn is_holding(&self) -> bool {
+        self.window.is_some()
+    }
+
+    /// How many bytes are held back.
+    pub(crate) fn held_len(&self) -> u64 {
+        self.held.len() as u64
+    }
+
+    pub(crate) fn push(&mut self, data: &[u8], now: Instant) {
+        if let Some((_, last)) = &mut self.window {
+            *last = now;
+        }
+        self.held.extend_from_slice(data);
+    }
+
+    /// When the held output is to be written.
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        self.window
+            .map(|(until, last)| until.min(last + HOLD_QUIET))
+    }
+
+    /// Stops holding and returns what was held.
+    pub(crate) fn release(&mut self) -> Vec<u8> {
+        self.window = None;
+        std::mem::take(&mut self.held)
+    }
 }
 
 /// Attaches the local terminal to the session and returns the exit code to end with.
@@ -440,6 +494,7 @@ impl Session {
             input_total: 0,
             unacked: VecDeque::new(),
             escape_pending: false,
+            hold: OutputHold::default(),
             last_heard: Instant::now(),
             last_ping: Instant::now(),
             disconnected_since: None,
@@ -761,6 +816,9 @@ impl Client {
             if let Some(link) = &self.link {
                 deadline = deadline.min(link.next_deadline(now));
             }
+            if let Some(release_at) = self.hold.deadline() {
+                deadline = deadline.min(release_at);
+            }
             let event = match receiver.recv_timeout(deadline.saturating_duration_since(now)) {
                 Ok(event) => Some(event),
                 Err(RecvTimeoutError::Timeout) => None,
@@ -769,6 +827,7 @@ impl Client {
             let mut pending = event;
             while let Some(event) = pending.take().or_else(|| receiver.try_recv().ok()) {
                 if let Some(outcome) = self.handle_event(event)? {
+                    let _ = self.release_held_output();
                     if let Some(link) = &mut self.link {
                         link.close();
                     }
@@ -776,6 +835,7 @@ impl Client {
                 }
             }
             if let Some(outcome) = self.finished_exit() {
+                let _ = self.release_held_output();
                 if let Some(link) = &mut self.link {
                     link.close();
                 }
@@ -1005,6 +1065,9 @@ impl Client {
                     connection.features = attached.features.clone();
                 }
                 self.features = attached.features.clone();
+                // The session takes this terminal's size now: what it draws again for it is
+                // shown at once (see `OutputHold`).
+                self.hold.start(Instant::now());
                 let was_disconnected = self.disconnected_since.take().is_some();
                 self.reconnect_delay = Duration::from_millis(500);
                 if self.next_output.is_none() || attached.truncated {
@@ -1043,7 +1106,8 @@ impl Client {
             }
             ServerMessage::EchoAck { input, output } => {
                 self.echo = EchoAck { input, output };
-                let next = self.next_output.unwrap_or(0);
+                // The predictor has seen the output written so far, not what is held back.
+                let next = self.next_output.unwrap_or(0) - self.hold.held_len();
                 self.predictor.echo_ack(&mut self.stdout, self.echo, next)?;
             }
             ServerMessage::InputAck { received } => self.trim_unacked(received),
@@ -1080,9 +1144,23 @@ impl Client {
                 }
                 None => fresh,
             };
-            self.alt_screen.observe(fresh);
-            self.predictor.output(&mut self.stdout, fresh)?;
+            if self.hold.is_holding() {
+                self.hold.push(fresh, Instant::now());
+            } else {
+                self.alt_screen.observe(fresh);
+                self.predictor.output(&mut self.stdout, fresh)?;
+            }
             self.next_output = Some(end);
+        }
+        Ok(())
+    }
+
+    /// Writes the output held back after attaching or a size change, and stops holding.
+    fn release_held_output(&mut self) -> io::Result<()> {
+        let held = self.hold.release();
+        if !held.is_empty() {
+            self.alt_screen.observe(&held);
+            self.predictor.output(&mut self.stdout, &held)?;
         }
         Ok(())
     }
@@ -1094,6 +1172,8 @@ impl Client {
         if to <= next {
             return Ok(());
         }
+        // What came before the skip goes first.
+        self.release_held_output()?;
         // The skipped output never reaches the model of the screen.
         self.predictor.lost_sync(&mut self.stdout)?;
         self.stdout.write_all(replacement)?;
@@ -1277,7 +1357,8 @@ impl Client {
                 self.show_segment(&segment)?;
             }
         }
-        let next = self.next_output.unwrap_or(0);
+        // The predictor has seen the output written so far, not what is held back.
+        let next = self.next_output.unwrap_or(0) - self.hold.held_len();
         self.predictor.echo_ack(&mut self.stdout, self.echo, next)?;
         if let Some(exit) = packet.exit {
             self.pending_exit = Some(exit);
@@ -1439,8 +1520,16 @@ impl Client {
             let (cols, rows) = self.frontend.size();
             let _ = self.predictor.resize(&mut self.stdout, cols, rows);
             if self.is_attached() || self.udp_established() {
+                self.hold.start(now);
                 self.send_size(false);
             }
+        }
+        if self
+            .hold
+            .deadline()
+            .is_some_and(|release_at| now >= release_at)
+        {
+            let _ = self.release_held_output();
         }
         let _ = self.predictor.expire(&mut self.stdout);
         self.ack_output_over_ssh(false);
@@ -1589,3 +1678,7 @@ fn human_bytes(bytes: u64) -> String {
         _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
     }
 }
+
+#[cfg(test)]
+#[path = "client_tests.rs"]
+mod tests;

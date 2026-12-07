@@ -209,6 +209,7 @@ PowerShell 写 `& '路径' proxy`）。
 | 47 | 手动：`max_sessions = 1` 后建第二个会话 |
 | 48 | `fr::config::tests::defaults_when_empty`、`fr::config::tests::reads_every_setting`、`fr::config::tests::round_trips_its_own_text`、`fr::config::tests::bad_values_keep_their_defaults`、`fr::config::tests::ports_off_turns_udp_off`、`fr::cli::tests::sessions_table_lines_up`（二进制内） |
 | 49 | `remote_hosts::probe::tests::ssh_errors_are_classified`、`remote_hosts::probe::tests::output_that_is_not_a_listing_is_unexpected`；手动：连不存在的主机 |
+| 50 | `fr::client::tests::*`（`OutputHold`：`releases_once_output_pauses`、`releases_after_the_limit_while_output_keeps_coming`）；手动：在无头 Ferry 里，从另一种尺寸的终端连到一个会话，会话里的程序收到 SIGWINCH 就重印约 1 MB 宽字符、带颜色的文字，链路 50 毫秒 / 8 Mbit/s：截图先是空白，然后直接是末尾，中间没有滚动 |
 
 注意：Windows 主机测新代码时，同版本 worker 不会被替换，要先结束远端守护进程并确认旧的 `ferry-remote.exe` 已删掉；Ctrl-C 会清空控制台
 输入缓冲，测试里按 Ctrl-C 后要等提示符再输入；解析 ConPTY 输出前先去掉 CSI/OSC 和 `\r`。Win32-OpenSSH 的 `ssh.exe` 在 stdout 是管道且没有

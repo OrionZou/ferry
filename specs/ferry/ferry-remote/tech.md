@@ -209,6 +209,7 @@ In the table below, `fr::` is short for `ferry_remote::`.
 | 47 | Manual: create a second session after setting `max_sessions = 1` |
 | 48 | `fr::config::tests::defaults_when_empty`, `fr::config::tests::reads_every_setting`, `fr::config::tests::round_trips_its_own_text`, `fr::config::tests::bad_values_keep_their_defaults`, `fr::config::tests::ports_off_turns_udp_off`, `fr::cli::tests::sessions_table_lines_up` (in the binary) |
 | 49 | `remote_hosts::probe::tests::ssh_errors_are_classified`, `remote_hosts::probe::tests::output_that_is_not_a_listing_is_unexpected`; manual: connect to a nonexistent host |
+| 50 | `fr::client::tests::*` (`OutputHold`: `releases_once_output_pauses`, `releases_after_the_limit_while_output_keeps_coming`); manual: in headless Ferry, attach from a terminal of another size to a session whose program reprints ~1 MB of wide, colored text on SIGWINCH, over a 50 ms / 8 Mbit/s link: screenshots show nothing, then the end, with no scrolling in between |
 
 Note: when testing new code against a Windows host, a same-version worker is not replaced, so first end the remote daemon and confirm the old `ferry-remote.exe` has been deleted; Ctrl-C clears the console
 input buffer, so in tests wait for the prompt after pressing Ctrl-C before typing; strip CSI/OSC and `\r` before parsing ConPTY output. Win32-OpenSSH's `ssh.exe` does not exit when stdout is a pipe and there is no
