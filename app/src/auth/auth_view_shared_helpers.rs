@@ -17,8 +17,7 @@ use warpui::{Action, AppContext, Element, SingletonEntity as _};
 
 use crate::settings::PrivacySettings;
 use crate::themes::theme::ThemeKind;
-
-const PRIVACY_URL: &str = "https://warp.dev/privacy";
+use crate::util::links::PRIVACY_POLICY_URL;
 
 pub const AUTH_MODAL_GAP: f32 = 16.;
 const MODAL_CORNER_RADIUS: Radius = Radius::Pixels(8.);
@@ -464,7 +463,7 @@ pub fn render_privacy_settings_toggles<A: Action + Clone + 'static>(
                 .ui_builder()
                 .link(
                     i18n::tr("Learn more").into(),
-                    Some(PRIVACY_URL.into()),
+                    Some(PRIVACY_POLICY_URL.into()),
                     None,
                     handles.telemetry_docs_mouse.clone(),
                 )

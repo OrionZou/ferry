@@ -23,6 +23,10 @@ const BUCKET: &str = "clipboard";
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_ATTEMPTS: u32 = 3;
 const RETRY_DELAY: Duration = Duration::from_millis(500);
+/// How many object names one listing of the bucket returns at most.
+const LIST_LIMIT: usize = 1000;
+/// How often the folder is listed and emptied when removing all of an account's files.
+const MAX_LIST_ROUNDS: usize = 5;
 
 /// A file of the account's clipboard.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -105,6 +109,44 @@ impl Backend {
         .map(|_| ())
     }
 
+    /// Deletes every object in the account's clipboard folder, recorded or not (an upload
+    /// whose record failed leaves an object without one). Their records stay: they go with
+    /// the account.
+    pub async fn remove_all_clipboard_objects(&self, user_id: &str) -> anyhow::Result<()> {
+        // A listing returns at most `LIST_LIMIT` names; the quota keeps far fewer.
+        for _ in 0..MAX_LIST_ROUNDS {
+            let names = self.clipboard_object_names(user_id).await?;
+            if names.is_empty() {
+                break;
+            }
+            let prefixes: Vec<String> = names
+                .iter()
+                .map(|name| format!("{user_id}/{name}"))
+                .collect();
+            self.storage(StorageRequest::Delete(json!({ "prefixes": prefixes })))
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// The names of the objects in the account's clipboard folder.
+    async fn clipboard_object_names(&self, user_id: &str) -> anyhow::Result<Vec<String>> {
+        let bytes = self
+            .storage(StorageRequest::List(json!({
+                "prefix": user_id,
+                "limit": LIST_LIMIT,
+                "offset": 0,
+            })))
+            .await?;
+        let entries: Vec<Value> =
+            serde_json::from_slice(&bytes).context("unexpected list of clipboard objects")?;
+        Ok(entries
+            .iter()
+            .filter_map(|entry| entry.get("name")?.as_str())
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// Stores the contents of a recorded clipboard file.
     pub async fn upload_clipboard_file(
         &self,
@@ -176,6 +218,14 @@ impl Backend {
                 format!("{base}/authenticated/{BUCKET}/{path}"),
                 None,
             ),
+            StorageRequest::List(body) => {
+                headers.push(("Content-Type", "application/json".to_owned()));
+                (
+                    HttpMethod::Post,
+                    format!("{base}/list/{BUCKET}"),
+                    Some(body.to_string().into_bytes()),
+                )
+            }
             StorageRequest::Delete(body) => {
                 headers.push(("Content-Type", "application/json".to_owned()));
                 (
@@ -220,6 +270,7 @@ impl Backend {
 enum StorageRequest {
     Upload { path: String, data: Vec<u8> },
     Download { path: String },
+    List(Value),
     Delete(Value),
 }
 

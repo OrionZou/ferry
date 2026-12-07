@@ -499,3 +499,15 @@ h1 em {
   .hero-copy > *, .hero-shot { opacity: 1; }
   .reveal { opacity: 1; transform: none; }
 }
+
+/* 隐私政策、服务条款。 */
+.legal { width: var(--wrap); max-width: 820px; margin: 0 auto; padding: 120px 0 72px; line-height: 1.75; }
+.legal h1 { font-family: var(--serif); font-size: clamp(30px, 4vw, 42px); margin: 0 0 6px; color: var(--fog); }
+.legal h2 { font-size: 19px; margin: 40px 0 10px; color: var(--fog); }
+.legal p, .legal li { color: var(--mist); font-size: 15.5px; }
+.legal ul { padding-left: 1.3em; }
+.legal li { margin-bottom: 8px; }
+.legal strong { color: var(--fog); }
+.legal a { color: var(--teal); }
+.legal code { font-family: var(--mono); font-size: 0.92em; color: var(--fog); }
+.legal-date { color: var(--dim) !important; font-size: 13.5px !important; margin-bottom: 28px; }

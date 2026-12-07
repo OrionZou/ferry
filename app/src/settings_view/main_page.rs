@@ -34,6 +34,7 @@ use crate::editor::{
     EditorView, Event as EditorEvent, PropagateAndNoOpNavigationKeys, SingleLineEditorOptions,
     TextOptions,
 };
+use crate::terminal::shared_session::relay::relay_access;
 use crate::view_components::ToastFlavor;
 use crate::workspace::WorkspaceAction;
 
@@ -57,6 +58,10 @@ pub enum MainPageAction {
     ShowChangePasswordForm,
     SubmitPasswordChange,
     CancelPasswordChange,
+    /// Asks whether to delete the account, before deleting it.
+    ShowDeleteAccountConfirmation,
+    ConfirmDeleteAccount,
+    CancelDeleteAccount,
     #[cfg(not(target_family = "wasm"))]
     RefreshIapCredentials,
 }
@@ -137,6 +142,8 @@ pub struct MainSettingsPageView {
     new_password_editor: ViewHandle<EditorView>,
     confirm_password_editor: ViewHandle<EditorView>,
     password_form: AccountFormState,
+    /// Open while the user is asked to confirm deleting the account.
+    delete_account_form: AccountFormState,
 }
 
 impl Entity for MainSettingsPageView {
@@ -170,6 +177,19 @@ impl TypedActionView for MainSettingsPageView {
             MainPageAction::ShowChangePasswordForm => self.show_password_form(ctx),
             MainPageAction::SubmitPasswordChange => self.submit_password_change(ctx),
             MainPageAction::CancelPasswordChange => self.close_password_form(ctx),
+            MainPageAction::ShowDeleteAccountConfirmation => {
+                if !self.auth_state.is_anonymous_or_logged_out() {
+                    self.delete_account_form = AccountFormState::Editing;
+                    ctx.notify();
+                }
+            }
+            MainPageAction::ConfirmDeleteAccount => self.delete_account(ctx),
+            MainPageAction::CancelDeleteAccount => {
+                if !self.delete_account_form.is_submitting() {
+                    self.delete_account_form = AccountFormState::Closed;
+                    ctx.notify();
+                }
+            }
             #[cfg(not(target_family = "wasm"))]
             MainPageAction::RefreshIapCredentials => {
                 IapManager::handle(ctx).update(ctx, |manager, ctx| manager.start_refresh(ctx));
@@ -242,6 +262,7 @@ impl MainSettingsPageView {
         }
 
         widgets.push(Box::new(LogoutWidget::default()));
+        widgets.push(Box::new(DeleteAccountWidget::default()));
 
         let page = PageType::new_uncategorized(widgets, Some("Account"));
 
@@ -254,6 +275,7 @@ impl MainSettingsPageView {
             new_password_editor,
             confirm_password_editor,
             password_form: AccountFormState::Closed,
+            delete_account_form: AccountFormState::Closed,
         }
     }
 
@@ -416,6 +438,47 @@ impl MainSettingsPageView {
         ctx.notify();
     }
 
+    /// Deletes the account and everything it owns, then signs out.
+    fn delete_account(&mut self, ctx: &mut ViewContext<Self>) {
+        if !self.delete_account_form.is_open() || self.delete_account_form.is_submitting() {
+            return;
+        }
+        let Some(access) = relay_access(ctx) else {
+            self.delete_account_form = AccountFormState::Failed(
+                i18n::tr("Sign in again before deleting your account.").to_owned(),
+            );
+            ctx.notify();
+            return;
+        };
+        self.delete_account_form = AccountFormState::Submitting;
+        let user_id = access.identity.user_id.clone();
+        ctx.spawn(
+            async move { access.backend.delete_account(&user_id).await },
+            |me, result, ctx| {
+                match result {
+                    Ok(()) => {
+                        me.delete_account_form = AccountFormState::Closed;
+                        ctx.emit(MainSettingsPageEvent::ShowToast {
+                            message: i18n::tr("Your account was deleted.").to_owned(),
+                            flavor: ToastFlavor::Success,
+                        });
+                        // Not `maybe_log_out`: there is no account left to stay signed in to.
+                        ctx.dispatch_global_action("app:log_out", ());
+                    }
+                    Err(error) => {
+                        log::warn!("Could not delete the account: {error:#}");
+                        me.delete_account_form = AccountFormState::Failed(
+                            i18n::tr("Your account could not be deleted. Try again later.")
+                                .to_owned(),
+                        );
+                    }
+                }
+                ctx.notify();
+            },
+        );
+        ctx.notify();
+    }
+
     fn handle_auth_manager_event(&mut self, event: &AuthManagerEvent, ctx: &mut ViewContext<Self>) {
         match event {
             AuthManagerEvent::AccountUpdated(AccountChange::DisplayName) => {
@@ -455,6 +518,7 @@ impl MainSettingsPageView {
             self.clear_password_editors(ctx);
             self.password_form = AccountFormState::Closed;
             self.display_name_form = AccountFormState::Closed;
+            self.delete_account_form = AccountFormState::Closed;
         }
         ctx.notify();
     }
@@ -1304,6 +1368,114 @@ impl SettingsWidget for LogoutWidget {
         .finish()
     }
 }
+
+/// Deleting the account, after a confirmation that says what goes with it.
+#[derive(Default)]
+struct DeleteAccountWidget {
+    open_button: MouseStateHandle,
+    confirm_button: MouseStateHandle,
+    cancel_button: MouseStateHandle,
+}
+
+impl SettingsWidget for DeleteAccountWidget {
+    type View = MainSettingsPageView;
+
+    fn search_terms(&self) -> &str {
+        "delete account remove data privacy"
+    }
+
+    fn should_render(&self, app: &AppContext) -> bool {
+        !AuthStateProvider::as_ref(app)
+            .get()
+            .is_anonymous_or_logged_out()
+    }
+
+    fn render(
+        &self,
+        view: &Self::View,
+        appearance: &Appearance,
+        _app: &AppContext,
+    ) -> Box<dyn Element> {
+        if !view.delete_account_form.is_open() {
+            return Container::new(
+                Align::new(account_button(
+                    ButtonVariant::Text,
+                    "Delete account…",
+                    &self.open_button,
+                    MainPageAction::ShowDeleteAccountConfirmation,
+                    appearance,
+                ))
+                .left()
+                .finish(),
+            )
+            .with_margin_top(VERTICAL_MARGIN)
+            .finish();
+        }
+
+        let mut form = Flex::column()
+            .with_cross_axis_alignment(CrossAxisAlignment::Start)
+            .with_child(
+                Text::new_inline(
+                    i18n::tr("Delete your account?").to_owned(),
+                    appearance.ui_font_family(),
+                    14.,
+                )
+                .with_color(appearance.theme().active_ui_text_color().into())
+                .finish(),
+            )
+            .with_child(
+                Container::new(
+                    appearance
+                        .ui_builder()
+                        .paragraph(i18n::tr(DELETE_ACCOUNT_EXPLANATION).to_owned())
+                        .build()
+                        .finish(),
+                )
+                .with_margin_top(8.)
+                .finish(),
+            );
+        if let Some(error) = view.delete_account_form.error() {
+            form.add_child(account_form_error(error, appearance));
+        }
+
+        let is_submitting = view.delete_account_form.is_submitting();
+        let mut buttons = Flex::row().with_child(account_button(
+            ButtonVariant::Error,
+            if is_submitting {
+                "Deleting account…"
+            } else {
+                "Delete account"
+            },
+            &self.confirm_button,
+            MainPageAction::ConfirmDeleteAccount,
+            appearance,
+        ));
+        if !is_submitting {
+            buttons.add_child(
+                Container::new(account_button(
+                    ButtonVariant::Secondary,
+                    "Cancel",
+                    &self.cancel_button,
+                    MainPageAction::CancelDeleteAccount,
+                    appearance,
+                ))
+                .with_margin_left(8.)
+                .finish(),
+            );
+        }
+        form.add_child(
+            Container::new(buttons.finish())
+                .with_margin_top(12.)
+                .finish(),
+        );
+
+        Container::new(form.finish())
+            .with_margin_top(VERTICAL_MARGIN)
+            .finish()
+    }
+}
+
+const DELETE_ACCOUNT_EXPLANATION: &str = "This permanently deletes your Ferry account and everything stored with it: your list of devices, phone pairings, clipboard files and shared sessions. It can't be undone. Keys of paired phones stay in ~/.ssh/authorized_keys on your computers until you remove them.";
 
 impl SettingsPageMeta for MainSettingsPageView {
     fn section() -> SettingsSection {

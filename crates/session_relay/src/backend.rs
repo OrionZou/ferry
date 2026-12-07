@@ -274,6 +274,22 @@ impl Backend {
 
     /// Writes the signed-in account's record of this device (a row of the `devices` table),
     /// creating it the first time. `record` must carry the device's `id`.
+    /// Deletes the signed-in account and everything it owns. Its clipboard files are deleted
+    /// first: the database deletes the account's rows, but can't delete files in Storage, and
+    /// refuses while any are left.
+    pub async fn delete_account(&self, user_id: &str) -> anyhow::Result<()> {
+        self.remove_all_clipboard_objects(user_id)
+            .await
+            .context("could not delete the account's clipboard files")?;
+        self.request(
+            Method::Post,
+            "/rest/v1/rpc/delete_my_account",
+            Some(json!({})),
+        )
+        .await
+        .map(|_| ())
+    }
+
     pub async fn report_device(&self, record: Value) -> anyhow::Result<()> {
         self.request(
             Method::Upsert,

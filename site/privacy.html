@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN" class="lang-zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>隐私政策 · Ferry</title>
+<meta name="description" content="Ferry 的隐私政策：登录账号后保存哪些数据、用来做什么、怎样删除。" />
+<link rel="icon" href="img/ferry-icon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="style.css?v=11" />
+<script>
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem("ferry-lang"); } catch (e) {}
+    var lang = saved || ((navigator.language || "").toLowerCase().indexOf("zh") === 0 ? "zh" : "en");
+    document.documentElement.className = "lang-" + lang;
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  })();
+</script>
+</head>
+<body>
+
+<header class="nav">
+  <a class="brand" href="./">
+    <img src="img/ferry-icon.svg" alt="" width="32" height="32" />
+    <span>Ferry</span><span class="brand-zh">渡</span>
+  </a>
+  <nav>
+    <a href="./"><span lang="zh">首页</span><span lang="en">Home</span></a>
+    <a href="terms.html"><span lang="zh">服务条款</span><span lang="en">Terms</span></a>
+    <a href="https://github.com/OrionZou/ferry" target="_blank" rel="noopener">GitHub</a>
+    <button class="lang-toggle" type="button" aria-label="切换语言 / Switch language">
+      <span lang="zh">EN</span><span lang="en">中文</span>
+    </button>
+  </nav>
+</header>
+
+<main class="legal">
+
+<!-- ======================= 中文 ======================= -->
+<article lang="zh">
+  <h1>隐私政策</h1>
+  <p class="legal-date">生效日期：2026 年 12 月 7 日</p>
+
+  <p>Ferry（渡）是一个开源的跨平台终端，由 GitHub 上的 <a href="https://github.com/OrionZou/ferry">OrionZou/ferry</a> 项目维护（下称“我们”）。Ferry 基于 Warp 的开源代码修改，但不是 Warp 的产品，与 Warp（Denver Technologies, Inc.）没有关系。本政策说明 Ferry 在什么情况下收集哪些数据、怎样使用、存放在哪里，以及你怎样删除它们。</p>
+
+  <h2>不登录时</h2>
+  <p>不登录账号也可以使用 Ferry 的终端、远程主机和 ferry-remote。这时 Ferry 不会把你的终端内容、命令、文件或主机信息发送给我们。ferry-remote 通过你自己的 SSH 连接运行在你自己的主机上，数据只在你的电脑和你的主机之间传输。</p>
+  <p>Ferry 会定期访问 GitHub 检查有没有新版本，并从 GitHub 下载更新。GitHub 会因此看到你的 IP 地址，适用 <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub 的隐私声明</a>。Ferry 不收集使用统计，也不上传崩溃报告。</p>
+
+  <h2>登录后保存的数据</h2>
+  <p>账号用于在你自己的几台设备之间同步、共享会话和手机配对。登录后，下列数据保存在我们的后端（见“数据存放在哪里”）：</p>
+  <ul>
+    <li><strong>账号信息</strong>：邮箱地址，以及你设置的显示名称。用邮箱和密码注册时，密码由认证服务以哈希形式保存，我们看不到原文。用 Google 或 GitHub 登录时，我们会收到该账号的邮箱、名字和头像地址。</li>
+    <li><strong>设备列表</strong>：登录了 Ferry 的每台电脑会上报一条记录，包括设备编号（安装时随机生成）、主机名、操作系统、本机用户名、SSH 端口及是否在监听、IP 地址（局域网地址和 VPN 地址，例如 Tailscale）、Ferry 版本和最后在线时间。这样你在一台电脑上就能看到并连接账号下的其他电脑。</li>
+    <li><strong>设备之间的连通情况</strong>：你的设备之间能否互相连通、最后一次连通的时间，以及从哪台设备连到哪台设备、连接了几次。这些用于在“设备”面板里画出设备关系图。</li>
+    <li><strong>手机配对</strong>：Ferry for iPhone 请求配对时，保存手机的 SSH 公钥、4 位确认码、请求状态，以及电脑同意后回传的用户名和 SSH 主机密钥指纹。请求在 10 分钟后过期。</li>
+    <li><strong>剪贴板同步</strong>：你粘贴到远程会话里的文件（例如截图），每个最大 20 MB、合计最多 50 MB，连同文件名、大小、校验和与最后使用时间。文件存放在私有的存储空间里，只有你的账号能读取；空间不够时，最久没用过的文件会被自动删除。</li>
+    <li><strong>共享会话</strong>：你共享的会话的记录（创建和结束时间、链接权限）以及被邀请的成员和他们的权限。共享时终端内容经由实时通道实时转发给观看者，<strong>不会保存</strong>在服务器上。</li>
+  </ul>
+  <p>没有共享的会话，其终端内容不会发送给我们。</p>
+
+  <h2>数据的用途</h2>
+  <p>上述数据只用于提供你使用的功能：登录、设备列表与连接、手机配对、剪贴板同步和会话共享。我们不出售数据，不用于广告，也不与第三方共享，下面列出的服务商除外。</p>
+
+  <h2>Google 用户数据</h2>
+  <p>用 Google 登录时，Ferry 只请求 <code>openid</code>、<code>email</code> 和 <code>profile</code> 权限，只读取你的邮箱、名字和头像地址，仅用于创建和识别你的 Ferry 账号。Ferry 不访问你的 Gmail、云端硬盘、通讯录或其他 Google 数据。Ferry 使用和传输从 Google API 获得的信息时，遵守 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API 服务用户数据政策</a>，包括其中的“有限使用”要求。</p>
+
+  <h2>数据存放在哪里</h2>
+  <ul>
+    <li><strong>Supabase</strong>：账号、数据库、文件存储和实时通道都托管在 <a href="https://supabase.com/privacy">Supabase</a> 上，服务器位于新加坡（AWS ap-southeast-1）。</li>
+    <li><strong>Google、GitHub</strong>：只在你选择用它们登录时参与认证。</li>
+    <li><strong>GitHub</strong>：托管 Ferry 的代码、安装包和本网站。</li>
+  </ul>
+  <p>数据在传输中使用 TLS 加密。数据库按账号隔离：每个账号只能读写自己的数据，共享会话的成员只能看到所加入的会话。</p>
+
+  <h2>保存多久，怎样删除</h2>
+  <p>数据在你的账号存在期间一直保存。你可以随时删除：</p>
+  <ul>
+    <li><strong>删除账号</strong>：在 Ferry 的 设置 → 账号 里点“删除账号”。你的账号和上面列出的全部数据（包括剪贴板文件）会被立即、永久删除，无法恢复。</li>
+    <li><strong>单独删除</strong>：手机可以随时解除配对；共享会话可以随时结束或移除成员；退出登录后，这台电脑不再上报设备信息。</li>
+  </ul>
+  <p>Ferry 写入你电脑上的内容（例如手机配对时加入 <code>~/.ssh/authorized_keys</code> 的公钥，以及本地设置和会话记录）保存在你自己的电脑上，删除账号不会移除它们，你可以自行删除。</p>
+  <p>如果你无法登录 Ferry 来删除账号，请在 <a href="https://github.com/OrionZou/ferry/issues">GitHub Issues</a> 提一个问题说明情况。Issues 是公开的，请不要在里面写邮箱等个人信息，我们会在 Issue 里告诉你怎样核实身份。</p>
+
+  <h2>儿童</h2>
+  <p>Ferry 面向开发者，不面向 13 岁以下的儿童，我们也不会有意收集他们的数据。</p>
+
+  <h2>政策变更</h2>
+  <p>本政策变更时，我们会更新本页面和上面的生效日期。重大变更会在 Ferry 的版本说明里提示。</p>
+
+  <h2>联系我们</h2>
+  <p>关于隐私的问题，请在 <a href="https://github.com/OrionZou/ferry/issues">GitHub Issues</a> 提出。</p>
+</article>
+
+<!-- ======================= English ======================= -->
+<article lang="en">
+  <h1>Privacy Policy</h1>
+  <p class="legal-date">Effective December 7, 2026</p>
+
+  <p>Ferry is an open-source, cross-platform terminal maintained by the <a href="https://github.com/OrionZou/ferry">OrionZou/ferry</a> project on GitHub ("we"). Ferry is built from Warp's open-source code, but it is not a Warp product and is not affiliated with Warp (Denver Technologies, Inc.). This policy explains what data Ferry collects and when, how it is used, where it is kept, and how you can delete it.</p>
+
+  <h2>Without an account</h2>
+  <p>Ferry's terminal, remote hosts and ferry-remote work without signing in. Then Ferry sends us none of your terminal contents, commands, files or host details. ferry-remote runs on your own hosts over your own SSH connections; its data only travels between your computer and your hosts.</p>
+  <p>Ferry regularly asks GitHub whether a new version is available and downloads updates from GitHub, which therefore sees your IP address; <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a> applies. Ferry does not collect usage statistics or upload crash reports.</p>
+
+  <h2>What is stored when you sign in</h2>
+  <p>An account lets you use your devices together, share sessions and pair a phone. When you sign in, the following is stored on our backend (see "Where the data is kept"):</p>
+  <ul>
+    <li><strong>Account</strong>: your email address and the display name you set. With an email and password, the password is kept hashed by the authentication service; we never see it. With Google or GitHub sign-in, we receive that account's email address, name and avatar URL.</li>
+    <li><strong>Devices</strong>: each computer signed in to Ferry reports a record with its device id (generated at random when Ferry is installed), host name, operating system, local user name, SSH port and whether it is listening, IP addresses (local network and VPN addresses, e.g. Tailscale), Ferry version and when it was last seen. This lets you see and connect to your other computers from any of them.</li>
+    <li><strong>Connections between devices</strong>: whether your devices can reach each other and when they last did, and which device connected to which and how often. This draws the device graph in the Devices panel.</li>
+    <li><strong>Phone pairing</strong>: when Ferry for iPhone asks to pair, the phone's SSH public key, the 4-digit confirmation code, the request's status, and, once the computer allows it, the user name and SSH host key fingerprints it sends back. Requests expire after 10 minutes.</li>
+    <li><strong>Clipboard sync</strong>: files you paste into remote sessions (such as screenshots), up to 20 MB each and 50 MB in total, with their names, sizes, checksums and when they were last used. The files are kept in private storage that only your account can read; when space runs out, the least recently used files are deleted automatically.</li>
+    <li><strong>Shared sessions</strong>: records of the sessions you share (when they started and ended, what the link allows) and the members you invite with their roles. While a session is shared, its terminal output is relayed live to viewers over a realtime channel and is <strong>not stored</strong> on the server.</li>
+  </ul>
+  <p>The contents of sessions you don't share are never sent to us.</p>
+
+  <h2>How the data is used</h2>
+  <p>The data is used only to provide the features you use: signing in, listing and connecting to your devices, phone pairing, clipboard sync and session sharing. We don't sell it, don't use it for advertising, and don't share it with anyone other than the service providers listed below.</p>
+
+  <h2>Google user data</h2>
+  <p>When you sign in with Google, Ferry asks only for the <code>openid</code>, <code>email</code> and <code>profile</code> scopes and reads only your email address, name and avatar URL, solely to create and identify your Ferry account. Ferry does not access your Gmail, Drive, contacts or any other Google data. Ferry's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+
+  <h2>Where the data is kept</h2>
+  <ul>
+    <li><strong>Supabase</strong>: accounts, the database, file storage and realtime channels are hosted by <a href="https://supabase.com/privacy">Supabase</a>, on servers in Singapore (AWS ap-southeast-1).</li>
+    <li><strong>Google, GitHub</strong>: take part in authentication only if you choose to sign in with them.</li>
+    <li><strong>GitHub</strong>: hosts Ferry's code, installers and this website.</li>
+  </ul>
+  <p>Data is encrypted in transit with TLS. The database keeps accounts apart: each account can read and change only its own data, and members of a shared session see only the sessions they joined.</p>
+
+  <h2>Retention and deletion</h2>
+  <p>The data is kept for as long as your account exists. You can delete it at any time:</p>
+  <ul>
+    <li><strong>Delete your account</strong>: in Ferry, go to Settings → Account and click "Delete account". Your account and all of the data listed above, clipboard files included, are deleted immediately and permanently. This can't be undone.</li>
+    <li><strong>Delete parts of it</strong>: a phone can be unpaired at any time, a shared session can be ended or its members removed at any time, and a computer that signs out stops reporting its device record.</li>
+  </ul>
+  <p>What Ferry writes on your computers (such as the public key added to <code>~/.ssh/authorized_keys</code> when a phone pairs, and local settings and session history) stays on your computers; deleting your account doesn't remove it, and you can delete it yourself.</p>
+  <p>If you can't sign in to Ferry to delete your account, open an issue on <a href="https://github.com/OrionZou/ferry/issues">GitHub Issues</a> describing the situation. Issues are public: don't put your email address or other personal information in it; we'll explain there how to confirm the account is yours.</p>
+
+  <h2>Children</h2>
+  <p>Ferry is a tool for developers and is not directed at children under 13; we don't knowingly collect their data.</p>
+
+  <h2>Changes</h2>
+  <p>When this policy changes, we update this page and the effective date above. Significant changes are also mentioned in Ferry's release notes.</p>
+
+  <h2>Contact</h2>
+  <p>For questions about privacy, open an issue on <a href="https://github.com/OrionZou/ferry/issues">GitHub Issues</a>.</p>
+</article>
+
+</main>
+
+<footer class="foot">
+  <p class="mono">
+    <a href="./">Ferry</a> ·
+    <a href="privacy.html"><span lang="zh">隐私政策</span><span lang="en">Privacy</span></a> ·
+    <a href="terms.html"><span lang="zh">服务条款</span><span lang="en">Terms</span></a> ·
+    <a href="https://github.com/OrionZou/ferry" target="_blank" rel="noopener">GitHub</a>
+  </p>
+</footer>
+
+<script src="legal.js?v=1"></script>
+</body>
+</html>

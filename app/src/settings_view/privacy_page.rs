@@ -36,7 +36,6 @@ use super::settings_page::{
 };
 use super::{flags, SettingsAction, SettingsSection, ToggleSettingActionPair};
 use crate::appearance::Appearance;
-use crate::auth::auth_manager::AuthManager;
 use crate::channel::ChannelState;
 use crate::modal::{Modal, ModalEvent, ModalViewState};
 use crate::server::telemetry::TelemetryEvent;
@@ -52,6 +51,7 @@ use crate::ui_components::buttons::icon_button;
 use crate::ui_components::icons::Icon;
 use crate::util::links::PRIVACY_POLICY_URL;
 use crate::view_components::{Dropdown, DropdownItem};
+use crate::workspace::WorkspaceAction;
 use crate::workspaces::user_workspaces::UserWorkspaces;
 use crate::workspaces::workspace::{CustomerType, UgcCollectionEnablementSetting};
 use crate::{report_if_error, send_telemetry_from_ctx};
@@ -82,23 +82,12 @@ const TELEMETRY_DOCS_URL: &str =
 
 const DATA_MANAGEMENT_TITLE: &str = "Manage your data";
 const DATA_MANAGEMENT_DESCRIPTION: &str =
-    "At any time, you may choose to delete your Warp account permanently. \
-    You will no longer be able to use Warp.";
-const DATA_MANAGEMENT_LINK_TEXT: &str = "Visit the data management page";
+    "At any time, you may delete your Ferry account and everything stored with it, \
+    under Account.";
+const DATA_MANAGEMENT_LINK_TEXT: &str = "Go to Account";
 
 const PRIVACY_POLICY_TITLE: &str = "Privacy policy";
-const PRIVACY_POLICY_LINK_TEXT: &str = "Read Warp's privacy policy";
-
-pub fn data_management_url(custom_token: Option<&str>) -> String {
-    match custom_token {
-        Some(token) => format!(
-            "{}/data_management?customToken={}",
-            ChannelState::server_root_url(),
-            token
-        ),
-        None => format!("{}/data_management", ChannelState::server_root_url(),),
-    }
-}
+const PRIVACY_POLICY_LINK_TEXT: &str = "Read Ferry's privacy policy";
 
 pub struct PrivacyPageView {
     page: PageType<Self>,
@@ -480,7 +469,7 @@ pub enum PrivacyPageAction {
     ToggleCrashReporting,
     LaunchNetworkLogging,
     RemoveCustomRegex(usize),
-    OpenDataManagementWebpage,
+    ShowAccountPage,
     AddAllRecommendedRegexes,
     ShowAddRegexModal,
     AddRecommendedRegex(usize),
@@ -562,11 +551,10 @@ impl TypedActionView for PrivacyPageView {
             PrivacyPageAction::RemoveCustomRegex(idx) => {
                 self.queue_regex_removal(*idx, ctx);
             }
-            PrivacyPageAction::OpenDataManagementWebpage => {
-                AuthManager::handle(ctx).update(ctx, |auth_manager, ctx| {
-                    auth_manager
-                        .open_url_maybe_with_anonymous_token(ctx, Box::new(data_management_url));
-                });
+            PrivacyPageAction::ShowAccountPage => {
+                ctx.dispatch_typed_action(&WorkspaceAction::ShowSettingsPage(
+                    SettingsSection::Account,
+                ));
             }
             PrivacyPageAction::AddAllRecommendedRegexes => {
                 // First process any pending removals
@@ -1771,9 +1759,7 @@ impl SettingsWidget for DataManagementWidget {
                             i18n::tr(DATA_MANAGEMENT_LINK_TEXT).into(),
                             None,
                             Some(Box::new(|ctx| {
-                                ctx.dispatch_typed_action(
-                                    PrivacyPageAction::OpenDataManagementWebpage,
-                                );
+                                ctx.dispatch_typed_action(PrivacyPageAction::ShowAccountPage);
                             })),
                             self.link_mouse_state.clone(),
                         )
