@@ -4820,6 +4820,16 @@ impl TerminalView {
                 self.adopt_integrated_shell(attaching_block.clone(), ctx)
             }
             ModelEvent::RemoteLinkState { is_up, session } => {
+                // Recorded so that a link bar that looks wrong can be checked against what
+                // ferry-remote reported.
+                if self.remote_link_state != *is_up {
+                    log::info!(
+                        "ferry-remote link of session {:?}: {:?} -> {:?}",
+                        session.as_ref().or(self.remote_session_name.as_ref()),
+                        self.remote_link_state,
+                        is_up
+                    );
+                }
                 if *is_up == Some(true) {
                     // PowerShell is only taken over as its integration set it up: it cannot be
                     // set up by typing into it.
