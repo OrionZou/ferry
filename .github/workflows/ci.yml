@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Cargo.lock is up to date
         run: cargo metadata --locked --format-version=1 > /dev/null || (echo "::error::Cargo.lock is out of date with Cargo.toml. Run 'cargo check' to update it." && exit 1)
       - name: Formatting
@@ -58,7 +58,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Linux libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update -y && sudo apt-get install -y libfreetype-dev libfontconfig1-dev
@@ -78,7 +78,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Free disk space
         # The app's dependency tree needs more room than the runner leaves free.
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
