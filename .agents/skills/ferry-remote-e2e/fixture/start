@@ -23,15 +23,15 @@ UDP_LAST=$((UDP_BASE + 9))
 FIXTURE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 [[ -f "$DIR/id_test" ]] || ssh-keygen -q -t ed25519 -N '' -C ferry-test -f "$DIR/id_test"
-BUILD="$(mktemp -d)"
-cp "$FIXTURE/Dockerfile" "$DIR/id_test.pub" "$BUILD/"
-docker build -q -t ferry-test-host "$BUILD" > /dev/null
-rm -rf "$BUILD"
+# Concurrent builds of the same image are fine: identical layers come from the cache.
+docker build -q -t ferry-test-host -f "$FIXTURE/Dockerfile" "$FIXTURE" > /dev/null
 
 docker rm -f "$NAME" > /dev/null 2>&1 || true
 # NET_ADMIN lets tests shape the network inside (tc netem, iptables).
 docker run -d --name "$NAME" --cap-add NET_ADMIN -p "127.0.0.1:$PORT:22" \
   -p "127.0.0.1:$UDP_BASE-$UDP_LAST:$UDP_BASE-$UDP_LAST/udp" ferry-test-host > /dev/null
+docker cp "$DIR/id_test.pub" "$NAME:/home/tester/.ssh/authorized_keys"
+docker exec "$NAME" sh -c 'chown tester:tester /home/tester/.ssh/authorized_keys && chmod 600 /home/tester/.ssh/authorized_keys'
 docker exec "$NAME" su - tester -c "mkdir -p ~/.ferry-remote && printf 'udp_ports = \"%s-%s\"\\n' $UDP_BASE $UDP_LAST > ~/.ferry-remote/config.toml"
 
 # ssh expands ~ in IdentityFile from the passwd entry, not $HOME: use absolute paths.

@@ -6,7 +6,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     && rm -rf /var/lib/apt/lists/*
 RUN useradd -m -s /bin/bash tester && echo 'tester:ferry-test-pw' | chpasswd \
     && usermod -aG sudo tester && mkdir -p /run/sshd /home/tester/.ssh \
-    && touch /home/tester/.hushlogin
-COPY id_test.pub /home/tester/.ssh/authorized_keys
-RUN chown -R tester:tester /home/tester/.ssh && chmod 600 /home/tester/.ssh/authorized_keys
+    && touch /home/tester/.hushlogin && chown -R tester:tester /home/tester/.ssh
+# The public key is copied in by `start` when the container starts, so fixtures with different
+# keys can share the image.
 CMD ["/usr/sbin/sshd", "-D", "-e"]
