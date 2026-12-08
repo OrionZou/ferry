@@ -2182,5 +2182,10 @@
   "Deleting account…": "正在删除账号…",
   "Sign in again before deleting your account.": "请重新登录后再删除账号。",
   "Your account was deleted.": "你的账号已删除。",
-  "Your account could not be deleted. Try again later.": "账号删除失败，请稍后再试。"
+  "Your account could not be deleted. Try again later.": "账号删除失败，请稍后再试。",
+  "The host is not online.": "主机不在线。",
+  "ferry-remote exited with code {code}": "ferry-remote 退出，退出码 {code}",
+  "Could not end session {session}: {error}": "无法结束会话 {session}：{error}",
+  "ending…": "正在结束…",
+  "End {session}?": "结束 {session}？"
 }

@@ -12,7 +12,7 @@ use remote_hosts::probe::ProbeFailure;
 use warp_core::ui::theme::color::internal_colors;
 use warp_core::ui::Icon as WarpIcon;
 use warpui::elements::{
-    ClippedScrollStateHandle, ClippedScrollable, ConstrainedBox, Container, CornerRadius,
+    Align, ClippedScrollStateHandle, ClippedScrollable, ConstrainedBox, Container, CornerRadius,
     CrossAxisAlignment, Empty, Fill as ElementFill, Flex, Hoverable, MainAxisSize,
     MouseStateHandle, Padding, ParentElement, Radius, ScrollbarWidth, Shrinkable, Text,
 };
@@ -52,6 +52,12 @@ struct HostMouseStates {
 #[derive(Default)]
 struct SessionMouseStates {
     row: MouseStateHandle,
+    /// The part of the row that attaches to the session.
+    attach: MouseStateHandle,
+    /// The × that asks to end the session.
+    end: MouseStateHandle,
+    cancel_end: MouseStateHandle,
+    confirm_end: MouseStateHandle,
 }
 
 /// How many sessions the list shows before it scrolls.
@@ -59,6 +65,10 @@ const MAX_VISIBLE_SESSIONS: usize = 10;
 /// The height of a session row and the space between rows.
 const SESSION_ROW_HEIGHT: f32 = 22.;
 const SESSION_ROW_SPACING: f32 = 2.;
+/// The size of the × that ends a session, and the width kept for it on every row so that the
+/// rows line up whether they have one or not.
+const END_ICON_SIZE: f32 = 10.;
+const END_BUTTON_WIDTH: f32 = 18.;
 
 /// What a session row says about the session.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -66,6 +76,89 @@ enum SessionState {
     Running,
     RunningProgram,
     Exited,
+    /// Asked to end and not gone from the list yet.
+    Ending,
+}
+
+/// A session of a host, as the panel refers to it.
+type SessionId = (HostKey, String);
+
+/// Ending sessions from their ×: the one waiting for its ending to be confirmed, those asked
+/// to end that the list still shows running, and why ending one failed.
+#[derive(Default)]
+struct EndSessions {
+    confirming: Option<SessionId>,
+    ending: HashSet<SessionId>,
+    error: Option<(HostKey, String)>,
+}
+
+impl EndSessions {
+    /// The × of `id` was clicked: asks to confirm, in place of any other session waiting.
+    fn request(&mut self, id: SessionId) {
+        self.confirming = Some(id);
+        self.error = None;
+    }
+
+    fn cancel(&mut self) {
+        self.confirming = None;
+    }
+
+    /// Confirms the session waiting for it, which is then being ended, and returns it.
+    fn confirm(&mut self) -> Option<SessionId> {
+        let id = self.confirming.take()?;
+        self.ending.insert(id.clone());
+        self.error = None;
+        Some(id)
+    }
+
+    /// Ending `id` failed because of `error`: it shows as running again, with the error.
+    fn failed(&mut self, id: SessionId, error: &str) {
+        self.ending.remove(&id);
+        let (key, session) = id;
+        let message = i18n::tr!(
+            "Could not end session {session}: {error}",
+            session = session,
+            error = error
+        );
+        self.error = Some((key, message));
+    }
+
+    fn is_confirming(&self, id: &SessionId) -> bool {
+        self.confirming.as_ref() == Some(id)
+    }
+
+    fn is_ending(&self, id: &SessionId) -> bool {
+        self.ending.contains(id)
+    }
+
+    /// Why ending a session of the host `key` failed, if it did.
+    fn error_for(&self, key: &HostKey) -> Option<&str> {
+        self.error
+            .as_ref()
+            .filter(|(error_key, _)| error_key == key)
+            .map(|(_, error)| error.as_str())
+    }
+
+    /// Forgets the sessions that `is_running` says no longer run.
+    fn retain_running(&mut self, is_running: impl Fn(&SessionId) -> bool) {
+        self.ending.retain(|id| is_running(id));
+        if self.confirming.as_ref().is_some_and(|id| !is_running(id)) {
+            self.confirming = None;
+        }
+    }
+}
+
+/// Whether the host with `status` may still run the session `name`: while the host is checked
+/// again its last list still stands, and an offline host shows no sessions.
+fn may_run_session(status: Option<&HostStatus>, name: &str) -> bool {
+    match status {
+        Some(HostStatus::Online { listing, .. }) => listing
+            .sessions
+            .iter()
+            .any(|session| session.name == name && !session.exited),
+        Some(HostStatus::Checking) => true,
+        Some(HostStatus::Offline(_)) | None => false,
+    }
 }
 
 pub struct RemoteHostsPanel {
@@ -80,6 +173,7 @@ pub struct RemoteHostsPanel {
     refresh_button: MouseStateHandle,
     edit_button: MouseStateHandle,
     host_mouse_states: HashMap<HostKey, HostMouseStates>,
+    end_sessions: EndSessions,
 }
 
 #[derive(Clone, Debug)]
@@ -96,6 +190,14 @@ pub enum RemoteHostsPanelAction {
     SshLogin(HostKey),
     /// Folds or unfolds a host's session list.
     ToggleSessions(HostKey),
+    /// Asks to confirm ending a running session (its ×).
+    RequestEndSession {
+        key: HostKey,
+        session: String,
+    },
+    CancelEndSession,
+    /// Ends the session waiting for confirmation.
+    ConfirmEndSession,
 }
 
 pub enum RemoteHostsPanelEvent {
@@ -177,6 +279,7 @@ impl RemoteHostsPanel {
             refresh_button: Default::default(),
             edit_button: Default::default(),
             host_mouse_states: HashMap::new(),
+            end_sessions: EndSessions::default(),
         };
         panel.sync_mouse_states(ctx);
         panel
@@ -210,6 +313,35 @@ impl RemoteHostsPanel {
                 self.expanded = None;
             }
         }
+        // A session stops being one to end once the list no longer shows it running.
+        self.end_sessions
+            .retain_running(|(key, name)| may_run_session(model.status(key), name));
+    }
+
+    /// Ends the session `id`, whose ending was just confirmed.
+    fn end_session(&mut self, id: SessionId, ctx: &mut ViewContext<Self>) {
+        let view = ctx.handle();
+        let (key, session) = id.clone();
+        self.model.update(ctx, |model, ctx| {
+            model.end_session(
+                &key,
+                &session,
+                move |result, ctx| {
+                    let Err(error) = result else {
+                        return;
+                    };
+                    let Some(view) = view.upgrade(ctx) else {
+                        return;
+                    };
+                    view.update(ctx, |me, ctx| {
+                        me.end_sessions.failed(id, &error);
+                        ctx.notify();
+                    });
+                },
+                ctx,
+            )
+        });
+        ctx.notify();
     }
 
     fn connect_with_typed_name(&mut self, ctx: &mut ViewContext<Self>) {
@@ -532,6 +664,13 @@ impl RemoteHostsPanel {
                         ));
                     }
                 }
+                if let Some(error) = self.end_sessions.error_for(&entry.key) {
+                    column.add_child(small_text(
+                        error,
+                        appearance.theme().ui_error_color(),
+                        appearance,
+                    ));
+                }
             }
             Some(HostStatus::Offline(reason)) => {
                 column.add_child(small_text(
@@ -577,8 +716,11 @@ impl RemoteHostsPanel {
             let Some(mouse_states) = states.sessions.get(&session.name) else {
                 continue;
             };
+            let id = (entry.key.clone(), session.name.clone());
             let state = if session.exited {
                 SessionState::Exited
+            } else if self.end_sessions.is_ending(&id) {
+                SessionState::Ending
             } else if session.busy {
                 SessionState::RunningProgram
             } else {
@@ -589,6 +731,7 @@ impl RemoteHostsPanel {
                     &entry.key,
                     &session.name,
                     state,
+                    self.end_sessions.is_confirming(&id),
                     mouse_states,
                     appearance,
                 ))
@@ -725,6 +868,7 @@ impl TypedActionView for RemoteHostsPanel {
             }
             RemoteHostsPanelAction::Connect => self.connect_with_typed_name(ctx),
             RemoteHostsPanelAction::AttachSession { key, session } => {
+                self.end_sessions.cancel();
                 self.connect(key, session, ctx);
             }
             RemoteHostsPanelAction::SshLogin(key) => self.ssh_login(key, ctx),
@@ -734,71 +878,246 @@ impl TypedActionView for RemoteHostsPanel {
                 }
                 ctx.notify();
             }
+            RemoteHostsPanelAction::RequestEndSession { key, session } => {
+                self.end_sessions.request((key.clone(), session.clone()));
+                ctx.notify();
+            }
+            RemoteHostsPanelAction::CancelEndSession => {
+                self.end_sessions.cancel();
+                ctx.notify();
+            }
+            RemoteHostsPanelAction::ConfirmEndSession => {
+                if let Some(id) = self.end_sessions.confirm() {
+                    self.end_session(id, ctx);
+                }
+            }
         }
     }
 }
 
+/// A session row: its name, its state lined up on the right, and for a running session a ×
+/// (shown on hover) that asks to end it. While that is being confirmed, the row asks instead.
 fn render_session_row(
     key: &HostKey,
     name: &str,
     state: SessionState,
+    is_confirming_end: bool,
     mouse_states: &SessionMouseStates,
     appearance: &Appearance,
 ) -> Box<dyn Element> {
     let theme = appearance.theme();
-    let main_text: ColorU = theme.main_text_color(theme.background()).into();
     let sub_text = sub_text_color(appearance);
+    if is_confirming_end {
+        return render_end_confirmation(name, mouse_states, appearance);
+    }
+    let main_text: ColorU = theme.main_text_color(theme.background()).into();
     let font = appearance.ui_font_family();
     let label = name.to_owned();
     let (state_text, state_color) = match state {
         SessionState::Running => (i18n::tr("running"), theme.ui_green_color()),
         SessionState::RunningProgram => (i18n::tr("running a program"), theme.ui_green_color()),
         SessionState::Exited => (i18n::tr("exited"), sub_text),
+        SessionState::Ending => (i18n::tr("ending…"), sub_text),
     };
-    let name_color = if state == SessionState::Exited {
-        sub_text
-    } else {
-        main_text
+    let name_color = match state {
+        SessionState::Exited | SessionState::Ending => sub_text,
+        SessionState::Running | SessionState::RunningProgram => main_text,
+    };
+    let can_end = match state {
+        SessionState::Running | SessionState::RunningProgram => true,
+        SessionState::Exited | SessionState::Ending => false,
     };
     // Clicking an exited session starts it again, with its earlier output.
     let attach = RemoteHostsPanelAction::AttachSession {
         key: key.clone(),
         session: name.to_owned(),
     };
-    Hoverable::new(mouse_states.row.clone(), move |hover| {
-        let row = Flex::row()
-            .with_cross_axis_alignment(CrossAxisAlignment::Center)
-            .with_spacing(6.)
-            .with_child(
-                ConstrainedBox::new(WarpIcon::Terminal.to_warpui_icon(sub_text.into()).finish())
+    let request_end = RemoteHostsPanelAction::RequestEndSession {
+        key: key.clone(),
+        session: name.to_owned(),
+    };
+    let attach_state = mouse_states.attach.clone();
+    let end_state = mouse_states.end.clone();
+    let error_color = theme.ui_error_color();
+    Hoverable::new(mouse_states.row.clone(), move |row_hover| {
+        // The name takes what room is left, so the states and the × line up on the right.
+        let attach_area = Hoverable::new(attach_state.clone(), |_| {
+            Flex::row()
+                .with_main_axis_size(MainAxisSize::Max)
+                .with_cross_axis_alignment(CrossAxisAlignment::Center)
+                .with_spacing(6.)
+                .with_child(
+                    ConstrainedBox::new(
+                        WarpIcon::Terminal.to_warpui_icon(sub_text.into()).finish(),
+                    )
                     .with_width(12.)
                     .with_height(12.)
                     .finish(),
-            )
-            .with_child(
-                Shrinkable::new(
-                    1.,
-                    Text::new_inline(label.clone(), font, 12.)
-                        .with_clip(ClipConfig::ellipsis())
-                        .with_color(name_color)
+                )
+                .with_child(
+                    Shrinkable::new(
+                        1.,
+                        Align::new(
+                            Text::new_inline(label.clone(), font, 12.)
+                                .with_clip(ClipConfig::ellipsis())
+                                .with_color(name_color)
+                                .finish(),
+                        )
+                        .left()
+                        .finish(),
+                    )
+                    .finish(),
+                )
+                .with_child(
+                    Text::new_inline(state_text.to_owned(), font, 10.)
+                        .with_color(state_color)
                         .finish(),
                 )
-                .finish(),
-            )
+                .finish()
+        })
+        .on_click({
+            let attach = attach.clone();
+            move |ctx, _, _| ctx.dispatch_typed_action(attach.clone())
+        })
+        .with_cursor(Cursor::PointingHand)
+        .finish();
+
+        // The × only shows on the hovered row, away from where clicking attaches.
+        let end_button = if can_end && row_hover.is_hovered() {
+            let request_end = request_end.clone();
+            Hoverable::new(end_state.clone(), move |hover| {
+                let color = if hover.is_hovered() {
+                    error_color
+                } else {
+                    sub_text
+                };
+                let mut container = Container::new(
+                    ConstrainedBox::new(WarpIcon::X.to_warpui_icon(color.into()).finish())
+                        .with_width(END_ICON_SIZE)
+                        .with_height(END_ICON_SIZE)
+                        .finish(),
+                )
+                .with_uniform_padding((END_BUTTON_WIDTH - END_ICON_SIZE) / 2.)
+                .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)));
+                if hover.is_hovered() {
+                    container = container.with_background(internal_colors::fg_overlay_3(theme));
+                }
+                container.finish()
+            })
+            .on_click(move |ctx, _, _| ctx.dispatch_typed_action(request_end.clone()))
+            .with_cursor(Cursor::PointingHand)
+            .finish()
+        } else {
+            Empty::new().finish()
+        };
+
+        let row = Flex::row()
+            .with_main_axis_size(MainAxisSize::Max)
+            .with_cross_axis_alignment(CrossAxisAlignment::Center)
+            .with_spacing(4.)
+            .with_child(Shrinkable::new(1., attach_area).finish())
             .with_child(
-                Text::new_inline(state_text.to_owned(), font, 10.)
-                    .with_color(state_color)
+                ConstrainedBox::new(Align::new(end_button).finish())
+                    .with_width(END_BUTTON_WIDTH)
+                    .with_height(END_BUTTON_WIDTH)
                     .finish(),
             );
         let mut container = Container::new(row.finish())
-            .with_padding(Padding::uniform(3.).with_left(4.))
+            .with_padding(Padding::uniform(2.).with_left(4.))
             .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)));
-        if hover.is_hovered() {
+        if row_hover.is_hovered() {
             container = container.with_background(internal_colors::fg_overlay_2(theme));
         }
         container.finish()
     })
-    .on_click(move |ctx, _, _| ctx.dispatch_typed_action(attach.clone()))
+    .finish()
+}
+
+/// The row of a session whose × was clicked: asks whether to end it, with the buttons where
+/// the state and the × were.
+fn render_end_confirmation(
+    name: &str,
+    mouse_states: &SessionMouseStates,
+    appearance: &Appearance,
+) -> Box<dyn Element> {
+    let theme = appearance.theme();
+    let font = appearance.ui_font_family();
+    let main_text: ColorU = theme.main_text_color(theme.background()).into();
+    let question = i18n::tr!("End {session}?", session = name);
+    let cancel = text_button(
+        i18n::tr("Cancel"),
+        main_text,
+        None,
+        mouse_states.cancel_end.clone(),
+        RemoteHostsPanelAction::CancelEndSession,
+        appearance,
+    );
+    let confirm = text_button(
+        i18n::tr("End"),
+        ColorU::white(),
+        Some(theme.ui_error_color()),
+        mouse_states.confirm_end.clone(),
+        RemoteHostsPanelAction::ConfirmEndSession,
+        appearance,
+    );
+    let row = Flex::row()
+        .with_main_axis_size(MainAxisSize::Max)
+        .with_cross_axis_alignment(CrossAxisAlignment::Center)
+        .with_spacing(6.)
+        .with_child(
+            Shrinkable::new(
+                1.,
+                Align::new(
+                    Text::new_inline(question, font, 12.)
+                        .with_clip(ClipConfig::ellipsis())
+                        .with_color(main_text)
+                        .finish(),
+                )
+                .left()
+                .finish(),
+            )
+            .finish(),
+        )
+        // Cancel sits where the × was, so that clicking the × twice cancels rather than ends.
+        .with_child(confirm)
+        .with_child(cancel);
+    Container::new(row.finish())
+        .with_padding(Padding::uniform(2.).with_left(4.))
+        .with_background(internal_colors::fg_overlay_2(theme))
+        .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)))
+        .finish()
+}
+
+/// A small text button; with `fill`, a filled one.
+fn text_button(
+    label: &str,
+    color: ColorU,
+    fill: Option<ColorU>,
+    mouse_state: MouseStateHandle,
+    action: RemoteHostsPanelAction,
+    appearance: &Appearance,
+) -> Box<dyn Element> {
+    let theme = appearance.theme();
+    let font = appearance.ui_font_family();
+    let label = label.to_owned();
+    Hoverable::new(mouse_state, move |hover| {
+        let mut container = Container::new(
+            Text::new_inline(label.clone(), font, 11.)
+                .with_color(color)
+                .finish(),
+        )
+        .with_padding(Padding::uniform(2.).with_left(8.).with_right(8.))
+        .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)));
+        container = match fill {
+            Some(fill) => container.with_background(fill),
+            None if hover.is_hovered() => {
+                container.with_background(internal_colors::fg_overlay_3(theme))
+            }
+            None => container,
+        };
+        container.finish()
+    })
+    .on_click(move |ctx, _, _| ctx.dispatch_typed_action(action.clone()))
     .with_cursor(Cursor::PointingHand)
     .finish()
 }
@@ -1028,3 +1347,7 @@ fn time_ago(timestamp: &str) -> Option<String> {
         i18n::tr!("{n} days ago", n = seconds / 86400)
     })
 }
+
+#[cfg(test)]
+#[path = "view_tests.rs"]
+mod tests;

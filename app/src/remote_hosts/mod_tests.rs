@@ -42,3 +42,30 @@ fn visitors_become_rows_of_this_device() {
     assert_eq!(rows[1]["visitor_device_id"], "d1");
     assert_eq!(rows[1]["machine_hash"], "");
 }
+
+#[test]
+fn worker_errors_are_its_last_line() {
+    assert_eq!(
+        worker_error_message(
+            "ssh: warning\nferry-remote: there is no session named \"x\"\n\n",
+            Some(1)
+        ),
+        "there is no session named \"x\""
+    );
+    assert_eq!(
+        worker_error_message("Connection closed by 10.0.0.2 port 22\n", Some(255)),
+        "Connection closed by 10.0.0.2 port 22"
+    );
+}
+
+#[test]
+fn a_silent_worker_error_gives_the_exit_code() {
+    assert_eq!(
+        worker_error_message("  \n", Some(3)),
+        "ferry-remote exited with code 3"
+    );
+    assert_eq!(
+        worker_error_message("", None),
+        "ferry-remote exited with code -1"
+    );
+}

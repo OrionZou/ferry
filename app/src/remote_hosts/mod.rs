@@ -20,7 +20,7 @@ use futures::future::{join_all, select, Either};
 use futures::FutureExt as _;
 use instant::Instant;
 use remote_hosts::command::{
-    remote_history_command, worker_attach_command, worker_list_args, Target,
+    remote_history_command, worker_attach_command, worker_kill_args, worker_list_args, Target,
 };
 use remote_hosts::device::{self, DeviceRecord};
 use remote_hosts::probe::{self, ProbeFailure, WorkerListing};
@@ -528,6 +528,27 @@ impl RemoteHosts {
         })
     }
 
+    /// Ends the running session `session` of the online host `key`, then checks the host
+    /// again so that its session list shows the change. `done` gets why it failed, if it did.
+    pub fn end_session(
+        &mut self,
+        key: &HostKey,
+        session: &str,
+        done: impl FnOnce(Result<(), String>, &mut ModelContext<Self>) + 'static,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        let Some(HostStatus::Online { target, .. }) = self.status(key) else {
+            done(Err(i18n::tr("The host is not online.").to_owned()), ctx);
+            return;
+        };
+        let args = worker_kill_args(&self.config_path, target, session);
+        let key = key.clone();
+        ctx.spawn(run_worker_command(args), move |me, result, ctx| {
+            done(result, ctx);
+            me.check_host_later(&key, Duration::ZERO, ctx);
+        });
+    }
+
     /// Checks the host `key` again after `delay`, as after attaching to one of its sessions,
     /// which may have started it.
     pub fn check_host_later(
@@ -948,6 +969,45 @@ async fn check_host(config_path: &Path, kind: EntryKind, install: bool) -> HostS
             target: Some(target),
         }),
     }
+}
+
+/// Runs the local `ferry-remote` with `args`, saying why it failed if it did.
+async fn run_worker_command(args: Vec<String>) -> Result<(), String> {
+    let mut command = command::r#async::Command::new(worker_path());
+    command
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let output = command.output().boxed();
+    let output = match select(output, Timer::after(PROBE_TIMEOUT)).await {
+        Either::Left((Ok(output), _)) => output,
+        Either::Left((Err(error), _)) => return Err(error.to_string()),
+        Either::Right(_) => return Err(i18n::tr("The host did not answer in time.").to_owned()),
+    };
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(worker_error_message(
+        &String::from_utf8_lossy(&output.stderr),
+        output.status.code(),
+    ))
+}
+
+/// Why `ferry-remote` failed, going by what it wrote to stderr: its last line, without the
+/// `ferry-remote: ` it starts its errors with, or else its exit code.
+fn worker_error_message(stderr: &str, code: Option<i32>) -> String {
+    stderr
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(|line| line.trim_start_matches("ferry-remote: ").to_owned())
+        .unwrap_or_else(|| {
+            i18n::tr!(
+                "ferry-remote exited with code {code}",
+                code = code.unwrap_or(-1)
+            )
+        })
 }
 
 /// The worker's file name: `ferry-remote`, with `.exe` on Windows.
