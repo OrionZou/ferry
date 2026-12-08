@@ -51,7 +51,7 @@ pub struct GlobalOptions {
 /// Warp Control uses its separate [`local_control::ControlArgs`] parser, selected before this
 /// parser sees the arguments.
 #[derive(Debug, Default, Parser, Clone)]
-#[command(name = "warp", display_name = "Warp", about = "The Warp terminal")]
+#[command(name = "ferry", display_name = "Ferry", about = "The Ferry terminal")]
 #[clap(args_conflicts_with_subcommands = true)]
 pub struct Args {
     #[clap(flatten)]

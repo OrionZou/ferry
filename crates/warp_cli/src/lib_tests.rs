@@ -49,3 +49,9 @@ fn hidden_server_overrides_parse_from_env() {
         Some("ws://127.0.0.1:8081")
     );
 }
+
+#[test]
+fn version_output_names_ferry() {
+    let version = Args::clap_command().render_version();
+    assert!(version.starts_with("Ferry "), "{version}");
+}
