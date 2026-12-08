@@ -1104,3 +1104,39 @@ fn test_synchronized_output_sharing_session_split_batch() {
     };
     assert_eq!(bytes.as_slice(), b"after");
 }
+
+/// The command types of the `Preexec` events sent so far.
+fn preexec_command_types(event_rx: &async_channel::Receiver<Event>) -> Vec<String> {
+    let mut types = Vec::new();
+    while let Ok(event) = event_rx.try_recv() {
+        if let Event::Handler(HandlerEvent::Preexec { command_type }) = event {
+            types.push(format!("{command_type:?}"));
+        }
+    }
+    types
+}
+
+/// Ferry types nothing into a user's command while it runs, also one it did not write itself
+/// (such as one typed on another device attached to the same remote session): the `Preexec`
+/// event says whose command started.
+#[test]
+fn preexec_says_whether_the_command_is_the_users() {
+    let (event_tx, event_rx) = async_channel::unbounded();
+    let event_proxy = ChannelEventListener::builder_for_test()
+        .with_terminal_events_tx(event_tx)
+        .build();
+    let mut terminal = TerminalModel::mock(None, Some(event_proxy));
+
+    assert!(terminal.is_active_block_bootstrapped());
+
+    terminal.preexec(Default::default());
+    assert_eq!(preexec_command_types(&event_rx), ["User"]);
+    terminal.command_finished(Default::default());
+    terminal.precmd(Default::default());
+
+    terminal
+        .block_list_mut()
+        .start_active_block_for_in_band_command();
+    terminal.preexec(Default::default());
+    assert_eq!(preexec_command_types(&event_rx), ["InBandCommand"]);
+}

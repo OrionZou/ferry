@@ -122,7 +122,11 @@ impl ModelEventDispatcher {
 
                 ModelEvent::Handler(AnsiHandlerEvent::Precmd)
             }
-            Event::Handler(HandlerEvent::Preexec) => ModelEvent::Handler(AnsiHandlerEvent::Preexec),
+            Event::Handler(HandlerEvent::Preexec { command_type }) => {
+                ModelEvent::Handler(AnsiHandlerEvent::Preexec {
+                    is_user_command: matches!(command_type, CommandType::User),
+                })
+            }
             Event::Handler(HandlerEvent::CommandFinished { command_type }) => match command_type {
                 CommandType::InBandCommand => {
                     ModelEvent::Handler(AnsiHandlerEvent::InBandCommandFinished)
@@ -349,7 +353,12 @@ pub enum AnsiHandlerEvent {
         is_subshell: bool,
     },
     Precmd,
-    Preexec,
+    Preexec {
+        /// Whether the command is the user's, not one of Ferry's in-band commands or part of
+        /// setting up the shell. It may have been started elsewhere: by another client of a
+        /// shared remote session, for one.
+        is_user_command: bool,
+    },
     UserCommandFinished,
     InBandCommandFinished,
     StartPrompt,

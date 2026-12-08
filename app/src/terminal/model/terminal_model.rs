@@ -1877,7 +1877,9 @@ pub enum HandlerEvent {
         handled_after_inband: bool,
         env_vars: HashMap<String, String>,
     },
-    Preexec,
+    Preexec {
+        command_type: CommandType,
+    },
     CommandFinished {
         command_type: CommandType,
     },
@@ -2326,8 +2328,16 @@ impl ansi::Handler for TerminalModel {
     }
 
     fn preexec(&mut self, data: PreexecValue) {
+        let active_block = self.block_list().active_block();
+        let command_type = if active_block.is_in_band_command_block() {
+            CommandType::InBandCommand
+        } else if active_block.bootstrap_stage() == BootstrapStage::PostBootstrapPrecmd {
+            CommandType::User
+        } else {
+            CommandType::Bootstrap
+        };
         delegate!(self.preexec(data));
-        self.emit_handler_event(HandlerEvent::Preexec);
+        self.emit_handler_event(HandlerEvent::Preexec { command_type });
     }
 
     fn bootstrapped(&mut self, value: BootstrappedValue) {

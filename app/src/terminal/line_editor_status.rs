@@ -96,7 +96,7 @@ impl LineEditorStatus {
                 }
                 self.did_receive_zsh_precmd = false;
             }
-            ModelEvent::Handler(AnsiHandlerEvent::Preexec) => {
+            ModelEvent::Handler(AnsiHandlerEvent::Preexec { .. }) => {
                 self.set_line_editor_inactive(ctx);
             }
             _ => (),

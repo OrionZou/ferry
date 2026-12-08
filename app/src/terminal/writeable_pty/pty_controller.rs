@@ -105,6 +105,13 @@ impl<T: EventLoopSender> PtyController<T> {
             ModelEvent::Handler(AnsiHandlerEvent::UserCommandFinished) => {
                 me.is_user_command_executing = false;
             }
+            // A command Ferry did not write may start too, such as one typed on another device
+            // attached to the same remote session: nothing may be typed into it either.
+            ModelEvent::Handler(AnsiHandlerEvent::Preexec {
+                is_user_command: true,
+            }) => {
+                me.is_user_command_executing = true;
+            }
             ModelEvent::Handler(AnsiHandlerEvent::InitShell {
                 pending_session_info,
             }) => {
