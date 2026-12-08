@@ -203,6 +203,9 @@ pub struct TextLayoutSystem {
     loaded_font_ids_since_last_raster: RwLock<Vec<FontId>>,
     #[cfg(not(target_os = "windows"))]
     fallback_fonts: DashMap<FontId, Vec<FontId>>,
+    /// Characters, per font, whose system fallback fonts were already loaded before shaping.
+    #[cfg(target_os = "windows")]
+    fallback_chars_loaded: DashMap<(FontId, char), ()>,
 }
 
 pub struct FontDB {
@@ -305,6 +308,8 @@ impl TextLayoutSystem {
             loaded_fonts: Default::default(),
             #[cfg(not(target_os = "windows"))]
             fallback_fonts: Default::default(),
+            #[cfg(target_os = "windows")]
+            fallback_chars_loaded: Default::default(),
             #[cfg(feature = "fontkit-rasterizer")]
             loaded_font_ids_since_last_raster: Default::default(),
         }
@@ -519,6 +524,27 @@ impl TextLayoutSystem {
             .ok_or_else(|| anyhow!("Requested index for the font handle was unable to be loaded"))
     }
 
+    /// cosmic-text only falls back to fonts already in its database, and on Windows fallback
+    /// fonts are loaded per character on demand. Load them for every character of `text` the font
+    /// can't render before shaping it: otherwise text laid out before some other code path loaded
+    /// a fallback font (such as Chinese UI text at startup, with Segoe UI as the UI font) shows
+    /// missing-glyph boxes, and stays that way because laid out text is cached.
+    #[cfg(target_os = "windows")]
+    fn load_fallback_fonts_for_text(&self, text: &str, font_id: FontId) {
+        for ch in text.chars() {
+            if ch.is_ascii() || self.fallback_chars_loaded.contains_key(&(font_id, ch)) {
+                continue;
+            }
+            self.fallback_chars_loaded.insert((font_id, ch), ());
+            if self.glyph_for_char(font_id, ch).is_some() {
+                continue;
+            }
+            if let Err(err) = self.get_fallback_fonts_for_character(ch, font_id) {
+                log::warn!("Unable to load fallback fonts for character {ch:?}: {err:?}");
+            }
+        }
+    }
+
     /// Loads all of the fallback fonts for the `font_id` with a given `family_name` and set of `properties`.
     /// Noops if fallback fonts for the font are already loaded.
     #[cfg(not(target_os = "windows"))]
@@ -537,7 +563,8 @@ impl TextLayoutSystem {
         }
     }
 
-    /// On Windows, this is a no-op. We retrieve fallback fonts dynamically as needed.
+    /// On Windows, this is a no-op. We retrieve fallback fonts dynamically as needed (see
+    /// [`Self::load_fallback_fonts_for_text`]).
     #[cfg(target_os = "windows")]
     fn load_fallback_fonts(&self, _font_id: FontId, _family_name: &str, _properties: Properties) {}
 
@@ -730,6 +757,10 @@ impl TextLayoutSystem {
             // weight or style that isn't available for the font. See https://github.com/pop-os/cosmic-text/issues/58.
             let selected_font =
                 self.select_font(style_and_font.font_family, style_and_font.properties);
+            #[cfg(target_os = "windows")]
+            if let Some(run_text) = text.get(start_byte_index..end_byte_index) {
+                self.load_fallback_fonts_for_text(run_text, selected_font);
+            }
             let id = *self
                 .font_id_map
                 .read()
