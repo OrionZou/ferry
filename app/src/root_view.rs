@@ -79,8 +79,8 @@ use crate::window_settings::WindowSettings;
 use crate::workspace::{PaneViewLocator, Workspace, WorkspaceAction, WorkspaceRegistry};
 use crate::workspaces::team_tester::TeamTesterStatus;
 use crate::{
-    report_if_error, send_telemetry_from_app_ctx, send_telemetry_from_ctx, ChannelState,
-    GlobalResourceHandles, GlobalResourceHandlesProvider, UpdateQuakeModeEventArg,
+    parked_window, report_if_error, send_telemetry_from_app_ctx, send_telemetry_from_ctx,
+    ChannelState, GlobalResourceHandles, GlobalResourceHandlesProvider, UpdateQuakeModeEventArg,
 };
 
 const WINDOW_TITLE: &str = "Ferry";
@@ -867,6 +867,9 @@ pub(crate) fn open_new_window_get_handles(
 
 /// Opens a new window.
 fn open_new(_: &(), ctx: &mut AppContext) {
+    if parked_window::unpark(ctx) {
+        return;
+    }
     open_new_window_get_handles(None, ctx);
 }
 

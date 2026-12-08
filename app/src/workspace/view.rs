@@ -336,7 +336,8 @@ use crate::workspace::toast_stack::{
 use crate::workspace::view::right_panel::{RightPanelEvent, RightPanelView};
 use crate::workspaces::user_workspaces::UserWorkspaces;
 use crate::{
-    autoupdate, report_if_error, send_telemetry_from_ctx, GlobalResourceHandles, TelemetryEvent,
+    autoupdate, parked_window, report_if_error, send_telemetry_from_ctx, GlobalResourceHandles,
+    TelemetryEvent,
 };
 
 /// The padding that should be applied to the workspace as a whole.
@@ -8724,6 +8725,7 @@ impl Workspace {
         // the tab.
         if self.tabs.len() == 1 {
             if ContextFlag::CloseWindow.is_enabled() {
+                parked_window::close_on_purpose(ctx.window_id());
                 ctx.close_window();
             }
             return;

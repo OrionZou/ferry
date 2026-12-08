@@ -117,6 +117,7 @@ pub mod integration_testing;
 pub mod keyboard;
 pub mod launch_configs;
 pub mod pane_group;
+mod parked_window;
 pub mod resource_center;
 pub mod root_view;
 pub mod search;
@@ -1633,6 +1634,8 @@ pub(crate) fn app_callbacks(
             crash_reporting::uninit_sentry();
         })),
         on_should_close_window: Some(Box::new(move |window_id, ctx| {
+            // Read (and forget) this first, so a close that ends up cancelled leaves no mark.
+            let may_park = parked_window::should_park(window_id);
             let general_settings = GeneralSettings::as_ref(ctx);
             // On Linux or Windows, if we're about to close the final window, we should quit the app instead.
             // On Mac, we do this conditionally based on a user setting.
@@ -1642,6 +1645,12 @@ pub(crate) fn app_callbacks(
             if ctx.window_ids().count() == 1 && quit_on_last_window_closed {
                 log::info!("No windows left, terminating app");
                 ctx.terminate_app(TerminationMode::Cancellable, None);
+                return ApproveTerminateResult::Cancel;
+            }
+            // The app keeps running: keep the last window's tabs by hiding it, unless its last
+            // tab was closed.
+            if ctx.window_ids().count() == 1 && may_park {
+                parked_window::park(window_id, ctx);
                 return ApproveTerminateResult::Cancel;
             }
 
