@@ -6,6 +6,8 @@ import Foundation
 ///
 /// - `FERRY_TEST_KEY_B64`: an OpenSSH private key, base64.
 /// - `FERRY_TEST_HOST`: `user@host:port`, added as the host "test".
+/// - `FERRY_TEST_EXTRA_ADDRESSES`: comma-separated addresses tried before the test host's own
+///   (to try connecting when the first addresses do not answer).
 /// - `FERRY_TEST_SESSION`: a session to open on it right away.
 /// - `FERRY_TEST_ACCOUNT`: `email access-token refresh-token`, signed in at launch.
 /// - `FERRY_TEST_SHARE`: share the session opened with `FERRY_TEST_SESSION` once attached;
@@ -33,6 +35,13 @@ enum TestHooks {
     }
 
     static var session: String? { environment["FERRY_TEST_SESSION"] }
+
+    static var extraAddresses: [String] {
+        (environment["FERRY_TEST_EXTRA_ADDRESSES"] ?? "")
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
 
     static var account: (email: String, access: String, refresh: String)? {
         guard let parts = environment["FERRY_TEST_ACCOUNT"]?.split(separator: " "), parts.count == 3 else {

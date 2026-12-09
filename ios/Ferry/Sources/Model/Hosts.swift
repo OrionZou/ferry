@@ -87,6 +87,9 @@ struct HostTarget: Identifiable, Hashable {
         name = saved.name.isEmpty ? saved.host : saved.name
         subtitle = "\(saved.user)@\(saved.host)\(saved.port == 22 ? "" : ":\(saved.port)")"
         addresses = [saved.host]
+        #if DEBUG
+        if saved.name == "test" { addresses = TestHooks.extraAddresses + addresses }
+        #endif
         port = saved.port
         user = saved.user
         source = .manual

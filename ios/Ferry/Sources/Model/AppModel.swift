@@ -27,6 +27,8 @@ final class AppModel: ObservableObject {
     private var privateKey = ""
     /// Hosts connected to, with the address that worked.
     private var connections: [String: (address: String, host: FerryHost)] = [:]
+    /// The last check of each open connection, by target id.
+    private var lastChecks: [String: (at: Date, status: HostStatus)] = [:]
 
     private static let keyAccount = "device-key"
 
@@ -221,66 +223,80 @@ final class AppModel: ObservableObject {
         connections[target.id] = nil
     }
 
-    /// The connection to `target`, and what its check found. Tries the target's addresses in
-    /// turn, the one that worked last first. Blocks in the background.
+    /// The connection to `target`, and what its check found. Tries the target's addresses side
+    /// by side, each a little after the one before (the one that worked last first), and keeps
+    /// the first that answers, so that an address that does not answer from here (a LAN address
+    /// away from home) costs a moment rather than its whole timeout. Blocks in the background.
     func connect(_ target: HostTarget) async throws -> (FerryHost, HostStatus, String) {
+        let started = Date()
         if let existing = connections[target.id] {
             let host = existing.host
+            // Checked a moment ago (the host page just loaded): the same answer again.
+            if let checked = lastChecks[target.id], Date().timeIntervalSince(checked.at) < Self.checkReuse {
+                return (host, checked.status, existing.address)
+            }
             if let status = try? await Task.detached(operation: { try host.check() }).value {
                 lastReached[target.id] = Date()
+                lastChecks[target.id] = (Date(), status)
+                Log.connect.notice("\(target.name, privacy: .public): checked the open connection to \(existing.address, privacy: .public) in \(Self.elapsed(since: started), privacy: .public)")
                 return (host, status, existing.address)
             }
+            Log.connect.notice("\(target.name, privacy: .public): the open connection to \(existing.address, privacy: .public) failed after \(Self.elapsed(since: started), privacy: .public)")
             connections[target.id] = nil
         }
         var addresses = target.addresses
-        // Hosts added by hand try the address that worked last first; devices keep their order
-        // (Tailscale first, or the address chosen in their connection settings).
-        if target.source == .manual, let last = store.lastAddress(for: target), let index = addresses.firstIndex(of: last) {
+        // The address that worked last goes first, unless the connection settings name one.
+        let chosen = store.connectionSettings(for: target.id)?.address.map { !$0.isEmpty } ?? false
+        if !chosen, let last = store.lastAddress(for: target), let index = addresses.firstIndex(of: last) {
             addresses.remove(at: index)
             addresses.insert(last, at: 0)
         }
-        var firstError: Error?
-        for address in addresses {
-            let config = HostConfig(
+        guard !addresses.isEmpty else {
+            throw FerryError.Failed(message: String(localized: "The host has no address."))
+        }
+        let configs = addresses.map { address in
+            HostConfig(
                 host: address,
                 port: target.port,
                 user: target.user,
                 privateKey: privateKey,
                 expectedHostKeys: store.hostKeys(for: target)
             )
-            do {
-                let host = try FerryHost(config: config)
-                let status = try await Task.detached(operation: { try host.check() }).value
-                if store.hostKeys(for: target).isEmpty, let key = host.hostKey() {
-                    store.setHostKeys([key], for: target)
-                }
-                if !store.isPaired(target) {
-                    store.setPaired(true, target)
-                    objectWillChange.send()
-                }
-                store.setLastAddress(address, for: target)
-                lastReached[target.id] = Date()
-                connections[target.id] = (address, host)
-                return (host, status, address)
-            } catch let error as FerryError {
-                switch error {
-                // The host was reached: other addresses would answer the same.
-                case .AuthFailed:
-                    if store.isPaired(target) {
-                        store.setPaired(false, target)
-                        objectWillChange.send()
-                    }
-                    throw error
-                case .HostKeyChanged, .WorkerMissing, .PasswordRejected:
-                    throw error
-                case .Failed:
-                    if firstError == nil { firstError = error }
-                }
-            } catch {
-                if firstError == nil { firstError = error }
-            }
         }
-        throw firstError ?? FerryError.Failed(message: String(localized: "The host has no address."))
+        let host: FerryHost, status: HostStatus, address: String
+        do {
+            (host, status, address) = try await AddressRace.run(
+                target: target.name, configs: configs, stagger: Self.addressStagger)
+        } catch FerryError.AuthFailed(let message) {
+            // The host was reached but no longer lets this phone in.
+            if store.isPaired(target) {
+                store.setPaired(false, target)
+                objectWillChange.send()
+            }
+            throw FerryError.AuthFailed(message: message)
+        }
+        Log.connect.notice("\(target.name, privacy: .public): connected through \(address, privacy: .public) in \(Self.elapsed(since: started), privacy: .public)")
+        if store.hostKeys(for: target).isEmpty, let key = host.hostKey() {
+            store.setHostKeys([key], for: target)
+        }
+        if !store.isPaired(target) {
+            store.setPaired(true, target)
+            objectWillChange.send()
+        }
+        store.setLastAddress(address, for: target)
+        lastReached[target.id] = Date()
+        lastChecks[target.id] = (Date(), status)
+        connections[target.id] = (address, host)
+        return (host, status, address)
+    }
+
+    /// How long a check of an open connection is taken as still true.
+    private static let checkReuse: TimeInterval = 15
+    /// How long an address is given before the next one is tried alongside it.
+    private static let addressStagger: Duration = .milliseconds(800)
+
+    static func elapsed(since start: Date) -> String {
+        String(format: "%.2f s", Date().timeIntervalSince(start))
     }
 
     /// The connection made by the last successful `connect`.

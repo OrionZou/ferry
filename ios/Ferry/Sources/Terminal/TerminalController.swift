@@ -28,6 +28,10 @@ final class TerminalController: NSObject, ObservableObject, TerminalViewDelegate
     let host: FerryHost
     private var session: FerrySession?
     private var pendingOutput = Data()
+    /// When attaching began, and whether output came since (read under `outputLock`), for the
+    /// connection timing log.
+    private var attachStarted: Date?
+    private var sawOutput = false
     private var flushScheduled = false
     private let outputLock = NSLock()
 
@@ -70,6 +74,7 @@ final class TerminalController: NSObject, ObservableObject, TerminalViewDelegate
     @MainActor
     func start() {
         guard session == nil else { return }
+        attachStarted = Date()
         let size = terminalView.terminalStateSnapshot().dimensions
         let lang = Locale.preferredLanguages.first?.hasPrefix("zh") == true ? "zh_CN.UTF-8" : "en_US.UTF-8"
         session = host.attach(
@@ -128,6 +133,10 @@ final class TerminalController: NSObject, ObservableObject, TerminalViewDelegate
 
     func onOutput(data: Data) {
         outputLock.lock()
+        if !sawOutput, let attachStarted {
+            sawOutput = true
+            Log.connect.notice("\(self.sessionName, privacy: .public): first output \(AppModel.elapsed(since: attachStarted), privacy: .public) after attaching began")
+        }
         pendingOutput.append(data)
         let schedule = !flushScheduled
         flushScheduled = true
@@ -149,6 +158,9 @@ final class TerminalController: NSObject, ObservableObject, TerminalViewDelegate
     }
 
     func onAttached() {
+        if let attachStarted {
+            Log.connect.notice("\(self.sessionName, privacy: .public): attached \(AppModel.elapsed(since: attachStarted), privacy: .public) after attaching began")
+        }
         DispatchQueue.main.async {
             if self.link == .connecting { self.link = .up }
         }
