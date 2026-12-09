@@ -133,12 +133,16 @@ fn remove_generator_runs(data: &[u8]) -> Vec<u8> {
     let mut ran_background = false;
     let mut ran_users = false;
     let mut index = 0;
-    while let Some(found) = [&b"\x1bP$d"[..], b"\x1b]9278;d;"]
-        .iter()
-        .filter_map(|start| find(&data[index..], start))
-        .min()
-    {
-        let start = index + found;
+    // One pass over the output: looking for each kind of hook separately from every hook
+    // found would scan the rest of the output again for each, which on a full log of
+    // a busy session takes minutes.
+    let next_hook = |from: usize| {
+        (from..data.len()).find(|&at| {
+            data[at] == 0x1b
+                && (data[at..].starts_with(b"\x1bP$d") || data[at..].starts_with(b"\x1b]9278;d;"))
+        })
+    };
+    while let Some(start) = next_hook(index) {
         let len = string_sequence_len(&data[start..]);
         let end = start + len;
         match hook_of(&data[start..end]) {
@@ -357,6 +361,10 @@ fn visible_text(line: &[u8]) -> String {
         0
     };
     let (line, ending) = line.split_at(line.len() - ending_len);
+    // The cursor goes no further right than the line has bytes: the text it shows still reads
+    // the same, and a cursor movement asking for a huge column (which any program's output
+    // can) does not have the line padded out to it, which could take all the memory.
+    let max_cursor = line.len();
     let mut visible: Vec<u8> = Vec::with_capacity(line.len());
     let mut cursor = 0;
     let mut index = 0;
@@ -378,9 +386,9 @@ fn visible_text(line: &[u8]) -> String {
                     // Erase in line: from the cursor, or all of it.
                     Some(b'K') if params.is_empty() || params == b"0" => visible.truncate(cursor),
                     Some(b'K') if params == b"2" => visible.clear(),
-                    Some(b'C') => cursor += count,
+                    Some(b'C') => cursor = cursor.saturating_add(count).min(max_cursor),
                     Some(b'D') => cursor = cursor.saturating_sub(count),
-                    Some(b'G') => cursor = count - 1,
+                    Some(b'G') => cursor = (count - 1).min(max_cursor),
                     _ => {}
                 }
                 index += 1;

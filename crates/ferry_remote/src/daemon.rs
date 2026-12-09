@@ -517,10 +517,16 @@ fn serve_connection(daemon: &Arc<Daemon>, stream: Stream) -> Result<()> {
                 .cloned();
             let message = match found {
                 Some(session) => {
-                    let state = session.state.lock().expect("session lock");
-                    let (from, data) = state.log.read_from(0);
+                    // The output is copied and the session's lock let go before cleaning
+                    // it, so that the session's output and other requests are not held up
+                    // meanwhile.
+                    let (from, data, fresh_attach_offset) = {
+                        let state = session.state.lock().expect("session lock");
+                        let (from, data) = state.log.read_from(0);
+                        (from, data, state.fresh_attach_offset)
+                    };
                     let earlier = if before_attach {
-                        state.fresh_attach_offset.saturating_sub(from) as usize
+                        fresh_attach_offset.saturating_sub(from) as usize
                     } else {
                         data.len()
                     };
@@ -563,10 +569,18 @@ fn prune_ended(ended: &mut Vec<EndedSession>) -> usize {
 
 fn list_sessions(daemon: &Daemon) -> Vec<SessionInfo> {
     let reclaim_after = daemon.config.reclaim_after();
+    // The sessions are looked at after letting go of the lock on all of them, so that one
+    // whose lock is held a while holds up only the listing, not every other request.
+    let sessions: Vec<_> = daemon
+        .sessions
+        .lock()
+        .expect("sessions lock")
+        .values()
+        .cloned()
+        .collect();
     let mut list: Vec<SessionInfo> = {
-        let sessions = daemon.sessions.lock().expect("sessions lock");
         sessions
-            .values()
+            .iter()
             .map(|session| {
                 let state = session.state.lock().expect("session lock");
                 SessionInfo {

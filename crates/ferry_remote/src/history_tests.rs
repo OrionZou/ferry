@@ -243,3 +243,53 @@ fn output_drawn_from_the_top_after_each_reset_is_put_together() {
         "first\r\nout one\r\nsecond\r\nout two\r\n"
     );
 }
+
+/// About what a session running a full-screen-ish program inline (redrawing with cursor
+/// movement, as Claude Code does) with many shell integration hooks keeps: `clean` must stay
+/// fast on it, as it runs for every history request. `cargo test --release -- --ignored`.
+#[test]
+#[ignore]
+fn cleans_a_full_log_quickly() {
+    let hook = |name: &str| {
+        let json = format!("{{\"hook\":\"{name}\",\"value\":{{\"command\":\"ls\"}}}}");
+        let hex: String = json.bytes().map(|byte| format!("{byte:02x}")).collect();
+        format!("\x1bP$d{hex}\x1b\\").into_bytes()
+    };
+    let mut output = Vec::new();
+    while output.len() < 10 * 1024 * 1024 {
+        output.extend_from_slice(&hook("Preexec"));
+        for line in 0..20 {
+            output.extend_from_slice(
+                format!("\x1b[2K\x1b[1A\x1b[38;5;{line}m│ some redrawn text {line} \x1b[0m\r\n")
+                    .as_bytes(),
+            );
+        }
+        output.extend_from_slice(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+        output.extend_from_slice(&hook("Precmd"));
+    }
+    let started = std::time::Instant::now();
+    let cleaned = clean(&output, 6000);
+    let took = started.elapsed();
+    eprintln!("cleaned {} bytes in {took:?}", output.len());
+    assert!(cleaned.len() <= 6000);
+    assert!(took < std::time::Duration::from_secs(2), "took {took:?}");
+}
+
+/// A cursor movement to a huge column, which any program's output can ask for, neither pads
+/// the line out to it (taking all the memory) nor overflows.
+#[test]
+fn huge_cursor_movements_stay_cheap() {
+    for movement in ["999999999999C", "18446744073709551615C", "999999999999G"] {
+        let output = format!("a\x1b[{movement}b\r\n\x1b[5C\x1b[{movement}c\r\n");
+        let started = std::time::Instant::now();
+        assert_eq!(clean_text(output.as_bytes()), output);
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    }
+}
+
+/// A setup line redrawn with cursor movements is still recognised.
+#[test]
+fn recognises_setup_lines_redrawn_with_cursor_movements() {
+    let output = b"x\x1b[3D ferry-remote\x1b[1Chistory\r\nkept\r\n";
+    assert_eq!(clean_text(output), "kept\r\n");
+}
