@@ -88,6 +88,8 @@
 "Reading quick commands on %@…" = "正在读取 %@ 上的快捷命令…";
 "%@ has no quick commands." = "%@ 上没有快捷命令。";
 "Imported %lld quick commands from %@." = "已从 %2$@ 导入 %1$lld 条快捷命令。";
+"Synced with your account's computers running Ferry." = "已和你账号下运行 Ferry 的电脑同步。";
+"Could not sync with your account: %@" = "无法和账号同步：%@";
 "Short command, such as cc" = "短命令，例如 cc";
 "Host" = "主机";
 "Full command" = "完整命令";

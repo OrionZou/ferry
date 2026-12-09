@@ -5,6 +5,7 @@ struct FerryApp: App {
     @StateObject private var model = AppModel()
     @StateObject private var quickCommands = QuickCommandStore()
     @AppStorage(AppearanceMode.storageKey) private var appearance = AppearanceMode.system
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -13,6 +14,15 @@ struct FerryApp: App {
                 .environmentObject(quickCommands)
                 .preferredColorScheme(appearance.colorScheme)
                 .tint(Theme.accent)
+                .task { quickCommands.attach(model) }
+                // Quick commands changed on the account's computers come over when the app
+                // comes back and when an account signs in.
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { quickCommands.sync() }
+                }
+                .onChange(of: model.accountEmail) { _, email in
+                    if email != nil { quickCommands.sync() }
+                }
         }
     }
 }

@@ -60,7 +60,7 @@ impl ShellHost<'_> {
 }
 
 /// Host names compared without case and without a `.local` suffix (macOS adds one).
-fn same_host(a: &str, b: &str) -> bool {
+pub fn same_host(a: &str, b: &str) -> bool {
     let strip = |name: &str| {
         let name = name.trim();
         name.strip_suffix(".local").unwrap_or(name).to_lowercase()

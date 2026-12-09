@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "ferry_remote"
-version = "0.5.10"
+version = "0.5.12"
 dependencies = [
  "anyhow",
  "base64",

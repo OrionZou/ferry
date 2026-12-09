@@ -66,10 +66,16 @@ impl QuickCommandsModal {
     /// Shows the rows as saved, with the hosts currently known. The remote hosts are checked
     /// meanwhile, which also learns their host names.
     pub fn open(&mut self, ctx: &mut ViewContext<Self>) {
+        QuickCommandsModel::handle(ctx).update(ctx, |model, ctx| model.set_editing(true, ctx));
         if ctx.has_singleton_model::<RemoteHosts>() {
             RemoteHosts::handle(ctx).update(ctx, |hosts, ctx| hosts.refresh_if_stale(ctx));
         }
         self.table.update(ctx, |table, ctx| table.load(ctx));
+    }
+
+    /// The modal was closed: the rows as left are synced with the account.
+    pub fn closed(&mut self, ctx: &mut ViewContext<Self>) {
+        QuickCommandsModel::handle(ctx).update(ctx, |model, ctx| model.set_editing(false, ctx));
     }
 }
 

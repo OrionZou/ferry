@@ -619,7 +619,7 @@ fn postgrest_quoted(value: &str) -> String {
 }
 
 /// Percent-encodes what may not appear as is in a URL's query.
-fn percent_encode(text: &str) -> String {
+pub(crate) fn percent_encode(text: &str) -> String {
     let mut encoded = String::with_capacity(text.len());
     for byte in text.bytes() {
         match byte {

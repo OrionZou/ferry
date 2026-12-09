@@ -165,6 +165,46 @@ pub fn parse_quick_commands(text: String) -> Result<Vec<QuickCommandRow>, FerryE
         })
 }
 
+/// What syncing the quick commands with the account leaves.
+#[derive(uniffi::Record)]
+pub struct SyncedQuickCommands {
+    /// The phone's rows, with the account's changes (its own order, new rows after).
+    pub rows: Vec<QuickCommandRow>,
+    /// The account's rows now, to keep for the next sync.
+    pub account: Vec<QuickCommandRow>,
+}
+
+/// Syncs the phone's quick commands (`local`) with the account's, given the account's rows at
+/// the last sync (`base`, empty before the first one): a three-way merge shared with the
+/// desktop (see `session_relay::quick_commands`). Blocks; call it off the main thread.
+#[uniffi::export]
+pub fn sync_quick_commands(
+    account: ShareAccount,
+    link: Arc<dyn AccountLink>,
+    base: Vec<QuickCommandRow>,
+    local: Vec<QuickCommandRow>,
+) -> Result<SyncedQuickCommands, FerryError> {
+    use session_relay::quick_commands::{sync, CommandRow};
+    let to_row = |row: QuickCommandRow| CommandRow {
+        name: row.name,
+        host: row.host,
+        command: row.command,
+    };
+    let from_row = |row: CommandRow| QuickCommandRow {
+        name: row.name,
+        host: row.host,
+        command: row.command,
+    };
+    let backend = share::backend(&account, link);
+    let base: Vec<_> = base.into_iter().map(to_row).collect();
+    let local: Vec<_> = local.into_iter().map(to_row).collect();
+    let synced = runtime().block_on(sync(&backend, &base, &local))?;
+    Ok(SyncedQuickCommands {
+        rows: synced.rows.into_iter().map(from_row).collect(),
+        account: synced.account.into_iter().map(from_row).collect(),
+    })
+}
+
 #[derive(uniffi::Record)]
 pub struct HostConfig {
     pub host: String,

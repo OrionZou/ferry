@@ -6360,6 +6360,9 @@ impl Workspace {
     fn toggle_quick_commands(&mut self, ctx: &mut ViewContext<Self>) {
         if self.is_quick_commands_open {
             self.is_quick_commands_open = false;
+            if let Some(modal) = &self.quick_commands_modal {
+                modal.update(ctx, |modal, ctx| modal.closed(ctx));
+            }
             self.focus_active_tab(ctx);
             ctx.notify();
             return;
@@ -6368,8 +6371,9 @@ impl Workspace {
             Some(modal) => modal.clone(),
             None => {
                 let modal = ctx.add_typed_action_view(QuickCommandsModal::new);
-                ctx.subscribe_to_view(&modal, |me, _, event, ctx| match event {
+                ctx.subscribe_to_view(&modal, |me, modal, event, ctx| match event {
                     QuickCommandsModalEvent::Close => {
+                        modal.update(ctx, |modal, ctx| modal.closed(ctx));
                         me.is_quick_commands_open = false;
                         me.focus_active_tab(ctx);
                         ctx.notify();

@@ -36,7 +36,15 @@ struct QuickCommandsView: View {
                 }
                 .onDelete { store.remove(at: $0) }
             } footer: {
-                Text("Typing a quick command (with any arguments) in a session on its host runs the full command instead; ⚡ above the keyboard lists them. Host “*” means every host without a row of its own.")
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Typing a quick command (with any arguments) in a session on its host runs the full command instead; ⚡ above the keyboard lists them. Host “*” means every host without a row of its own.")
+                    if model.accountEmail != nil {
+                        Text("Synced with your account's computers running Ferry.")
+                    }
+                    if let error = store.syncError {
+                        Text("Could not sync with your account: \(error)").foregroundStyle(.red)
+                    }
+                }
             }
 
             Section {
@@ -56,6 +64,8 @@ struct QuickCommandsView: View {
             }
         }
         .navigationTitle("Quick commands")
+        .refreshable { store.sync() }
+        .onAppear { store.sync() }
         .sheet(item: $editing) { row in
             QuickCommandEditor(row: row)
         }
