@@ -28,7 +28,7 @@ use crate::protocol::{
     PROTOCOL_VERSION,
 };
 use crate::remote::{self, CommandShell, RemoteInfo, SshTarget};
-use crate::terminal::{text, AltScreenTracker, LinkState};
+use crate::terminal::{text, AltScreenTracker, LinkState, WholeChars};
 use crate::udp_client::{ClientState, LinkEvent, Received, UdpLink};
 use crate::{clipboard, local};
 
@@ -346,7 +346,9 @@ struct Client {
     focus_count: u32,
     /// Output held back after attaching or a size change.
     hold: OutputHold,
-    stdout: Box<dyn Write + Send>,
+    /// The terminal, written to in whole characters so that what the client writes between
+    /// pieces of output is not taken for the rest of one (see [`WholeChars`]).
+    stdout: WholeChars<Box<dyn Write + Send>>,
 }
 
 /// After attaching or a change of the terminal's size, a program in the session may draw
@@ -511,7 +513,7 @@ impl Session {
             ping_sent: None,
             features: Vec::new(),
             focus_count: 0,
-            stdout: output,
+            stdout: WholeChars::new(output),
         };
         Self { client, receiver }
     }

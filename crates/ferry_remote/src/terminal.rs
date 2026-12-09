@@ -400,6 +400,82 @@ pub enum LinkState {
     Off,
 }
 
+/// Writes the session's output to the terminal in whole characters: the bytes of a UTF-8
+/// character cut off at the end of a piece of output wait for the rest of it, which comes
+/// with the next piece.
+///
+/// The client writes sequences and lines of its own between the pieces (the link state, which
+/// goes to stderr, notices, predictions). A terminal in the middle of a character takes the
+/// next byte for the rest of it and drops it when it is not: the ESC starting a sequence of
+/// ours was lost that way, and the rest of the sequence shown as text. Ferry then never saw
+/// the link come back after a reconnection replayed output full of Chinese text, and kept
+/// showing the connection as lost. A character's first bytes show nothing by themselves, so
+/// writing them later, together with the rest, shows the same.
+pub struct WholeChars<W: Write> {
+    inner: W,
+    /// The start of a character, waiting for the rest of it.
+    held: Vec<u8>,
+}
+
+impl<W: Write> WholeChars<W> {
+    pub fn new(inner: W) -> Self {
+        Self {
+            inner,
+            held: Vec::new(),
+        }
+    }
+}
+
+impl<W: Write> Write for WholeChars<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let mut data = Vec::new();
+        // The rest of the held character. Anything else is written first and the character
+        // keeps waiting; one that never goes on was broken anyway, and is dropped once
+        // another one is cut off.
+        let continues = !self.held.is_empty() && is_continuation(buf[0]);
+        if continues {
+            data.append(&mut self.held);
+        }
+        data.extend_from_slice(buf);
+        let whole = data.len() - unfinished_char_len(&data);
+        if whole < data.len() {
+            self.held = data[whole..].to_vec();
+        }
+        self.inner.write_all(&data[..whole])?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+fn is_continuation(byte: u8) -> bool {
+    byte & 0xC0 == 0x80
+}
+
+/// How many bytes at the end of `bytes` start a UTF-8 character without finishing it.
+pub(crate) fn unfinished_char_len(bytes: &[u8]) -> usize {
+    // A character takes four bytes at most: its first byte is among the last three.
+    for back in 1..=bytes.len().min(3) {
+        let byte = bytes[bytes.len() - back];
+        if is_continuation(byte) {
+            continue;
+        }
+        let len = match byte {
+            0xC2..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF4 => 4,
+            _ => return 0,
+        };
+        return if back < len { back } else { 0 };
+    }
+    0
+}
+
 /// The private OSC sequence that tells Ferry the link state and the session's name, so its tab
 /// can show them. Other terminals ignore it. `session` is a validated session name, so it holds
 /// no `;` or control characters.
