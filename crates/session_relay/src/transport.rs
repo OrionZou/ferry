@@ -27,6 +27,7 @@ use websocket::{Message, WebsocketMessage as _};
 use crate::backend::{Backend, InviteError, JoinOutcome};
 use crate::host::{BackendRequest, BackendResult, Host, LinePayload, Output, Profile};
 use crate::realtime::{self, Incoming, Realtime};
+use crate::session_files::{Handover, Outcome, Reply};
 use crate::wire::{
     self, Chunk, HostFrame, LineChunk, Reassembler, ViewerFrame, DOWN_EVENT, UP_EVENT,
 };
@@ -101,19 +102,47 @@ pub struct Transport<Si, St> {
     pub driver: BoxFuture<'static, ()>,
 }
 
+/// Where the sharer's app learns of files viewers hand over, and answers them (see
+/// [`crate::session_files`]), next to the session-sharing protocol, which has no word for it.
+pub struct FileDesk {
+    /// Files viewers who may type into the session handed over. Ends with the session.
+    pub handed: async_channel::Receiver<Handover>,
+    /// Takes the app's answer to each.
+    pub replies: async_channel::Sender<Reply>,
+}
+
 /// Starts sharing a session as `identity`. The first message written to the sink must be
 /// the sharer's `Initialize`.
 pub fn share(
     backend: Backend,
     identity: Identity,
-) -> Transport<impl websocket::Sink, impl websocket::Stream> {
+) -> (
+    Transport<impl websocket::Sink, impl websocket::Stream>,
+    FileDesk,
+) {
     let (sink, from_app) = app_sink();
     let (to_app, stream) = app_stream();
-    Transport {
-        sink,
-        stream,
-        driver: run_sharer(backend, identity, from_app, to_app).boxed(),
-    }
+    let (handed_tx, handed) = async_channel::unbounded();
+    let (replies, replies_rx) = async_channel::unbounded();
+    let files = SharerFiles {
+        handed: handed_tx,
+        replies: Some(replies_rx),
+    };
+    (
+        Transport {
+            sink,
+            stream,
+            driver: run_sharer(backend, identity, from_app, to_app, files).boxed(),
+        },
+        FileDesk { handed, replies },
+    )
+}
+
+/// The transport's side of the [`FileDesk`].
+struct SharerFiles {
+    handed: async_channel::Sender<Handover>,
+    /// `None` once the app has dropped its side.
+    replies: Option<async_channel::Receiver<Reply>>,
 }
 
 /// Joins the session `session_id` as `identity`. The first message written to the sink must
@@ -189,6 +218,8 @@ enum Wake<T> {
     Socket(Option<Result<Message, websocket::Error>>),
     /// A database request finished.
     Task(T),
+    /// The sharer's app answered a viewer that handed files over, or dropped its side.
+    FilesReply(Option<Reply>),
     Tick,
 }
 
@@ -307,6 +338,7 @@ struct SharerSession {
     next_realtime_heartbeat: Instant,
     next_session_heartbeat: Instant,
     next_token_check: Instant,
+    files: SharerFiles,
 }
 
 async fn run_sharer(
@@ -314,6 +346,7 @@ async fn run_sharer(
     identity: Identity,
     mut from_app: BoxStream<'static, String>,
     to_app: async_channel::Sender<String>,
+    files: SharerFiles,
 ) {
     // Nothing can happen before the app has described the session it wants to share.
     let init = loop {
@@ -327,21 +360,22 @@ async fn run_sharer(
         }
     };
 
-    let mut session = match SharerSession::start(backend, identity, init, to_app.clone()).await {
-        Ok(session) => session,
-        Err(error) => {
-            log::warn!("Failed to start sharing a session: {error:#}");
-            let failed = sharer::DownstreamMessage::FailedToInitializeSession {
-                reason: FailedToInitializeSessionReason::InternalServerError {
-                    details: format!("{error:#}"),
-                },
-            };
-            if let Ok(json) = failed.to_json() {
-                let _ = to_app.try_send(json);
+    let mut session =
+        match SharerSession::start(backend, identity, init, to_app.clone(), files).await {
+            Ok(session) => session,
+            Err(error) => {
+                log::warn!("Failed to start sharing a session: {error:#}");
+                let failed = sharer::DownstreamMessage::FailedToInitializeSession {
+                    reason: FailedToInitializeSessionReason::InternalServerError {
+                        details: format!("{error:#}"),
+                    },
+                };
+                if let Ok(json) = failed.to_json() {
+                    let _ = to_app.try_send(json);
+                }
+                return;
             }
-            return;
-        }
-    };
+        };
     session.run(from_app).await;
 }
 
@@ -351,6 +385,7 @@ impl SharerSession {
         identity: Identity,
         init: sharer::InitPayload,
         to_app: async_channel::Sender<String>,
+        files: SharerFiles,
     ) -> anyhow::Result<Self> {
         let access_token = (backend.access_token)()
             .await
@@ -402,6 +437,7 @@ impl SharerSession {
             next_realtime_heartbeat: now + realtime::HEARTBEAT_INTERVAL,
             next_session_heartbeat: now + SESSION_HEARTBEAT_INTERVAL,
             next_token_check: now + TOKEN_CHECK_INTERVAL,
+            files,
         };
         session.deliver(outputs).await;
         for incoming in backlog {
@@ -417,11 +453,17 @@ impl SharerSession {
                 let mut app = from_app.next().fuse();
                 let mut socket = self.socket.next().fuse();
                 let mut task = self.tasks.select_next_some();
+                let mut reply = match &self.files.replies {
+                    Some(replies) => replies.recv().map(Result::ok).boxed(),
+                    None => futures::future::pending().boxed(),
+                }
+                .fuse();
                 let mut tick = FutureExt::fuse(Timer::at(next_tick));
                 select! {
                     message = app => Wake::App(message),
                     frame = socket => Wake::Socket(frame),
                     result = task => Wake::Task(result),
+                    reply = reply => Wake::FilesReply(reply),
                     _ = tick => Wake::Tick,
                 }
             };
@@ -449,6 +491,11 @@ impl SharerSession {
                     }
                 }
                 Wake::Task(result) => self.on_task(result).await,
+                Wake::FilesReply(Some(reply)) => {
+                    let outputs = self.host.on_files_reply(reply);
+                    self.deliver(outputs).await;
+                }
+                Wake::FilesReply(None) => self.files.replies = None,
                 Wake::Tick => {
                     next_tick = Instant::now() + TICK;
                     self.on_tick().await;
@@ -711,8 +758,21 @@ impl SharerSession {
                     let frame = match payload {
                         LinePayload::Message(message) => HostFrame::Message { seq, message },
                         LinePayload::Events(events) => HostFrame::Events { seq, events },
+                        LinePayload::Files(outcome) => HostFrame::FilesPasted { seq, outcome },
                     };
                     self.broadcast(Some((&user_id, &conn)), &frame).await;
+                }
+                Output::FilesHanded(handover) => {
+                    if self.files.handed.try_send(handover.clone()).is_err() {
+                        let outputs = self.host.on_files_reply(Reply {
+                            user_id: handover.user_id,
+                            conn: handover.conn,
+                            outcome: Outcome::Failed {
+                                error: "The sharer's Ferry does not take files.".to_owned(),
+                            },
+                        });
+                        Box::pin(self.deliver(outputs)).await;
+                    }
                 }
                 Output::Backend(request) => self.start_backend_request(request),
                 Output::CloseLine { user_id } => self.close_line(&user_id).await,
@@ -988,6 +1048,8 @@ async fn run_viewer(
             // Ending the stream makes the app reconnect and ask for what it missed.
             Wake::Socket(Some(Err(_)) | None) => break,
             Wake::Task(()) => {}
+            // Only sharers take files.
+            Wake::FilesReply(_) => {}
             Wake::Tick => {
                 next_tick = Instant::now() + TICK;
                 session.on_tick().await;
@@ -1261,6 +1323,8 @@ impl ViewerSession {
                     self.request_missing_events().await;
                 }
             }
+            // The app hands over no files.
+            HostFrame::FilesPasted { .. } => {}
         }
     }
 

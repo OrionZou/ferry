@@ -65,6 +65,29 @@ pub(crate) fn store_in(dir: &Path, content: &ClipboardContent) -> Paste {
     }
 }
 
+/// Puts files from elsewhere (a viewer of a shared session hands them over) into the folder,
+/// as if they were pasted: each is its name and contents.
+pub fn store_received(files: Vec<(String, Vec<u8>)>) -> Paste {
+    store_received_in(&dir(), files)
+}
+
+pub(crate) fn store_received_in(dir: &Path, files: Vec<(String, Vec<u8>)>) -> Paste {
+    if files.is_empty() {
+        return Paste::Text;
+    }
+    let mut pasted = Vec::new();
+    for (name, data) in files {
+        if data.len() as u64 > MAX_FILE_BYTES {
+            return Paste::TooLarge(name);
+        }
+        pasted.push(Pasted { data, name });
+    }
+    match store_files(dir, pasted) {
+        Ok(names) => Paste::Files(names),
+        Err(error) => Paste::Failed(format!("{error:#}")),
+    }
+}
+
 /// The images, or else the copied files, on the clipboard.
 fn pasted_files(content: &ClipboardContent) -> Result<Vec<Pasted>, Paste> {
     if let Some(images) = content.images.as_ref().filter(|images| !images.is_empty()) {
@@ -272,11 +295,38 @@ pub fn sync_request() -> Vec<u8> {
 
 /// The files' paths on the host for the shell's command line, where `~` is the home directory.
 pub fn shell_paths(names: &[String]) -> String {
+    host_paths(names).join(" ")
+}
+
+/// The files' paths on this computer, for a local session's command line: quoted when the
+/// folder's path needs it (single quotes, which bash, zsh, fish and PowerShell all take).
+pub fn local_paths(names: &[String]) -> Vec<String> {
+    local_paths_in(&dir(), names)
+}
+
+pub(crate) fn local_paths_in(dir: &Path, names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .map(|name| {
+            let path = dir.join(name).to_string_lossy().into_owned();
+            let plain = path.chars().all(|c| {
+                c.is_alphanumeric() || matches!(c, '/' | '\\' | '.' | '-' | '_' | ':' | '~')
+            });
+            if plain {
+                path
+            } else {
+                format!("'{}'", path.replace('\'', "'\\''"))
+            }
+        })
+        .collect()
+}
+
+/// The files' paths on the host, one per file, as [`shell_paths`] has them.
+pub fn host_paths(names: &[String]) -> Vec<String> {
     names
         .iter()
         .map(|name| format!("~/.ferry-remote/clipboard/{name}"))
-        .collect::<Vec<_>>()
-        .join(" ")
+        .collect()
 }
 
 #[cfg(test)]

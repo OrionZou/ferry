@@ -686,3 +686,99 @@ fn changing_the_links_role_changes_the_role_of_those_who_came_through_it() {
     assert!(closed_lines(&out).is_empty());
     assert!(host.knows_user(BOB));
 }
+
+fn handed(keys: &[&str]) -> ViewerFrame {
+    ViewerFrame::Files {
+        files: keys
+            .iter()
+            .map(|key| HandedFile {
+                key: (*key).to_owned(),
+                name: format!("{key}.png"),
+            })
+            .collect(),
+    }
+}
+
+fn file_outcomes<'a>(out: &'a [Output], to_conn: &str) -> Vec<&'a Outcome> {
+    out.iter()
+        .filter_map(|output| match output {
+            Output::ToViewer {
+                conn,
+                payload: LinePayload::Files(outcome),
+                ..
+            } if conn == to_conn => Some(outcome),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn editors_hand_files_to_the_sharer_under_their_own_identity() {
+    let mut host = new_host();
+    let alice = join(&mut host, ALICE, "alice-1", Role::Executor);
+
+    let out = host.on_viewer_frame(ALICE, "alice-1", handed(&["k1", "k2"]));
+    let [Output::FilesHanded(handover)] = out.as_slice() else {
+        panic!("the files go to the sharer's app");
+    };
+    assert_eq!(handover.user_id, ALICE);
+    assert_eq!(handover.conn, "alice-1");
+    assert_eq!(handover.participant_id, alice);
+    assert_eq!(handover.files.len(), 2);
+
+    // The app's answer goes back to that connection only.
+    let outcome = Outcome::Pasted {
+        paths: vec!["/tmp/a".to_owned()],
+        typed: true,
+    };
+    let out = host.on_files_reply(session_files::Reply {
+        user_id: ALICE.to_owned(),
+        conn: "alice-1".to_owned(),
+        outcome: outcome.clone(),
+    });
+    assert_eq!(file_outcomes(&out, "alice-1"), vec![&outcome]);
+    assert_eq!(out.len(), 1);
+}
+
+#[test]
+fn readers_and_strangers_cannot_hand_files_over() {
+    let mut host = new_host();
+    join(&mut host, BOB, "bob-1", Role::Reader);
+    let out = host.on_viewer_frame(BOB, "bob-1", handed(&["k1"]));
+    assert!(!out.iter().any(|o| matches!(o, Output::FilesHanded(_))));
+    assert!(matches!(
+        file_outcomes(&out, "bob-1").as_slice(),
+        [Outcome::Failed { .. }]
+    ));
+
+    // A connection that has not joined gets nothing.
+    assert!(host
+        .on_viewer_frame(ALICE, "alice-1", handed(&["k1"]))
+        .is_empty());
+}
+
+#[test]
+fn malformed_handovers_are_refused() {
+    let mut host = new_host();
+    join(&mut host, ALICE, "alice-1", Role::Executor);
+    for frame in [handed(&[]), handed(&["../etc/passwd"])] {
+        let out = host.on_viewer_frame(ALICE, "alice-1", frame);
+        assert!(matches!(
+            file_outcomes(&out, "alice-1").as_slice(),
+            [Outcome::Failed { .. }]
+        ));
+    }
+}
+
+#[test]
+fn answers_to_gone_connections_are_dropped() {
+    let mut host = new_host();
+    let out = host.on_files_reply(session_files::Reply {
+        user_id: ALICE.to_owned(),
+        conn: "alice-1".to_owned(),
+        outcome: Outcome::Failed {
+            error: "x".to_owned(),
+        },
+    });
+    assert!(out.is_empty());
+}

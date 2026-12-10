@@ -17,8 +17,9 @@ use futures_util::stream::AbortHandle;
 use futures_util::{SinkExt, StreamExt};
 use instant::Instant;
 use parking_lot::FairMutex;
+use session_relay::session_files::{Handover, Outcome, Reply};
 #[cfg(not(any(test, feature = "integration_tests")))]
-use session_relay::transport::{share, Transport};
+use session_relay::transport::{share, FileDesk, Transport};
 use session_sharing_protocol::common::{
     ActivePrompt, ActivePromptUpdate, CommandExecutionFailureReason, CommandExecutionRequestId,
     InputOperationId, InputOperationSeqNo, InputUpdate, OrderedTerminalEvent,
@@ -259,6 +260,9 @@ pub struct Network {
 
     /// The parameters for the next input operation to send.
     next_buffer_seq_no: (BlockId, InputOperationSeqNo),
+
+    /// Where answers to viewers who handed files over go, once the session's transport is up.
+    file_replies: Option<async_channel::Sender<Reply>>,
 }
 
 impl Network {
@@ -302,6 +306,7 @@ impl Network {
             sharer_id: None,
             startup_config: None,
             unacked_terminal_events: HashMap::new(),
+            file_replies: None,
             next_buffer_seq_no: (init_block_id, InputOperationSeqNo::zero()),
         };
         let sharer_firebase_uid = UserUid::new("mock_firebase_uid");
@@ -384,6 +389,7 @@ impl Network {
             sharer_id: None,
             startup_config: Some(startup_config),
             unacked_terminal_events: HashMap::new(),
+            file_replies: None,
             next_buffer_seq_no: (init_block_id.clone(), InputOperationSeqNo::zero()),
         };
 
@@ -597,6 +603,31 @@ impl Network {
         self.send_message_to_server(message);
     }
 
+    /// Passes the files viewers hand over through `files` on as [`NetworkEvent::FilesHanded`],
+    /// and keeps where the answers go.
+    #[cfg(not(any(test, feature = "integration_tests")))]
+    fn take_files_from(&mut self, files: FileDesk, ctx: &mut ModelContext<Self>) {
+        let FileDesk { handed, replies } = files;
+        self.file_replies = Some(replies);
+        ctx.spawn_stream_local(
+            handed,
+            |_, handover, ctx| ctx.emit(NetworkEvent::FilesHanded(handover)),
+            |_, _| {},
+        );
+    }
+
+    /// Tells the viewer that handed files over what became of them.
+    pub fn answer_files(&self, handover: &Handover, outcome: Outcome) {
+        let Some(replies) = &self.file_replies else {
+            return;
+        };
+        let _ = replies.try_send(Reply {
+            user_id: handover.user_id.clone(),
+            conn: handover.conn.clone(),
+            outcome,
+        });
+    }
+
     pub fn send_link_permission_update(&mut self, role: Option<Role>) {
         let message = UpstreamMessage::UpdateLinkAccessLevel { role };
         self.send_message_to_server(message);
@@ -657,19 +688,23 @@ impl Network {
                     anonymous_id,
                     access_token: None,
                 };
-                let Transport {
-                    sink,
-                    stream,
-                    driver,
-                } = share(access.backend, access.identity);
-                anyhow::Ok(((sink, stream), user_id, driver))
+                let (
+                    Transport {
+                        sink,
+                        stream,
+                        driver,
+                    },
+                    files,
+                ) = share(access.backend, access.identity);
+                anyhow::Ok(((sink, stream), user_id, driver, files))
             },
             move |network, conn, ctx| match conn {
-                Ok(((sink, stream), user_id, driver)) => {
+                Ok(((sink, stream), user_id, driver, files)) => {
                     if !network.is_active_startup_attempt_callback(attempt) {
                         return;
                     }
                     network.clear_startup_transport_handle(attempt);
+                    network.take_files_from(files, ctx);
                     // The driver hosts the session for as long as the sink and stream live.
                     ctx.spawn(driver, |_, _, _| {});
                     // We don't use the `send_message_to_server` API here
@@ -1446,6 +1481,8 @@ pub enum NetworkEvent {
         id: WriteToPtyRequestId,
         bytes: Vec<u8>,
     },
+    /// A viewer who may type into the session handed files over to paste into it.
+    FilesHanded(Handover),
     LinkAccessLevelUpdateResponse {
         response: LinkAccessLevelUpdateResponse,
     },

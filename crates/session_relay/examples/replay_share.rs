@@ -77,7 +77,7 @@ async fn main() {
             async move { Ok(token) }.boxed()
         }),
     };
-    let transport = share(
+    let (transport, _files) = share(
         backend,
         Identity {
             user_id: var("RELAY_USER"),

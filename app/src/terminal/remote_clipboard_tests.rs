@@ -93,3 +93,56 @@ fn names_can_be_typed_unquoted() {
         "~/.ferry-remote/clipboard/a.png"
     );
 }
+
+#[test]
+fn received_files_go_into_the_folder_under_safe_names() {
+    let dir = temp_dir("received");
+    let Paste::Files(names) = store_received_in(
+        &dir,
+        vec![
+            ("报告 final.pdf".to_owned(), b"pdf".to_vec()),
+            ("a.png".to_owned(), b"png".to_vec()),
+        ],
+    ) else {
+        panic!("the files are kept");
+    };
+    assert_eq!(names.len(), 2);
+    assert!(names[0].ends_with("-报告_final.pdf"), "{}", names[0]);
+    assert_eq!(fs::read(dir.join(&names[1])).unwrap(), b"png");
+
+    // The same contents again reuse the file.
+    let Paste::Files(again) = store_received_in(&dir, vec![("b.png".to_owned(), b"png".to_vec())])
+    else {
+        panic!("the file is kept");
+    };
+    assert_eq!(again, vec![names[1].clone()]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn received_files_over_the_limit_are_refused() {
+    let dir = temp_dir("received-large");
+    let data = vec![0; MAX_FILE_BYTES as usize + 1];
+    assert_eq!(
+        store_received_in(&dir, vec![("big.bin".to_owned(), data)]),
+        Paste::TooLarge("big.bin".to_owned())
+    );
+    assert_eq!(store_received_in(&dir, Vec::new()), Paste::Text);
+}
+
+#[test]
+fn local_paths_are_quoted_when_the_folder_needs_it() {
+    let names = vec!["a.png".to_owned()];
+    assert_eq!(
+        local_paths_in(Path::new("/home/me/.ferry/clipboard"), &names),
+        vec!["/home/me/.ferry/clipboard/a.png".to_owned()]
+    );
+    assert_eq!(
+        local_paths_in(Path::new("/Users/Jo Smith/it's/clipboard"), &names),
+        vec!["'/Users/Jo Smith/it'\\''s/clipboard/a.png'".to_owned()]
+    );
+    assert_eq!(
+        host_paths(&names),
+        vec!["~/.ferry-remote/clipboard/a.png".to_owned()]
+    );
+}

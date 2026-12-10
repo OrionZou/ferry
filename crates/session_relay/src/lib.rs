@@ -10,5 +10,6 @@ pub mod host;
 pub mod http;
 pub mod quick_commands;
 pub mod realtime;
+pub mod session_files;
 pub mod transport;
 pub mod wire;

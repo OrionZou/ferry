@@ -93,8 +93,11 @@ impl Backend {
             .iter()
             .map(|name| format!("{user_id}/{name}"))
             .collect();
-        self.storage(StorageRequest::Delete(json!({ "prefixes": prefixes })))
-            .await?;
+        self.storage(
+            BUCKET,
+            StorageRequest::Delete(json!({ "prefixes": prefixes })),
+        )
+        .await?;
         let list = names
             .iter()
             .map(|name| format!("\"{}\"", name.replace('"', "")))
@@ -123,8 +126,11 @@ impl Backend {
                 .iter()
                 .map(|name| format!("{user_id}/{name}"))
                 .collect();
-            self.storage(StorageRequest::Delete(json!({ "prefixes": prefixes })))
-                .await?;
+            self.storage(
+                BUCKET,
+                StorageRequest::Delete(json!({ "prefixes": prefixes })),
+            )
+            .await?;
         }
         Ok(())
     }
@@ -132,11 +138,14 @@ impl Backend {
     /// The names of the objects in the account's clipboard folder.
     async fn clipboard_object_names(&self, user_id: &str) -> anyhow::Result<Vec<String>> {
         let bytes = self
-            .storage(StorageRequest::List(json!({
-                "prefix": user_id,
-                "limit": LIST_LIMIT,
-                "offset": 0,
-            })))
+            .storage(
+                BUCKET,
+                StorageRequest::List(json!({
+                    "prefix": user_id,
+                    "limit": LIST_LIMIT,
+                    "offset": 0,
+                })),
+            )
             .await?;
         let entries: Vec<Value> =
             serde_json::from_slice(&bytes).context("unexpected list of clipboard objects")?;
@@ -154,10 +163,13 @@ impl Backend {
         name: &str,
         data: Vec<u8>,
     ) -> anyhow::Result<()> {
-        self.storage(StorageRequest::Upload {
-            path: format!("{user_id}/{}", encode(name)),
-            data,
-        })
+        self.storage(
+            BUCKET,
+            StorageRequest::Upload {
+                path: format!("{user_id}/{}", encode(name)),
+                data,
+            },
+        )
         .await
         .map(|_| ())
     }
@@ -168,19 +180,27 @@ impl Backend {
         user_id: &str,
         name: &str,
     ) -> anyhow::Result<Vec<u8>> {
-        self.storage(StorageRequest::Download {
-            path: format!("{user_id}/{}", encode(name)),
-        })
+        self.storage(
+            BUCKET,
+            StorageRequest::Download {
+                path: format!("{user_id}/{}", encode(name)),
+            },
+        )
         .await
     }
 
-    /// Makes a storage request, repeating it a few times when it did not get through.
-    async fn storage(&self, request: StorageRequest) -> anyhow::Result<Vec<u8>> {
+    /// Makes a request to the storage bucket `bucket`, repeating it a few times when it did not
+    /// get through.
+    pub(crate) async fn storage(
+        &self,
+        bucket: &str,
+        request: StorageRequest,
+    ) -> anyhow::Result<Vec<u8>> {
         let mut attempt = 1;
         loop {
-            match self.storage_once(&request).await {
+            match self.storage_once(bucket, &request).await {
                 Err((true, error)) if attempt < MAX_ATTEMPTS => {
-                    log::info!("Retrying a clipboard storage request: {error:#}");
+                    log::info!("Retrying a storage request: {error:#}");
                     Timer::after(RETRY_DELAY * attempt).await;
                     attempt += 1;
                 }
@@ -193,6 +213,7 @@ impl Backend {
     /// One storage request; an error says whether trying again may help.
     async fn storage_once(
         &self,
+        bucket: &str,
         request: &StorageRequest,
     ) -> Result<Vec<u8>, (bool, anyhow::Error)> {
         let access_token = (self.access_token)()
@@ -209,20 +230,20 @@ impl Backend {
                 headers.push(("Content-Type", "application/octet-stream".to_owned()));
                 (
                     HttpMethod::Post,
-                    format!("{base}/{BUCKET}/{path}"),
+                    format!("{base}/{bucket}/{path}"),
                     Some(data.clone()),
                 )
             }
             StorageRequest::Download { path } => (
                 HttpMethod::Get,
-                format!("{base}/authenticated/{BUCKET}/{path}"),
+                format!("{base}/authenticated/{bucket}/{path}"),
                 None,
             ),
             StorageRequest::List(body) => {
                 headers.push(("Content-Type", "application/json".to_owned()));
                 (
                     HttpMethod::Post,
-                    format!("{base}/list/{BUCKET}"),
+                    format!("{base}/list/{bucket}"),
                     Some(body.to_string().into_bytes()),
                 )
             }
@@ -230,7 +251,7 @@ impl Backend {
                 headers.push(("Content-Type", "application/json".to_owned()));
                 (
                     HttpMethod::Delete,
-                    format!("{base}/{BUCKET}"),
+                    format!("{base}/{bucket}"),
                     Some(body.to_string().into_bytes()),
                 )
             }
@@ -246,12 +267,8 @@ impl Backend {
             })
             .await
             .map_err(|error| match error {
-                HttpError::NotSent(error) => {
-                    (true, error.context("clipboard storage request failed"))
-                }
-                HttpError::CutShort(error) => {
-                    (true, error.context("clipboard storage response cut short"))
-                }
+                HttpError::NotSent(error) => (true, error.context("storage request failed")),
+                HttpError::CutShort(error) => (true, error.context("storage response cut short")),
             })?;
         let status = response.status;
         let bytes = response.body;
@@ -260,14 +277,14 @@ impl Backend {
             let transient = matches!(status, 502..=504);
             return Err((
                 transient,
-                anyhow!("clipboard storage answered with status {status}: {detail}"),
+                anyhow!("storage answered with status {status}: {detail}"),
             ));
         }
         Ok(bytes)
     }
 }
 
-enum StorageRequest {
+pub(crate) enum StorageRequest {
     Upload { path: String, data: Vec<u8> },
     Download { path: String },
     List(Value),
@@ -275,7 +292,7 @@ enum StorageRequest {
 }
 
 /// Percent-encodes `text` for a URL path segment or query value.
-fn encode(text: &str) -> String {
+pub(crate) fn encode(text: &str) -> String {
     let mut encoded = String::with_capacity(text.len());
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {

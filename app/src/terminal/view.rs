@@ -68,6 +68,7 @@ use repo_metadata::repositories::DetectedRepositories;
 use repo_metadata::repositories::RepoDetectionSource;
 use serde::Serialize;
 use serde_json::json;
+use session_relay::session_files::{Handover, Outcome};
 use session_sharing_protocol::common::{
     ParticipantId, Role, RoleRequestId, RoleRequestResponse, WindowSize as SessionSharingWindowSize,
 };
@@ -265,10 +266,12 @@ use crate::terminal::session_settings::{
     DEFAULT_THRESHOLD_FOR_LONG_RUNNING_NOTIFICATION,
 };
 use crate::terminal::settings::{TerminalSettings, TerminalSettingsChangedEvent};
+use crate::terminal::shared_session::relay::relay_access;
 use crate::terminal::shared_session::render_util::shared_session_indicator_color;
 use crate::terminal::shared_session::role_change_modal::{
     RoleChangeCloseSource, RoleChangeOpenSource,
 };
+use crate::terminal::shared_session::sharer::network::Network as SharerNetwork;
 use crate::terminal::shared_session::{
     SharedSessionActionSource, SharedSessionScrollbackType, SharedSessionStatus,
 };
@@ -6417,6 +6420,114 @@ impl TerminalView {
             toast_stack.add_ephemeral_toast(DismissibleToast::error(error), window_id, ctx);
         });
         true
+    }
+
+    /// Pastes files that a viewer of this shared session handed over (see
+    /// [`session_relay::session_files`]): downloads them into the clipboard folder, types their
+    /// paths into the program that runs or else leaves them to the viewer's command, answers
+    /// the viewer through `network`, and removes the files from the session's folder.
+    pub fn paste_handed_files(
+        &mut self,
+        handover: Handover,
+        network: ModelHandle<SharerNetwork>,
+        ctx: &mut ViewContext<Self>,
+    ) {
+        let Some(access) = relay_access(ctx) else {
+            network.update(ctx, |network, _| {
+                network.answer_files(
+                    &handover,
+                    Outcome::Failed {
+                        error: "The owner of the session is signed out.".to_owned(),
+                    },
+                )
+            });
+            return;
+        };
+        let backend = access.backend;
+        let download = {
+            let handover = handover.clone();
+            let backend = backend.clone();
+            async move {
+                let mut files = Vec::new();
+                for file in &handover.files {
+                    let data = backend
+                        .download_session_file(&handover.session_id, &handover.user_id, &file.key)
+                        .await?;
+                    files.push((file.name.clone(), data));
+                }
+                anyhow::Ok(files)
+            }
+        };
+        let _ = ctx.spawn(download, move |me, files, ctx| {
+            let outcome = match files {
+                Ok(files) => me.paste_received_files(files, ctx),
+                Err(error) => {
+                    log::warn!("Could not download files a viewer handed over: {error:#}");
+                    Outcome::Failed {
+                        error: format!("The owner's Ferry could not download the files: {error:#}"),
+                    }
+                }
+            };
+            network.update(ctx, |network, _| network.answer_files(&handover, outcome));
+            // The files are here now, or will not come: either way they leave the session's
+            // folder.
+            let keys: Vec<String> = handover.files.iter().map(|file| file.key.clone()).collect();
+            let _ = ctx.spawn(
+                async move {
+                    backend
+                        .remove_session_files(&handover.session_id, &handover.user_id, &keys)
+                        .await
+                },
+                |_, removed, _| {
+                    if let Err(error) = removed {
+                        log::warn!("Could not remove files a viewer handed over: {error:#}");
+                    }
+                },
+            );
+        });
+    }
+
+    /// Puts files from a viewer into the clipboard folder and their paths into the session:
+    /// typed into the program that runs, or else left to the viewer, who puts them into its
+    /// command. Paths are on the host for a remote session, where the attached ferry-remote
+    /// copies the files.
+    fn paste_received_files(
+        &mut self,
+        files: Vec<(String, Vec<u8>)>,
+        ctx: &mut ViewContext<Self>,
+    ) -> Outcome {
+        let failed = |error: String| Outcome::Failed { error };
+        let names = match remote_clipboard::store_received(files) {
+            remote_clipboard::Paste::Files(names) => names,
+            remote_clipboard::Paste::Text => return failed("No files arrived.".to_owned()),
+            remote_clipboard::Paste::TooLarge(name) => {
+                return failed(format!("{name} is over 20 MB."))
+            }
+            remote_clipboard::Paste::Failed(error) => {
+                return failed(format!(
+                    "The owner's Ferry could not keep the files: {error}"
+                ))
+            }
+        };
+        // The account's other installations get the files too.
+        ClipboardSync::handle(ctx).update(ctx, |sync, ctx| sync.sync(ctx));
+        let remote = self.remote_link_state.is_some();
+        let running = self.is_long_running();
+        let paths = if remote {
+            remote_clipboard::host_paths(&names)
+        } else {
+            remote_clipboard::local_paths(&names)
+        };
+        match (remote, running) {
+            (true, true) => self.write_to_pty(remote_clipboard::paste_request(&names), ctx),
+            (true, false) => self.write_to_pty(remote_clipboard::sync_request(), ctx),
+            (false, true) => self.write_viewer_bytes_to_pty(paths.join(" ").into_bytes(), ctx),
+            (false, false) => {}
+        }
+        Outcome::Pasted {
+            paths,
+            typed: running,
+        }
     }
 
     /// Shows the bar for a remote session's connection going down or coming back: `before` and

@@ -248,11 +248,15 @@ async fn run(
     listener: &Arc<dyn ShareListener>,
     mut commands: tokio::sync::mpsc::UnboundedReceiver<Command>,
 ) -> String {
-    let Transport {
-        mut sink,
-        mut stream,
-        driver,
-    } = share(backend(account, link), identity(account));
+    // The phone takes no files from viewers: dropping its desk has them told so.
+    let (
+        Transport {
+            mut sink,
+            mut stream,
+            driver,
+        },
+        _,
+    ) = share(backend(account, link), identity(account));
     let driver = runtime().spawn(driver);
     // Output from now on is kept for the share, so none is lost while it is set up.
     let (snapshot, size, mut output) = feed.start();

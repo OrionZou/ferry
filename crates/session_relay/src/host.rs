@@ -28,6 +28,7 @@ use session_sharing_protocol::sharer::{
 use session_sharing_protocol::viewer::{self, FailedToJoinReason, RoleUpdatedReason};
 use uuid::Uuid;
 
+use crate::session_files::{self, HandedFile, Handover, Outcome};
 use crate::wire::ViewerFrame;
 
 /// Terminal events are resent in batches of roughly this many bytes of terminal output.
@@ -55,6 +56,8 @@ pub enum Output {
         conn: String,
         payload: LinePayload,
     },
+    /// Pass files a viewer who may type into the session handed over on to the sharer's app.
+    FilesHanded(Handover),
     /// Change something in the session's database records.
     Backend(BackendRequest),
     /// The account no longer has access: stop using its private line. Should it be given
@@ -68,6 +71,8 @@ pub enum Output {
 pub enum LinePayload {
     Message(Box<viewer::DownstreamMessage>),
     Events(Vec<OrderedTerminalEvent>),
+    /// What became of the files the viewer handed over.
+    Files(Outcome),
 }
 
 /// A change to the session's database records. The host learns the outcome of the first
@@ -445,7 +450,60 @@ impl Host {
                 self.replay_events(user_id, conn, from)
             }
             ViewerFrame::Leave => self.on_viewer_disconnected(conn),
+            ViewerFrame::Files { files } => self.on_files_handed(user_id, conn, files),
         }
+    }
+
+    /// Passes files the viewer put into the session's folder on to the sharer's app, when the
+    /// viewer may type into the session; the files go in its stead.
+    fn on_files_handed(
+        &mut self,
+        user_id: &str,
+        conn: &str,
+        files: Vec<HandedFile>,
+    ) -> Vec<Output> {
+        let Some(index) = self.viewer_index(user_id, conn) else {
+            // Not joined: the viewer has to initialize first.
+            return Vec::new();
+        };
+        let refuse = |error: &str| {
+            vec![Output::ToViewer {
+                user_id: user_id.to_owned(),
+                conn: conn.to_owned(),
+                payload: LinePayload::Files(Outcome::Failed {
+                    error: error.to_owned(),
+                }),
+            }]
+        };
+        let can_execute = self
+            .users
+            .get(user_id)
+            .is_some_and(|user| user.role.can_execute());
+        if !can_execute {
+            return refuse("Only participants who can edit the session can hand files to it.");
+        }
+        if let Err(error) = session_files::check_files(&files) {
+            return refuse(&format!("{error:#}"));
+        }
+        vec![Output::FilesHanded(Handover {
+            session_id: self.session_id.to_string(),
+            user_id: user_id.to_owned(),
+            conn: conn.to_owned(),
+            participant_id: self.viewers[index].info.id.clone(),
+            files,
+        })]
+    }
+
+    /// Answers the viewer that handed files over.
+    pub fn on_files_reply(&mut self, reply: session_files::Reply) -> Vec<Output> {
+        if self.has_ended || self.viewer_index(&reply.user_id, &reply.conn).is_none() {
+            return Vec::new();
+        }
+        vec![Output::ToViewer {
+            user_id: reply.user_id,
+            conn: reply.conn,
+            payload: LinePayload::Files(reply.outcome),
+        }]
     }
 
     /// Records that the connection `conn` is gone.

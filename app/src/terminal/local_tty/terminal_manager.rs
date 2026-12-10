@@ -12,6 +12,7 @@ use anyhow::Context as _;
 use async_broadcast::InactiveReceiver;
 use parking_lot::{FairMutex, Mutex};
 use pathfinder_geometry::vector::Vector2F;
+use session_relay::session_files::Outcome;
 use session_sharing_protocol::common::{
     ActivePrompt, CommandExecutionFailureReason, WriteToPtyFailureReason,
 };
@@ -1187,6 +1188,31 @@ impl TerminalManager {
                             ctx,
                         );
                     });
+                });
+            }
+            NetworkEvent::FilesHanded(handover) => {
+                // As for typing: only a viewer who may still edit the session.
+                let can_execute = terminal_view
+                    .as_ref(ctx)
+                    .shared_session_presence_manager()
+                    .and_then(|manager| manager.as_ref(ctx).viewer_role(&handover.participant_id))
+                    .is_some_and(|role| role.can_execute());
+                if !can_execute {
+                    network.update(ctx, |network, _| {
+                        network.answer_files(
+                            handover,
+                            Outcome::Failed {
+                                error: "Only participants who can edit the session can hand \
+                                        files to it."
+                                    .to_owned(),
+                            },
+                        )
+                    });
+                    return;
+                }
+                let network = network.clone();
+                terminal_view.update(ctx, |view, ctx| {
+                    view.paste_handed_files(handover.clone(), network, ctx);
                 });
             }
             NetworkEvent::WriteToPtyRequested { id, bytes } => {

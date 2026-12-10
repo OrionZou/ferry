@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use session_sharing_protocol::common::OrderedTerminalEvent;
 use session_sharing_protocol::viewer::{DownstreamMessage, UpstreamMessage};
 
+use crate::session_files::{HandedFile, Outcome};
+
 /// The broadcast event that carries frames from the sharer to viewers.
 pub const DOWN_EVENT: &str = "down";
 
@@ -69,6 +71,8 @@ pub enum HostFrame {
         seq: u64,
         latest_event_no: Option<usize>,
     },
+    /// What became of the files this viewer handed over ([`ViewerFrame::Files`]).
+    FilesPasted { seq: u64, outcome: Outcome },
 }
 
 /// What a viewer sends to the sharer.
@@ -80,6 +84,9 @@ pub enum ViewerFrame {
     Resend { from: usize },
     /// The viewer is leaving the session.
     Leave,
+    /// The viewer put these files into the session's folder of the `session-files` bucket
+    /// for the sharer to paste into the session (see [`crate::session_files`]).
+    Files { files: Vec<HandedFile> },
 }
 
 /// One piece of a compressed frame.

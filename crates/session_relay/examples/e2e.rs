@@ -149,7 +149,7 @@ async fn main() {
     let user_b = var("RELAY_USER_B");
 
     // --- The sharer starts a session ---------------------------------------------------
-    let transport = share(
+    let (transport, _files) = share(
         backend(var("RELAY_TOKEN_A")),
         identity(var("RELAY_USER_A"), "Sharer"),
     );
