@@ -75,6 +75,7 @@ pub(crate) fn initialize_app(app: &mut App) {
     app.add_singleton_model(|ctx| AutoupdateState::new(ServerApiProvider::as_ref(ctx).get()));
     app.add_singleton_model(|_| NetworkStatus::new());
     app.add_singleton_model(|_| SystemStats::new());
+    app.add_singleton_model(|_| crate::remote_hosts::pairing::DevicePairings::new_for_test());
     app.add_singleton_model(SyncQueue::mock);
     app.add_singleton_model(CloudModel::mock);
     app.add_singleton_model(UserWorkspaces::default_mock);
@@ -3846,6 +3847,132 @@ fn test_a_tab_still_attaching_to_a_remote_session_is_shown_again() {
             assert!(!workspace.show_tab_attached_to("b", "s1", ctx));
             assert!(workspace.show_tab_attached_to("a", "s1", ctx));
             assert_eq!(workspace.active_tab_index(), attaching_index);
+        });
+    });
+}
+
+#[test]
+fn test_remote_host_tabs_stay_in_their_group() {
+    let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
+    let _pinned_tabs_guard = FeatureFlag::PinnedTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+
+        let workspace = mock_workspace(&mut app);
+        workspace.update(&mut app, |workspace, ctx| {
+            // A local tab, two tabs on host "a", and a tab in a group of the user's.
+            workspace.add_terminal_tab(false, ctx);
+            workspace.move_active_tab_to_host_group("a", ctx);
+            workspace.add_terminal_tab(false, ctx);
+            workspace.move_active_tab_to_host_group("a", ctx);
+            workspace.add_terminal_tab(false, ctx);
+            let own_tab = workspace.active_tab_index();
+            workspace.handle_action(&WorkspaceAction::NewTabGroupFromTab(own_tab), ctx);
+            let own_group = workspace.tabs[workspace.active_tab_index()]
+                .group_id
+                .expect("the tab has a group");
+            let host_group = workspace
+                .tab_groups
+                .values()
+                .find(|group| group.remote_host.is_some())
+                .expect("host a has a group")
+                .id;
+            let local = workspace
+                .tabs
+                .iter()
+                .position(|tab| tab.group_id.is_none())
+                .expect("a local tab");
+            let host_tab = group_member_indices(&workspace.tabs, host_group)
+                .next()
+                .unwrap();
+
+            let layout = |workspace: &Workspace| {
+                workspace
+                    .tabs
+                    .iter()
+                    .map(|tab| (tab.pane_group.id(), tab.group_id, tab.pinned))
+                    .collect::<Vec<_>>()
+            };
+            let before = layout(workspace);
+            for action in [
+                WorkspaceAction::RemoveTabFromGroup(host_tab),
+                WorkspaceAction::NewTabGroupFromTab(host_tab),
+                WorkspaceAction::MoveTabToGroup {
+                    tab_index: host_tab,
+                    group_id: own_group,
+                },
+                WorkspaceAction::MoveTabToGroup {
+                    tab_index: local,
+                    group_id: host_group,
+                },
+                WorkspaceAction::PinTab(host_tab),
+                WorkspaceAction::UngroupTabs(host_group),
+                WorkspaceAction::NewTabInGroup(host_group),
+            ] {
+                workspace.handle_action(&action, ctx);
+                assert_eq!(layout(workspace), before, "{action:?} changed the tabs");
+            }
+            assert_eq!(workspace.tab_groups.len(), 2);
+
+            // Neither can a selection with one of the host's tabs.
+            workspace.activate_tab(host_tab, ctx);
+            workspace.tabs[local].in_multi_selection = true;
+            for action in [
+                WorkspaceAction::NewTabGroupFromSelectedTabs,
+                WorkspaceAction::MoveSelectedTabsToGroup {
+                    group_id: own_group,
+                },
+                WorkspaceAction::RemoveSelectedTabsFromGroup,
+            ] {
+                workspace.tabs[local].in_multi_selection = true;
+                workspace.handle_action(&action, ctx);
+                assert_eq!(layout(workspace), before, "{action:?} changed the tabs");
+            }
+            assert_eq!(workspace.tab_groups.len(), 2);
+            workspace.clear_tab_multi_selection(ctx);
+
+            // The menus don't offer it.
+            let labels = |index: usize, workspace: &Workspace, ctx: &AppContext| {
+                workspace.tabs[index]
+                    .menu_items(
+                        index,
+                        workspace.tabs.len(),
+                        &workspace.tab_groups,
+                        false,
+                        false,
+                        ctx,
+                    )
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        MenuItem::Item(fields) => Some(fields.label().to_string()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let host_labels = labels(host_tab, workspace, ctx);
+            for label in [
+                "Pin tab",
+                "New group with tab",
+                "Move to group",
+                "Remove from group",
+            ] {
+                assert!(!host_labels.iter().any(|l| l == label), "{label}");
+            }
+            // A local tab can move to the user's group, and not to the host's.
+            assert!(labels(local, workspace, ctx)
+                .iter()
+                .any(|l| l == "Move to group"));
+            let destinations: Vec<_> = workspace
+                .build_move_to_group_sidecar_items(Some(local))
+                .into_iter()
+                .filter_map(|item| match item {
+                    MenuItem::Item(fields) => Some(fields.label().to_string()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(destinations.len(), 1);
+            assert_ne!(destinations[0], "a");
         });
     });
 }

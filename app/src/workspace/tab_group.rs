@@ -1,5 +1,7 @@
 //! Tab group data model. Gated at runtime by `FeatureFlag::GroupedTabs`.
 
+use std::collections::HashMap;
+
 use uuid::Uuid;
 use warpui::elements::DraggableState;
 
@@ -33,8 +35,20 @@ pub struct TabGroup {
     /// True when this whole group is pinned to the front of the tab list.
     pub pinned: bool,
     /// The remote host whose tabs the group keeps together, for a group Ferry made. New
-    /// tabs opened from such a group do not join it.
+    /// tabs opened from such a group do not join it, and see [`is_host_group`].
     pub remote_host: Option<String>,
+}
+
+/// Whether `group_id` is a remote host's tab group. Such a group holds the host's sessions
+/// only, which Ferry puts there: they stay in it (they can be reordered within it), and other
+/// tabs can't join it.
+pub fn is_host_group(
+    tab_groups: &HashMap<TabGroupId, TabGroup>,
+    group_id: Option<TabGroupId>,
+) -> bool {
+    group_id
+        .and_then(|id| tab_groups.get(&id))
+        .is_some_and(|group| group.remote_host.is_some())
 }
 
 impl TabGroup {

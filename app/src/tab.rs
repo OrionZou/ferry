@@ -42,7 +42,7 @@ use crate::ui_components::icons::{Icon, ICON_DIMENSIONS};
 use crate::util::color::{coloru_with_opacity, Opacity};
 use crate::window_settings::WindowSettings;
 use crate::workspace::sync_inputs::SyncedInputState;
-use crate::workspace::tab_group::{TabGroup, TabGroupId};
+use crate::workspace::tab_group::{is_host_group, TabGroup, TabGroupId};
 use crate::workspace::tab_settings::{
     TabCloseButtonPosition, TabSettings, VerticalTabsDisplayGranularity,
 };
@@ -218,7 +218,7 @@ impl TabData {
         let mut menu_items = vec![];
 
         for section_items in [
-            self.pin_menu_items(index),
+            self.pin_menu_items(index, tab_groups),
             self.tab_group_menu_items(index, tab_groups),
             self.session_sharing_menu_items(index, ctx),
             self.copy_metadata_menu_items(pane_name_target, ctx),
@@ -565,8 +565,13 @@ impl TabData {
     }
 
     /// Pin/unpin entry for the per-tab right-click menu.
-    fn pin_menu_items(&self, index: usize) -> Vec<MenuItem<WorkspaceAction>> {
-        if !FeatureFlag::PinnedTabs.is_enabled() {
+    fn pin_menu_items(
+        &self,
+        index: usize,
+        tab_groups: &HashMap<TabGroupId, TabGroup>,
+    ) -> Vec<MenuItem<WorkspaceAction>> {
+        // Pinning takes a tab out of its group, and a remote host's tabs stay in its group.
+        if !FeatureFlag::PinnedTabs.is_enabled() || is_host_group(tab_groups, self.group_id) {
             return vec![];
         }
 
@@ -584,6 +589,8 @@ impl TabData {
     /// `New group with tab` (always available when the FF is on),
     /// `Move to group` (when at least one other group exists), and
     /// `Remove from group` (only when the tab is currently in a group).
+    /// None for a tab of a remote host's group, which stays in it; a remote host's group is
+    /// no destination either.
     ///
     /// The `Move to group` item is a submenu parent — selecting/hovering it
     /// opens a sidecar populated by the workspace; it has no
@@ -593,13 +600,15 @@ impl TabData {
         index: usize,
         tab_groups: &HashMap<TabGroupId, TabGroup>,
     ) -> Vec<MenuItem<WorkspaceAction>> {
-        if !FeatureFlag::GroupedTabs.is_enabled() {
+        if !FeatureFlag::GroupedTabs.is_enabled() || is_host_group(tab_groups, self.group_id) {
             return vec![];
         }
         let mut menu_items = vec![MenuItemFields::new("New group with tab")
             .with_on_select_action(WorkspaceAction::NewTabGroupFromTab(index))
             .into_item()];
-        let has_other_groups = tab_groups.keys().any(|gid| Some(*gid) != self.group_id);
+        let has_other_groups = tab_groups
+            .keys()
+            .any(|gid| Some(*gid) != self.group_id && !is_host_group(tab_groups, Some(*gid)));
         if has_other_groups {
             menu_items.push(MenuItemFields::new_submenu(MOVE_TO_GROUP_LABEL).into_item());
         }

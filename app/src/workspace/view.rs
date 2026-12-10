@@ -4875,6 +4875,10 @@ impl Workspace {
             return;
         };
         let previous_group_id = tab.group_id;
+        // A remote host's tabs stay in its group.
+        if self.is_host_group(previous_group_id) {
+            return;
+        }
 
         let group = TabGroup::new();
         let group_id = group.id;
@@ -4928,8 +4932,12 @@ impl Workspace {
             log::debug!("move_tab_to_group: tab_index {tab_index} out of bounds");
             return;
         };
-        // No-op when the tab already belongs to the target group.
-        if tab.group_id == Some(group_id) {
+        // No-op when the tab already belongs to the target group. A remote host's tabs stay in
+        // its group, which takes no other tabs.
+        if tab.group_id == Some(group_id)
+            || self.is_host_group(tab.group_id)
+            || self.is_host_group(Some(group_id))
+        {
             return;
         }
         let previous_group_id = tab.group_id;
@@ -4964,6 +4972,10 @@ impl Workspace {
         let Some(previous_group_id) = tab.group_id else {
             return;
         };
+        // A remote host's tabs stay in its group.
+        if self.is_host_group(Some(previous_group_id)) {
+            return;
+        }
 
         // The target index is after the last tab in this group.
         // If this group was pinned, we want to move this tab after
@@ -4986,7 +4998,11 @@ impl Workspace {
     }
 
     fn ungroup_tabs(&mut self, group_id: TabGroupId, ctx: &mut ViewContext<Self>) {
-        if !FeatureFlag::GroupedTabs.is_enabled() || !self.tab_groups.contains_key(&group_id) {
+        // A remote host's tabs stay in its group.
+        if !FeatureFlag::GroupedTabs.is_enabled()
+            || !self.tab_groups.contains_key(&group_id)
+            || self.is_host_group(Some(group_id))
+        {
             return;
         }
         // Capture the group's contiguous member range and pinned state
@@ -5029,7 +5045,11 @@ impl Workspace {
     /// An active member reuses the normal new-tab inheritance + placement;
     /// otherwise the new tab is appended to the end of the group's run.
     fn new_tab_in_group(&mut self, group_id: TabGroupId, ctx: &mut ViewContext<Self>) {
-        if !FeatureFlag::GroupedTabs.is_enabled() || !self.tab_groups.contains_key(&group_id) {
+        // A remote host's group only takes the host's sessions, which Ferry puts there.
+        if !FeatureFlag::GroupedTabs.is_enabled()
+            || !self.tab_groups.contains_key(&group_id)
+            || self.is_host_group(Some(group_id))
+        {
             return;
         }
         let active_is_member = self
@@ -7056,9 +7076,10 @@ impl Workspace {
             vec![]
         };
 
-        let mut menu_items = vec![];
-        for section_items in [
-            pin_section,
+        // A remote host's group keeps its tabs, and only takes the host's sessions.
+        let membership_section = if self.is_host_group(Some(group_id)) {
+            vec![]
+        } else {
             vec![
                 MenuItemFields::new("Ungroup tabs")
                     .with_on_select_action(WorkspaceAction::UngroupTabs(group_id))
@@ -7066,7 +7087,13 @@ impl Workspace {
                 MenuItemFields::new("New tab in group")
                     .with_on_select_action(WorkspaceAction::NewTabInGroup(group_id))
                     .into_item(),
-            ],
+            ]
+        };
+
+        let mut menu_items = vec![];
+        for section_items in [
+            pin_section,
+            membership_section,
             move_section,
             vec![MenuItemFields::new("Rename")
                 .with_on_select_action(WorkspaceAction::RenameTabGroup(group_id))
@@ -18465,8 +18492,11 @@ impl Workspace {
         }
 
         let source_is_single_tab = self.tabs.len() == 1;
+        // A remote host's tabs stay in its group, so they don't leave for another window.
+        let in_host_group = self.is_host_group(self.tabs[current_index].group_id);
         if (is_drag_outside_tab_bar || source_is_single_tab)
             && FeatureFlag::DragTabsToWindows.is_enabled()
+            && !in_host_group
         {
             let source_was_single_tab = source_is_single_tab;
             if !source_was_single_tab {
@@ -18585,8 +18615,12 @@ impl Workspace {
             };
             let hovered_group = self.target_group_at_axis(midpoint_drag, use_vertical_tabs, ctx);
             let source_group = self.tabs[current_index].group_id;
-            let expanded_target =
-                hovered_group.filter(|gid| !self.tab_groups.get(gid).is_some_and(|g| g.collapsed));
+            // A remote host's group takes no other tabs: over it, a tab is outside any group
+            // (and hops past it below, as past a collapsed group).
+            let expanded_target = hovered_group.filter(|gid| {
+                !self.tab_groups.get(gid).is_some_and(|g| g.collapsed)
+                    && (Some(*gid) == source_group || !self.is_host_group(Some(*gid)))
+            });
             // A pinned tab keeps its individual pin while dragging over a
             // pinned group (it's committed on drop — see the `DropTab` handler).
             let was_pinned = self.tabs[current_index].pinned;
@@ -18598,7 +18632,8 @@ impl Workspace {
             let pinned_into_unpinned_group =
                 was_pinned && expanded_target.is_some() && !target_group_pinned;
 
-            if expanded_target != source_group && !pinned_into_unpinned_group {
+            // A remote host's tabs stay in its group: they only reorder within it.
+            if expanded_target != source_group && !pinned_into_unpinned_group && !in_host_group {
                 // Check if a tab is being dragged out of a pinned group.
                 // If the tab is currently pinned, that means the user is
                 // repositioning it within the pinned area, and passed over
@@ -18662,17 +18697,24 @@ impl Workspace {
                 return;
             }
 
-            // Prevent dropping into a collapsed group: if the swap target is a
-            // collapsed-group member the dragged tab doesn't belong to, hop
-            // past the whole block instead of swapping into it.
+            // A remote host's tab stays within its group's block.
             let dragged_group = self.tabs[current_index].group_id;
+            if in_host_group && self.tabs[new_index].group_id != dragged_group {
+                return;
+            }
+
+            // Prevent dropping into a collapsed group, or a remote host's group:
+            // if the swap target is a member of such a group the dragged tab
+            // doesn't belong to, hop past the whole block instead of swapping
+            // into it.
             let neighbor_collapsed_group = self
                 .tabs
                 .get(new_index)
                 .and_then(|t| t.group_id)
                 .filter(|gid| {
                     Some(*gid) != dragged_group
-                        && self.tab_groups.get(gid).is_some_and(|g| g.collapsed)
+                        && (self.tab_groups.get(gid).is_some_and(|g| g.collapsed)
+                            || self.is_host_group(Some(*gid)))
                 });
             if let Some(group_id) = neighbor_collapsed_group {
                 if let Some((first, last)) = group_member_index_range(&self.tabs, group_id) {

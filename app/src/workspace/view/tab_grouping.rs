@@ -9,7 +9,7 @@ use crate::menu::{MenuItem, MenuItemFields};
 use crate::tab::{SelectedTabColor, TabData, MOVE_TO_GROUP_LABEL};
 use crate::ui_components::color_dot::TAB_COLOR_OPTIONS;
 use crate::workspace::action::{TabContextMenuAnchor, WorkspaceAction};
-use crate::workspace::tab_group::{TabGroup, TabGroupId};
+use crate::workspace::tab_group::{is_host_group, TabGroup, TabGroupId};
 use crate::workspace::util::PaneViewLocator;
 
 /// The color of a remote host's tab group: one of the tab colors, picked from its name, so
@@ -24,6 +24,21 @@ pub(crate) fn host_group_color(host: &str) -> warp_core::ui::theme::AnsiColorIde
 
 // TODO(johnturcoo) move tab grouping helpers here from workspace/view.rs.
 impl Workspace {
+    /// Whether `group_id` is a remote host's tab group, whose tabs stay in it and which no
+    /// other tab joins (see [`is_host_group`]).
+    pub(super) fn is_host_group(&self, group_id: Option<TabGroupId>) -> bool {
+        is_host_group(&self.tab_groups, group_id)
+    }
+
+    /// Whether the multi-tab selection has a tab of a remote host's group, which can't be
+    /// regrouped.
+    fn selection_has_host_tab(&self) -> bool {
+        self.selected_tab_indices()
+            .iter()
+            .filter_map(|index| self.tabs.get(*index))
+            .any(|tab| self.is_host_group(tab.group_id))
+    }
+
     /// Shows the tab already attached to the ferry-remote session `session` of the remote
     /// host `host`, focusing the pane attached to it. Returns whether there was one. A tab is
     /// attached while its worker runs and reports the session; it is the host's when it is in
@@ -275,6 +290,9 @@ impl Workspace {
         if !FeatureFlag::GroupedTabs.is_enabled() {
             return;
         }
+        if self.selection_has_host_tab() {
+            return;
+        }
         let selected_indices = self.selected_tab_indices();
 
         // Should be unreachable: the multi-tab menu only opens when 2+ tabs
@@ -379,7 +397,11 @@ impl Workspace {
         group_id: TabGroupId,
         ctx: &mut ViewContext<Self>,
     ) {
-        if !FeatureFlag::GroupedTabs.is_enabled() || !self.tab_groups.contains_key(&group_id) {
+        if !FeatureFlag::GroupedTabs.is_enabled()
+            || !self.tab_groups.contains_key(&group_id)
+            || self.is_host_group(Some(group_id))
+            || self.selection_has_host_tab()
+        {
             return;
         }
         let selected_indices = self.selected_tab_indices();
@@ -460,7 +482,11 @@ impl Workspace {
         if !FeatureFlag::GroupedTabs.is_enabled() {
             return;
         }
-        let Some(group_id) = self.selection_shared_group() else {
+        let Some(group_id) = self
+            .selection_shared_group()
+            // A remote host's tabs stay in its group.
+            .filter(|group_id| !self.is_host_group(Some(*group_id)))
+        else {
             // Only a single-group selection has an unambiguous group to leave.
             self.clear_tab_multi_selection(ctx);
             return;
@@ -531,7 +557,11 @@ impl Workspace {
     /// the selection: "Create group from tabs" is always there; "Remove from
     /// group" only when the selection has an unambiguous group; "Move to
     /// group" only when there's a destination group worth offering.
+    /// None when the selection has a tab of a remote host's group, which stays in it.
     fn tab_selection_menu_items(&self) -> Vec<MenuItem<WorkspaceAction>> {
+        if self.selection_has_host_tab() {
+            return Vec::new();
+        }
         let shared_group = self.selection_shared_group();
         let mut menu_items = vec![MenuItemFields::new("Create group from tabs")
             .with_on_select_action(WorkspaceAction::NewTabGroupFromSelectedTabs)
@@ -547,10 +577,9 @@ impl Workspace {
         }
 
         // Offer "Move to group" only when another group is available.
-        let has_destination_group = self
-            .tab_groups
-            .keys()
-            .any(|group_id| Some(*group_id) != shared_group);
+        let has_destination_group = self.tab_groups.keys().any(|group_id| {
+            Some(*group_id) != shared_group && !self.is_host_group(Some(*group_id))
+        });
         if has_destination_group {
             menu_items.push(MenuItemFields::new_submenu(MOVE_TO_GROUP_LABEL).into_item());
         }
@@ -574,6 +603,12 @@ impl Workspace {
         }
 
         let menu_items = self.tab_selection_menu_items();
+        if menu_items.is_empty() {
+            // Nothing to do with these tabs together: the tab's own menu instead.
+            self.clear_tab_multi_selection(ctx);
+            self.toggle_tab_right_click_menu(tab_index, anchor, ctx);
+            return;
+        }
         ctx.update_view(&self.tab_right_click_menu, |context_menu, view_ctx| {
             context_menu.set_items(menu_items, view_ctx);
         });
@@ -636,6 +671,10 @@ impl Workspace {
         };
         if tab.pinned {
             log::debug!("pin_tab: tab {tab_index} is already pinned");
+            return;
+        }
+        // Pinning takes the tab out of its group, and a remote host's tabs stay in its group.
+        if self.is_host_group(tab.group_id) {
             return;
         }
         let previous_group_id = tab.group_id;
@@ -753,7 +792,7 @@ impl Workspace {
             .tab_groups
             .keys()
             .copied()
-            .filter(|gid| Some(*gid) != excluded_group)
+            .filter(|gid| Some(*gid) != excluded_group && !self.is_host_group(Some(*gid)))
             .filter_map(|gid| {
                 group_member_indices(&self.tabs, gid)
                     .next()

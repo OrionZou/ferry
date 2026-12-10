@@ -55,6 +55,18 @@ impl DevicePairings {
         model
     }
 
+    /// A model that never asks the backend, and touches no files.
+    #[cfg(test)]
+    pub fn new_for_test() -> Self {
+        Self {
+            device_id: String::new(),
+            home: PathBuf::new(),
+            pending: None,
+            seen: HashSet::new(),
+            polling: false,
+        }
+    }
+
     /// The request waiting for the user's answer.
     pub fn pending(&self) -> Option<&PairingRequest> {
         self.pending.as_ref()
