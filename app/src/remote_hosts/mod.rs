@@ -10,7 +10,7 @@
 pub mod pairing;
 pub mod view;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -744,17 +744,51 @@ impl RemoteHosts {
                     .backend
                     .remove_other_device_visitors(&device_id, &keys)
                     .await?;
-                anyhow::Ok(())
+                // The devices the links may refer to: one removed from the account since the
+                // list was last read would make the database turn all of them down.
+                let device_ids: HashSet<String> = access
+                    .backend
+                    .devices()
+                    .await?
+                    .iter()
+                    .filter_map(|row| Some(row.get("id")?.as_str()?.to_owned()))
+                    .collect();
+                anyhow::Ok(device_ids)
             },
-            |me, result, ctx| {
-                if let Err(error) = result {
-                    log::warn!("Could not report this device to the account: {error:#}");
-                    return;
+            |me, result, ctx| match result {
+                Ok(device_ids) => {
+                    me.forget_removed_devices(&device_ids, ctx);
+                    // Its links refer to its row, which exists now.
+                    me.report_device_links(ctx);
                 }
-                // Its links refer to its row, which exists now.
-                me.report_device_links(ctx);
+                Err(error) => {
+                    log::warn!("Could not report this device to the account: {error:#}");
+                }
             },
         );
+    }
+
+    /// Drops the devices that are no longer in the account, whose ids are not `device_ids`.
+    fn forget_removed_devices(
+        &mut self,
+        device_ids: &HashSet<String>,
+        ctx: &mut ModelContext<Self>,
+    ) {
+        let is_kept = |entry: &HostEntry| match &entry.kind {
+            EntryKind::Device(device) => device_ids.contains(&device.id),
+            EntryKind::Alias(_) => true,
+        };
+        if self.entries.iter().all(is_kept) {
+            return;
+        }
+        let entries = self
+            .entries
+            .iter()
+            .filter(|entry| is_kept(entry))
+            .cloned()
+            .collect();
+        self.set_entries(entries, ctx);
+        ctx.notify();
     }
 }
 
