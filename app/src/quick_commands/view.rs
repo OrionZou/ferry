@@ -1,7 +1,8 @@
 //! The quick commands table: one row per short command and host, with the full command that
 //! runs there. Changes are saved as they are made.
 
-use remote_hosts::quick_commands::{QuickCommand, ANY_HOST, LOCAL_HOST};
+use remote_hosts::device::local_hostname;
+use remote_hosts::quick_commands::{same_host, QuickCommand, ANY_HOST, LOCAL_HOST};
 use warp_core::ui::theme::color::internal_colors;
 use warp_core::ui::Icon as WarpIcon;
 use warpui::elements::{
@@ -153,7 +154,8 @@ impl QuickCommandsTable {
     fn host_choices(current: &str, app: &AppContext) -> Vec<(String, String)> {
         let mut choices = vec![(
             LOCAL_HOST.to_owned(),
-            format!("{LOCAL_HOST} ({})", i18n::tr("this computer")),
+            // `Host` is a different machine on each computer, so it shows this one's name.
+            i18n::tr!("{name} (this computer)", name = local_hostname()),
         )];
         if app.has_singleton_model::<RemoteHosts>() {
             for name in RemoteHosts::as_ref(app).ssh_names() {
@@ -206,7 +208,7 @@ impl QuickCommandsTable {
             i18n::tr("e.g. cd ~/repos/app && ./deploy.sh"),
             ctx,
         );
-        let host_value = if row.host.trim().is_empty() {
+        let host_value = if row.host.trim().is_empty() || same_host(&row.host, &local_hostname()) {
             LOCAL_HOST.to_owned()
         } else {
             row.host.trim().to_owned()
@@ -370,7 +372,7 @@ impl View for QuickCommandsTable {
 
         let hint = Text::new(
             i18n::tr(
-                "Typing a short command in a terminal runs the full command set for the host the terminal is on; anything typed after it is added to the end. Host is this computer, * is any other host.",
+                "Typing a short command in a terminal runs the full command set for the host the terminal is on; anything typed after it is added to the end. * is any other host.",
             )
             .to_owned(),
             appearance.ui_font_family(),
