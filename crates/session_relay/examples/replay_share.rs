@@ -85,6 +85,7 @@ async fn main() {
                 display_name: "Replay".to_owned(),
                 photo_url: None,
                 email: None,
+                is_anonymous: false,
             },
         },
     );

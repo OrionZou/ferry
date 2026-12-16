@@ -59,6 +59,7 @@ pub fn relay_access(ctx: &AppContext) -> Option<RelayAccess> {
                 display_name,
                 photo_url: auth_state.user_photo_url(),
                 email,
+                is_anonymous: false,
             },
         },
     })

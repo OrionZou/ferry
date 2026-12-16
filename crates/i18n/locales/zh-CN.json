@@ -1875,6 +1875,7 @@
   "View pull request on GitHub": "在 GitHub 上查看拉取请求",
   "View {manager} CLI installation documentation": "查看 {manager} CLI 安装文档",
   "Viewing": "查看中",
+  "Visitor {id}": "游客 {id}",
   "Waiting for {name}...": "正在等待 {name}...",
   "Warning": "警告",
   "Warp API Key": "Warp API 密钥",

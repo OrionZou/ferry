@@ -153,6 +153,7 @@ pub(crate) fn identity(account: &ShareAccount) -> Identity {
             display_name,
             photo_url: None,
             email: account.email.clone().filter(|email| !email.is_empty()),
+            is_anonymous: false,
         },
     }
 }

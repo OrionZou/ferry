@@ -144,7 +144,9 @@ impl Backend {
         let rows = self
             .request(
                 Method::Get,
-                &format!("/rest/v1/profiles?id=eq.{user_id}&select=display_name,avatar_url"),
+                &format!(
+                    "/rest/v1/profiles?id=eq.{user_id}&select=display_name,avatar_url,is_anonymous"
+                ),
                 None,
             )
             .await?;
@@ -160,6 +162,10 @@ impl Backend {
             display_name: text("display_name").unwrap_or_default(),
             photo_url: text("avatar_url"),
             email: None,
+            is_anonymous: row
+                .and_then(|row| row.get("is_anonymous"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         })
     }
 

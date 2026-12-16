@@ -47,6 +47,7 @@ fn identity(user_id: String, name: &str) -> Identity {
             display_name: name.to_owned(),
             photo_url: None,
             email: None,
+            is_anonymous: false,
         },
     }
 }

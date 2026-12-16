@@ -14,6 +14,7 @@ fn profile(name: &str) -> Profile {
         display_name: name.to_owned(),
         photo_url: None,
         email: Some(format!("{name}@example.com")),
+        is_anonymous: false,
     }
 }
 
@@ -781,4 +782,104 @@ fn answers_to_gone_connections_are_dropped() {
         },
     });
     assert!(out.is_empty());
+}
+
+const VISITOR: &str = "1a2b3c4d-visitor";
+
+fn visitor_profile() -> Profile {
+    Profile {
+        is_anonymous: true,
+        ..Profile::default()
+    }
+}
+
+/// Joins an anonymous visitor through `conn`, registered with `role` as if the database had
+/// granted it, and returns the participant id it was given.
+fn join_visitor(host: &mut Host, conn: &str, role: Role) -> ParticipantId {
+    host.register_user(VISITOR.to_owned(), visitor_profile(), role);
+    let out = host.on_viewer_frame(VISITOR, conn, viewer_init(None, None));
+    match line_messages(&out, conn).as_slice() {
+        [viewer::DownstreamMessage::JoinedSuccessfully { viewer_id, .. }] => viewer_id.clone(),
+        _ => panic!("expected the visitor to join"),
+    }
+}
+
+#[test]
+fn visitors_are_readers_whatever_they_were_registered_with() {
+    let mut host = new_host();
+    let visitor = join_visitor(&mut host, "c1", Role::Executor);
+
+    let out = host.on_viewer_frame(
+        VISITOR,
+        "c1",
+        message(viewer::UpstreamMessage::ExecuteCommand {
+            buffer_id: BufferId::from("block-0".to_owned()),
+            command: "rm -rf /".to_owned(),
+        }),
+    );
+    assert!(sharer_messages(&out).is_empty());
+
+    let list = host.participant_list();
+    let entry = list
+        .viewers
+        .iter()
+        .find(|viewer| viewer.info.id == visitor)
+        .expect("the visitor is listed");
+    assert_eq!(entry.role, Role::Reader);
+    assert!(entry.info.profile_data.display_name.ends_with("1a2b"));
+}
+
+#[test]
+fn visitors_role_requests_are_declined_without_asking_the_sharer() {
+    let mut host = new_host();
+    join_visitor(&mut host, "c1", Role::Reader);
+
+    let out = host.on_viewer_frame(
+        VISITOR,
+        "c1",
+        message(viewer::UpstreamMessage::RequestRole(Role::Executor)),
+    );
+    assert!(sharer_messages(&out).is_empty());
+    assert!(matches!(
+        line_messages(&out, "c1").as_slice(),
+        [viewer::DownstreamMessage::RoleRequestResponse(
+            RoleRequestResponse::Rejected { .. }
+        )]
+    ));
+}
+
+#[test]
+fn the_sharer_cannot_give_visitors_edit_access() {
+    let mut host = new_host();
+    let visitor = join_visitor(&mut host, "c1", Role::Reader);
+
+    let out = host.on_sharer_message(sharer::UpstreamMessage::UpdateRole {
+        participant_id: visitor,
+        role: Role::Executor,
+    });
+    assert!(backend_requests(&out).is_empty());
+    assert!(broadcasts(&out).is_empty());
+    // The sharer's app is told the list as it stands, with the visitor still a reader.
+    assert!(matches!(
+        sharer_messages(&out).as_slice(),
+        [sharer::DownstreamMessage::ParticipantListUpdated(list)]
+            if list.viewers.iter().all(|viewer| viewer.role == Role::Reader)
+    ));
+
+    // Nor does opening the link for editing.
+    let bob = join(&mut host, BOB, "c2", Role::Reader);
+    let out = host.on_backend_result(BackendResult::LinkRoleSet {
+        role: Some(Role::Executor),
+        succeeded: true,
+    });
+    let changed: Vec<&ParticipantId> = broadcasts(&out)
+        .into_iter()
+        .filter_map(|message| match message {
+            viewer::DownstreamMessage::ParticipantRoleChanged { participant_id, .. } => {
+                Some(participant_id)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(changed, vec![&bob]);
 }

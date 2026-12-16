@@ -18,9 +18,10 @@ use session_sharing_protocol::common::{
     FailedToUpdateTeamAccessLevelReason, Guest, InputReplicaId, InputUpdateFailureReason,
     LinkAccessLevelUpdateResponse, OrderedTerminalEvent, OrderedTerminalEventType, ParticipantId,
     ParticipantInfo, ParticipantList, ParticipantPresenceUpdate, PresenceUpdate, PresentViewer,
-    ProfileData, RemoveGuestResponse, Role, RoleRequestId, RoleRequestResponse, Scrollback,
-    SessionId, SessionSecret, Sharer, TeamAccessLevelUpdateResponse, UpdatePendingUserRoleResponse,
-    Viewer, WindowSize, WriteToPtyFailureReason, WriteToPtyRequestId,
+    ProfileData, RemoveGuestResponse, Role, RoleRequestId, RoleRequestRejectedReason,
+    RoleRequestResponse, Scrollback, SessionId, SessionSecret, Sharer,
+    TeamAccessLevelUpdateResponse, UpdatePendingUserRoleResponse, Viewer, WindowSize,
+    WriteToPtyFailureReason, WriteToPtyRequestId,
 };
 use session_sharing_protocol::sharer::{
     self, ReconnectToken, ReconnectionFailedReason, RoleUpdateReason, SessionEndedReason,
@@ -40,6 +41,10 @@ pub struct Profile {
     pub display_name: String,
     pub photo_url: Option<String>,
     pub email: Option<String>,
+    /// Whether this is a visitor who watches without an account (a Supabase anonymous user).
+    /// Visitors may only ever read: the database keeps their role at reader, and so does the
+    /// host.
+    pub is_anonymous: bool,
 }
 
 /// Something the transport has to do on the host's behalf.
@@ -208,6 +213,11 @@ impl Host {
     /// Records that the account `user_id` has access to the session with `role`. The
     /// transport calls this once it has confirmed the account's access in the database.
     pub fn register_user(&mut self, user_id: String, profile: Profile, role: Role) {
+        let role = if profile.is_anonymous {
+            Role::Reader
+        } else {
+            role
+        };
         match self.users.get_mut(&user_id) {
             Some(user) => {
                 user.profile = profile;
@@ -719,6 +729,14 @@ impl Host {
                     viewer::DownstreamMessage::ParticipantPresenceUpdated(update),
                 ));
             }
+            Up::RequestRole(_) if self.is_anonymous(user_id) => {
+                // Visitors may only watch; there is nothing to ask the sharer.
+                out.push(reply(viewer::DownstreamMessage::RoleRequestResponse(
+                    RoleRequestResponse::Rejected {
+                        reason: RoleRequestRejectedReason::RejectedBySharer,
+                    },
+                )));
+            }
             Up::RequestRole(role) => {
                 let request_id = RoleRequestId::new();
                 self.viewers[index].role_request = Some(request_id.clone());
@@ -978,6 +996,12 @@ impl Host {
         if user.role == role {
             return Vec::new();
         }
+        if user.profile.is_anonymous && role != Role::Reader {
+            // Visitors may only watch. The sharer's app learns the role is unchanged.
+            return vec![to_sharer(
+                sharer::DownstreamMessage::ParticipantListUpdated(self.participant_list()),
+            )];
+        }
         user.role = role;
 
         let mut out = Vec::new();
@@ -1036,6 +1060,8 @@ impl Host {
                 out.extend(self.participants_changed());
             }
             Some(role) => {
+                // Visitors stay readers whatever the link allows.
+                link_users.retain(|user_id| !self.is_anonymous(user_id));
                 for user_id in link_users {
                     out.extend(self.set_user_role(
                         &user_id,
@@ -1149,6 +1175,12 @@ impl Host {
         }
     }
 
+    fn is_anonymous(&self, user_id: &str) -> bool {
+        self.users
+            .get(user_id)
+            .is_some_and(|user| user.profile.is_anonymous)
+    }
+
     fn viewer_index(&self, user_id: &str, conn: &str) -> Option<usize> {
         self.viewers
             .iter()
@@ -1169,9 +1201,16 @@ impl Host {
 }
 
 fn profile_data(user_id: &str, profile: &Profile, input_replica_id: InputReplicaId) -> ProfileData {
+    let display_name = if profile.is_anonymous {
+        // Visitors have no name; the start of their id tells them apart.
+        let id: String = user_id.chars().take(4).collect();
+        i18n::tr!("Visitor {id}", id = id)
+    } else {
+        profile.display_name.clone()
+    };
     ProfileData {
         firebase_uid: user_id.to_owned(),
-        display_name: profile.display_name.clone(),
+        display_name,
         photo_url: profile.photo_url.clone(),
         email: profile.email.clone(),
         input_replica_id,

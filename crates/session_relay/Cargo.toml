@@ -20,6 +20,7 @@ base64.workspace = true
 flate2 = "1.0.17"
 futures.workspace = true
 http_client = { workspace = true, optional = true }
+i18n.workspace = true
 instant.workspace = true
 log.workspace = true
 serde.workspace = true
