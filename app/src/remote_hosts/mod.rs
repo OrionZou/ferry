@@ -46,6 +46,9 @@ const ADDRESS_TIMEOUT: Duration = Duration::from_millis(1500);
 /// A refresh asked for within this long of the last one is skipped unless forced.
 const MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(20);
 
+/// How long after finding a host offline [`RemoteHosts::recheck_host_soon`] checks it again.
+const RECHECK_DELAY: Duration = Duration::from_secs(5);
+
 /// Identifies a host in the list across refreshes.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum HostKey {
@@ -163,6 +166,8 @@ pub struct RemoteHosts {
     /// The host names hosts reported, by the name the list shows them under (their SSH name),
     /// kept across runs. Quick commands use them to tell which host a terminal is on.
     hostnames: HashMap<String, String>,
+    /// Hosts with a check waiting to run (see [`Self::recheck_host_soon`]).
+    rechecks: HashSet<HostKey>,
 }
 
 impl Entity for RemoteHosts {
@@ -188,6 +193,7 @@ impl RemoteHosts {
             generation: 0,
             last_refresh: None,
             hostnames: load_hostnames(),
+            rechecks: HashSet::new(),
         };
         ctx.subscribe_to_model(&AuthManager::handle(ctx), |me, _, event, ctx| {
             if let AuthManagerEvent::AuthComplete = event {
@@ -559,6 +565,24 @@ impl RemoteHosts {
     ) {
         let key = key.clone();
         ctx.spawn(Timer::after(delay), move |me, _, ctx| {
+            let Some(entry) = me.entries.iter().find(|entry| entry.key == key).cloned() else {
+                return;
+            };
+            let generation = me.generation;
+            me.probe(entry, generation, ctx);
+            ctx.notify();
+        });
+    }
+
+    /// Checks the host `key` again in a little while, unless such a check is already waiting,
+    /// as for restored terminals waiting for an offline host to come back.
+    pub fn recheck_host_soon(&mut self, key: &HostKey, ctx: &mut ModelContext<Self>) {
+        if !self.rechecks.insert(key.clone()) {
+            return;
+        }
+        let key = key.clone();
+        ctx.spawn(Timer::after(RECHECK_DELAY), move |me, _, ctx| {
+            me.rechecks.remove(&key);
             let Some(entry) = me.entries.iter().find(|entry| entry.key == key).cloned() else {
                 return;
             };

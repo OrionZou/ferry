@@ -13109,9 +13109,10 @@ impl TerminalView {
     }
 
     /// Attaches this restored terminal again to the ferry-remote session `session` of the
-    /// remote host `host` once the host is found online. The terminal keeps its local shell
-    /// when the host is offline or is not found online in time (trying again on the next
-    /// start), when the host no longer has the session, and when the terminal is in use.
+    /// remote host `host` once the host is found online, checking an offline host again until
+    /// the wait is over. The terminal keeps its local shell when the host is not found online
+    /// in time (trying again on the next start), when the host no longer has the session, and
+    /// when the terminal is in use.
     pub fn reattach_remote_session(
         &mut self,
         host: String,
@@ -13135,10 +13136,23 @@ impl TerminalView {
         );
         let _ = ctx.spawn(
             async move { Timer::after(wait).await },
-            |me, _, _| {
+            |me, _, ctx| {
                 if me.is_awaiting_remote_host {
                     me.is_awaiting_remote_host = false;
-                    log::info!("Not attaching to a remote session again: its host was not found online in time");
+                    let hosts = RemoteHosts::as_ref(ctx);
+                    let status = me
+                        .remote_host
+                        .as_deref()
+                        .and_then(|host| hosts.entry_named(host))
+                        .and_then(|entry| hosts.status(&entry.key));
+                    match status {
+                        Some(HostStatus::Offline(reason)) => log::info!(
+                            "Not attaching to a remote session again: its host stayed offline ({reason:?})"
+                        ),
+                        Some(HostStatus::Online { .. } | HostStatus::Checking) | None => log::info!(
+                            "Not attaching to a remote session again: its host was not found online in time"
+                        ),
+                    }
                 }
             },
         );
@@ -13159,9 +13173,12 @@ impl TerminalView {
         };
         let attach = match hosts.status(&entry.key) {
             Some(HostStatus::Online { .. }) => hosts.session_attach(&entry.key, session, ctx),
+            // Right after starting (or waking) the network may not be up yet, so an offline host
+            // is checked again until the wait is over.
             Some(HostStatus::Offline(_)) => {
-                log::info!("Not attaching to remote session {session} again: {host} is offline");
-                self.is_awaiting_remote_host = false;
+                let key = entry.key.clone();
+                RemoteHosts::handle(ctx)
+                    .update(ctx, |hosts, ctx| hosts.recheck_host_soon(&key, ctx));
                 return;
             }
             Some(HostStatus::Checking) | None => return,
