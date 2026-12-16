@@ -1,4 +1,4 @@
-# Ferry 发布页：把 site/ 部署到 GitHub Pages（https://orionzou.github.io/ferry/）。
+# Ferry 发布页：把 site/ 部署到 GitHub Pages（https://ferry.fry.sarl/，自定义域名在仓库 Pages 设置里，DNS 在 Cloudflare）。
 #
 # 部署时把最新稳定版（releases/latest，和 App 自动更新同一个来源，即非草稿、非 prerelease 的
 # 最新发布）的版本号和安装包地址写进 latest.json，页面先用它显示下载链接，再用 GitHub 接口实时刷新。
