@@ -56,10 +56,14 @@ const TOKEN_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 /// How long to wait for Realtime to answer a request to join a channel.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// How often a viewer repeats its request to join until the sharer answers, and how often
-/// it gives up.
+/// How often a viewer repeats its request to join until the sharer answers, and after how
+/// many requests it gives up (about 40 seconds). The first request usually arrives before the
+/// sharer has opened the viewer's line, which takes it a few round trips, so the first few
+/// follow each other quickly.
+const QUICK_JOIN_REQUESTS: u32 = 8;
+const QUICK_JOIN_REQUEST_INTERVAL: Duration = Duration::from_millis(500);
 const JOIN_REQUEST_INTERVAL: Duration = Duration::from_secs(2);
-const MAX_JOIN_REQUESTS: u32 = 20;
+const MAX_JOIN_REQUESTS: u32 = 26;
 
 /// How long a viewer waits before asking again for terminal events it is missing.
 const RESEND_REQUEST_INTERVAL: Duration = Duration::from_secs(2);
@@ -223,17 +227,23 @@ enum Wake<T> {
     Tick,
 }
 
-/// Opens a Realtime connection and joins `topics` on it, in order.
+/// Opens a Realtime connection and joins `topics` on it.
 async fn connect_and_join(
     backend: &Backend,
     access_token: &str,
     presence_key: &str,
     topics: &[&str],
 ) -> anyhow::Result<(Realtime, Socket, Vec<Incoming>)> {
+    let (realtime, socket) = connect_realtime(backend).await?;
+    join_topics(realtime, socket, access_token, presence_key, topics).await
+}
+
+/// Opens a Realtime connection.
+async fn connect_realtime(backend: &Backend) -> anyhow::Result<(Realtime, Socket)> {
     // Opening the connection fails now and then on flaky networks and behind proxies, and
     // costs nothing to repeat.
     let mut attempt = 1;
-    let (mut realtime, socket) = loop {
+    let (realtime, socket) = loop {
         match Realtime::connect(&backend.project_url, &backend.api_key).await {
             Ok(connected) => break connected,
             Err(error) if attempt < MAX_CONNECT_ATTEMPTS => {
@@ -244,40 +254,52 @@ async fn connect_and_join(
             Err(error) => return Err(error),
         }
     };
-    let mut socket: Socket = socket.boxed();
+    Ok((realtime, socket.boxed()))
+}
+
+/// Joins `topics` on an open Realtime connection, all at once: each answer takes a round trip
+/// to the service.
+async fn join_topics(
+    mut realtime: Realtime,
+    mut socket: Socket,
+    access_token: &str,
+    presence_key: &str,
+    topics: &[&str],
+) -> anyhow::Result<(Realtime, Socket, Vec<Incoming>)> {
+    let mut unanswered = HashSet::new();
+    for topic in topics {
+        unanswered.insert(realtime.join(topic, access_token, presence_key).await?);
+    }
     // Whatever arrives while waiting for the answers is handed back to the caller.
     let mut backlog = Vec::new();
-    for topic in topics {
-        let reference = realtime.join(topic, access_token, presence_key).await?;
-        let deadline = Instant::now() + JOIN_TIMEOUT;
-        loop {
-            let frame = select! {
-                frame = socket.next().fuse() => frame,
-                _ = FutureExt::fuse(Timer::at(deadline)) => {
-                    bail!("the realtime service did not answer in time");
-                }
-            };
-            let Some(frame) = frame else {
-                bail!("the realtime service closed the connection");
-            };
-            let frame = frame.map_err(|error| anyhow!(error))?;
-            let Some(incoming) = frame.text().and_then(realtime::parse) else {
-                continue;
-            };
-            match incoming {
-                Incoming::Reply {
-                    reference: answered,
-                    ok,
-                    reason,
-                    ..
-                } if answered == reference => {
-                    if !ok {
-                        bail!("joining the session channel was refused: {reason}");
-                    }
-                    break;
-                }
-                other => backlog.push(other),
+    let deadline = Instant::now() + JOIN_TIMEOUT;
+    while !unanswered.is_empty() {
+        let frame = select! {
+            frame = socket.next().fuse() => frame,
+            _ = FutureExt::fuse(Timer::at(deadline)) => {
+                bail!("the realtime service did not answer in time");
             }
+        };
+        let Some(frame) = frame else {
+            bail!("the realtime service closed the connection");
+        };
+        let frame = frame.map_err(|error| anyhow!(error))?;
+        let Some(incoming) = frame.text().and_then(realtime::parse) else {
+            continue;
+        };
+        match incoming {
+            Incoming::Reply {
+                reference: answered,
+                ok,
+                reason,
+                ..
+            } if unanswered.contains(&answered) => {
+                if !ok {
+                    bail!("joining the session channel was refused: {reason}");
+                }
+                unanswered.remove(&answered);
+            }
+            other => backlog.push(other),
         }
     }
     Ok((realtime, socket, backlog))
@@ -627,13 +649,14 @@ impl SharerSession {
                     Some(profile) => {
                         Some((session_sharing_protocol::common::Role::Executor, profile))
                     }
-                    None => match backend.member_role(&session_id, &user_id).await {
-                        Ok(Some(role)) => {
-                            let profile = backend.profile(&user_id).await.unwrap_or_default();
-                            Some((role, profile))
-                        }
-                        Ok(None) => None,
-                        Err(error) => {
+                    // Both are looked up at once; the profile is only used with access.
+                    None => match futures::join!(
+                        backend.member_role(&session_id, &user_id),
+                        backend.profile(&user_id)
+                    ) {
+                        (Ok(Some(role)), profile) => Some((role, profile.unwrap_or_default())),
+                        (Ok(None), _) => None,
+                        (Err(error), _) => {
                             log::warn!("Could not check a viewer's access: {error:#}");
                             None
                         }
@@ -1070,18 +1093,29 @@ impl ViewerSession {
         let access_token = (backend.access_token)()
             .await
             .context("viewing a session requires being signed in")?;
-        match backend.join_session(session_id).await? {
+        // The connection is opened while access is confirmed; the channels are joined once it
+        // is, as that is what lets the account use them.
+        let (joined, connected) =
+            futures::join!(backend.join_session(session_id), connect_realtime(&backend));
+        match joined? {
             JoinOutcome::Joined(_) => {}
             // The protocol has no reason for an ended session; to the app it is gone.
             JoinOutcome::Ended => return Ok(Err(FailedToJoinReason::SessionNotFound)),
             JoinOutcome::NoAccess => return Ok(Err(FailedToJoinReason::SessionNotAccessible)),
         }
+        let (realtime, socket) = connected?;
 
         let conn = Uuid::new_v4().to_string();
         let main_topic = wire::main_topic(session_id);
         let line_topic = wire::line_topic(session_id, &identity.user_id);
-        let (mut realtime, socket, backlog) =
-            connect_and_join(&backend, &access_token, &conn, &[&main_topic, &line_topic]).await?;
+        let (mut realtime, socket, backlog) = join_topics(
+            realtime,
+            socket,
+            &access_token,
+            &conn,
+            &[&main_topic, &line_topic],
+        )
+        .await?;
         // This is how the sharer learns that there is someone to open a line to.
         realtime
             .track(&main_topic, json!({ "user": identity.user_id }))
@@ -1368,7 +1402,12 @@ impl ViewerSession {
                     return;
                 }
                 self.join_requests_sent += 1;
-                self.next_join_request = now + JOIN_REQUEST_INTERVAL;
+                self.next_join_request = now
+                    + if self.join_requests_sent <= QUICK_JOIN_REQUESTS {
+                        QUICK_JOIN_REQUEST_INTERVAL
+                    } else {
+                        JOIN_REQUEST_INTERVAL
+                    };
                 if let Ok(message) = viewer::UpstreamMessage::from_json(&request) {
                     self.send(&ViewerFrame::Message(Box::new(message))).await;
                 }
