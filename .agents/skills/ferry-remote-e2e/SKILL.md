@@ -108,6 +108,11 @@ Compare numbers with `docs/ferry-remote-weaknet.md` when changing the transport.
 ## Windows hosts
 
 There is no disposable Windows host; test on a Windows machine only with the user's go-ahead.
+Look first at what is there (`tasklist`, `ferry-remote.exe list --json`): with sessions of the
+user's running, do not replace the worker. Afterwards put back what was there: the worker
+(rename the old `ferry-remote.exe` aside before installing the test one, and remove the
+`conpty-<version>` folder the test one wrote next to it), and the test visitors in
+`clients.json`.
 
 - Stop the daemon with `taskkill /F /IM ferry-remote.exe`, then make sure
   `~/.ferry-remote/bin/ferry-remote.exe` is really gone before installing again (the exe stays
@@ -119,3 +124,27 @@ There is no disposable Windows host; test on a Windows machine only with the use
   ssh calls from Ferry must go through `ferry_remote::remote::run_to_completion`.
 - PowerShell reads redirected stdin itself and stalls on large binary input; installs send
   base64 lines read through `$input`.
+
+## Windows as the client
+
+To attach from a Windows machine to the Docker host here (with the Windows `ferry-remote.exe` in
+a console, or from Ferry there: see the Windows section of the `ferry-headless-ui` skill), give
+the Windows machine a way in over SSH:
+
+```bash
+ssh -f -N -o ExitOnForwardFailure=yes -R 2222:127.0.0.1:2222 <windows>   # the fixture's port, on Windows' own 127.0.0.1
+scp $T/id_test <windows>:<folder>/id_test
+ssh <windows> 'icacls %USERPROFILE%\<folder>\id_test /inheritance:r /grant:r <user>:F'   # ssh refuses a key others can read
+```
+
+and write a `Host` entry on Windows with `HostName 127.0.0.1`, the port, `User tester`,
+`IdentityFile C:/Users/<user>/<folder>/id_test`, `IdentitiesOnly yes`, `StrictHostKeyChecking no`
+and `UserKnownHostsFile NUL`. The tunnel carries TCP only: add `udp = false` to the host's
+`~/.ferry-remote/config.toml` before its first session, or the client waits for UDP that cannot
+arrive and then says it is blocked.
+
+- The Windows client needs a real console. Started from SSH it has none; start it on the desktop
+  (a scheduled task with `/IT` running a `.cmd` file) or in Ferry.
+- A `ferry-remote.exe` started inside a ferry-remote session on the same Windows machine hangs
+  while checking the host: not a way around the missing console.
+

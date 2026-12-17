@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Sends commands to ui-agent.ps1 running on a Windows desktop and prints what it answers.
+#
+#   WIN_HOST=my-windows WIN_DIR=ferry-uitest wui 'click 300 40' 'wait 800' 'shot after-click'
+#
+# WIN_HOST is the SSH destination, WIN_DIR the helper's folder inside the Windows user's home.
+# With GET=NAME the screenshot out\NAME.png is copied to $WUI_OUT (default: the current folder).
+set -u
+: "${WIN_HOST:?set WIN_HOST to the SSH destination of the Windows machine}"
+: "${WIN_DIR:?set WIN_DIR to the helper folder inside the Windows home}"
+name=$(date +%s%N | cut -c1-16)
+list=$(mktemp)
+trap 'rm -f "$list"' EXIT
+printf '%s\n' "$@" > "$list"
+windows_dir="%USERPROFILE%\\${WIN_DIR//\//\\}"
+# Copied under another name first, so that the helper never reads half a file.
+scp -q "$list" "$WIN_HOST:$WIN_DIR/cmd/$name.tmp" || exit 1
+ssh "$WIN_HOST" "ren $windows_dir\\cmd\\$name.tmp $name.txt" || exit 1
+for _ in $(seq 1 240); do
+  answer=$(ssh "$WIN_HOST" "type $windows_dir\\out\\$name.txt 2>nul")
+  if [ -n "$answer" ]; then
+    printf '%s\n' "$answer" | tr -d '\r'
+    if [ -n "${GET:-}" ]; then
+      scp -q "$WIN_HOST:$WIN_DIR/out/$GET.png" "${WUI_OUT:-.}/$GET.png" && echo "fetched ${WUI_OUT:-.}/$GET.png"
+    fi
+    exit 0
+  fi
+  sleep 0.5
+done
+echo "no answer: is ui-agent.ps1 running on $WIN_HOST?" >&2
+exit 1

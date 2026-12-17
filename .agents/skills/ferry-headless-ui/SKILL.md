@@ -1,6 +1,6 @@
 ---
 name: ferry-headless-ui
-description: Run Ferry on Linux under Xvfb with a throwaway profile and HOME to check UI changes, take screenshots or drive it with xdotool, without touching the user's desktop, account, sessions or installed Ferry. Use for visual checks, screenshots for README/release page, and reproducing UI bugs.
+description: Run Ferry on Linux under Xvfb with a throwaway profile and HOME to check UI changes, take screenshots or drive it with xdotool, without touching the user's desktop, account, sessions or installed Ferry. Use for visual checks, screenshots for README/release page, and reproducing UI bugs. Also covers checking the UI on a Windows desktop over SSH with a separate data profile.
 ---
 
 # Checking Ferry's UI headlessly (Linux)
@@ -128,6 +128,79 @@ that reveal the machine: `ls -l` (user names), `cat` on files (shows an "edit in
 prompts with real host names. Touch `$T/home/.hushlogin` and `~/.hushlogin` in containers to drop
 MOTD noise. Look at every screenshot before using it. Videos: a static ffmpeg is available via
 `uv tool run --from imageio-ffmpeg` (x11grab, drawtext, libx264).
+
+## On a Windows desktop
+
+Windows has no Xvfb. A test Ferry has to show its window on the desktop of a user who is logged
+on (and not at the lock screen), and a program started from SSH cannot open a window there.
+**Ask the user first**: a window appears on their screen, and the mouse is clicked and keys are
+typed there for a few minutes.
+
+Isolation, all of it, every time:
+
+- **A debug build with `WARP_DATA_PROFILE=<name>`.** It keeps its settings in `~\.ferry-<name>`,
+  its data and login in `%LOCALAPPDATA%\ferry\Ferry-<name>` and `%APPDATA%\ferry\Ferry-<name>`,
+  and so starts signed out. Release builds ignore the variable and use the user's real profile
+  and account: never start one for a test on a machine that has Ferry installed.
+- **Hosts.** Write `~\.ferry-<name>\ssh_config` before the first start, with the test hosts
+  only. When the file is missing Ferry writes its template, which includes the user's
+  `~/.ssh/config`: the devices panel would list the user's real hosts and check them.
+- **Network.** The helper below points every proxy variable at a closed port.
+
+Build in a worktree of its own (`git worktree add`), not in the user's checkout:
+`cargo build -p warp --bin ferry` and `cargo build -p ferry_remote` (Ferry runs the
+`ferry-remote.exe` next to `ferry.exe`). When `CARGO_TARGET_DIR` points at another checkout's
+build to save time, create `<worktree>\target\debug` first: `app/build.rs` copies `conpty.dll`
+there.
+
+`windows/ui-agent.ps1` runs on the desktop, starts Ferry and carries out commands: clicks,
+typing, and screenshots of Ferry's window only. `windows/wui` sends the commands from here.
+
+```bash
+export WIN_HOST=<ssh destination> WIN_DIR=ferry-uitest        # a folder in the Windows home
+W=.agents/skills/ferry-headless-ui/windows
+ssh $WIN_HOST "mkdir %USERPROFILE%\\$WIN_DIR"
+scp $W/ui-agent.ps1 $WIN_HOST:$WIN_DIR/
+# /IT: in that user's desktop session. LIMITED: not elevated, like a program the user starts.
+ssh $WIN_HOST 'schtasks /Create /TN FerryUiTest /SC ONCE /ST 23:59 /IT /RU <user> /RL LIMITED /F /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\Users\<user>\ferry-uitest\ui-agent.ps1 -Ferry C:\path\to\target\debug\ferry.exe -Profile uitest" & schtasks /Run /TN FerryUiTest'
+$W/wui info launch 'wait 14000' win 'place 40 40 1800 1140'
+GET=start WUI_OUT=$T $W/wui 'shot start'                       # look at it and measure, then
+$W/wui 'click 296 78' 'wait 1500' 'text work' 'key enter'
+$W/wui kill quit                                               # when done
+```
+
+- Positions are real pixels from the window's top left corner; on a display scaled to 150%,
+  Ferry's 1200x760 window is 1800x1140 of them. Take a screenshot and measure, as on Linux.
+- Clicks and keys only ever reach that Ferry: the helper refuses to click where another window
+  is, and to type while another window is in front (click into Ferry first). Text goes as
+  Unicode input, which a Chinese input method that is switched on leaves alone.
+- For what a click opens outside Ferry (Explorer, an editor): `snap` before the click, then
+  `newwin` names the new windows, which shows what opened, and `newwin close` closes them.
+- A notice is gone after 4 seconds, and a `wui` call takes a second or two. Put the wait and
+  the click on the notice in one call, started together with whatever makes the notice appear.
+- Ferry's log is `%LOCALAPPDATA%\ferry\Ferry-<name>\data\logs\ferry.log` (`ferry.log.old.0`
+  once Ferry has been started again); stdout and stderr stay empty.
+- **Stop Ferry with the helper's `kill`, not with `taskkill`.** Ferry's crash-recovery process
+  takes a killed Ferry for a crashed one and starts it again, and the shells of the tabs (in a
+  remote tab, with `ferry-remote.exe` and `ssh.exe`) stay behind with no window.
+- **A debug build closes a remote session's tab right after it attaches**: the thread that
+  reads the tab's output panics on a debug assertion (`Grid received input but did not receive
+  Reset Grid OSC`, in `app/src/terminal/model/grid/ansi_handler.rs`), which ends the programs in
+  the tab, while the tab goes on showing "connected". Release builds do not have the assertion.
+  Until that is fixed, take the `debug_assert!` out in the test worktree only.
+- `ssh -tt` to Windows does not run the command it is given when nothing is on its stdin, so
+  nothing can be started in a terminal that way.
+- Windows PowerShell's `Set-Content -Encoding UTF8` writes a byte-order mark, and JSON readers
+  such as ferry-remote's refuse the file then. To change a JSON file there, write it here and
+  `scp` it.
+
+For a remote session, let the Windows machine reach the Docker host of the `ferry-remote-e2e`
+skill (see "Windows as the client" there).
+
+Clean up: `wui kill quit`, `schtasks /Delete /TN FerryUiTest /F`, delete the helper's folder,
+`~\.ferry-<name>` and both `Ferry-<name>` folders, remove the worktree, and check that no
+`ferry.exe`, `ferry-remote.exe` or shell that Ferry started is left (their command lines contain
+`_warpOriginalPrompt`; `Get-CimInstance Win32_Process` shows command lines).
 
 ## Clean up
 
