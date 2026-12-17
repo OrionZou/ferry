@@ -96,11 +96,15 @@ Linux, macOS and Windows can all act as client and as remote host.
     reconnects over ssh instead.
 16. When using ssh only: a ping every 3 seconds, 10 seconds without any message counts as disconnected, and reconnection is
     retried at intervals starting at 0.5 seconds and doubling up to 10 seconds, until connected or the user disconnects.
-17. Disconnect notices: in Ferry (`FERRY_TERMINAL` non-empty), about 1.5 seconds into an outage the status bar at the top of
-    the pane turns red, and turns back to connected after recovery, with no notice written into the session output; in other
-    terminals, a line “连接中断，正在重连…（按 Ctrl-^ 再按 . 可断开）” (Connection lost, reconnecting… (press Ctrl-^ then . to
-    disconnect)) is printed, and after recovery a line “已重新连接。” (Reconnected.); these lines are not written inside
-    full-screen programs (alternate screen).
+17. Disconnect notices: in Ferry (`FERRY_TERMINAL` non-empty), once the remote side has not answered for about 1.5
+    seconds the status bar at the top of the pane turns red, and turns back to connected after recovery, with no notice
+    written into the session output; in other terminals, a line “连接中断，正在重连…（按 Ctrl-^ 再按 . 可断开）”
+    (Connection lost, reconnecting… (press Ctrl-^ then . to disconnect)) is printed, and after recovery a line
+    “已重新连接。” (Reconnected.); these lines are not written inside full-screen programs (alternate screen). On UDP
+    the 1.5 seconds count from when an answer was due: from the last output when output was streaming, from a
+    keystroke that is not confirmed, and on an idle session from the next heartbeat (one every 3 seconds), so an idle
+    session shows an outage 1.5 to 4.5 seconds after it began. An answer that is only late, or a single lost packet,
+    shows nothing. During one outage the notice appears once and stays until something arrives.
 18. When the link is losing packets (estimated loss rate above 1%, or a loss within the last 60 seconds), keystroke packets are
     sent a second time 15 ms later; Ctrl-C, Ctrl-\ and Ctrl-Z are always sent twice. Duplicate packets never duplicate input.
 19. When Ctrl-C, Ctrl-\ or Ctrl-Z is pressed during heavy output and the client is still 24 KB or more behind, it jumps

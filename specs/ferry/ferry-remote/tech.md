@@ -103,6 +103,11 @@ for PowerShell `& 'path' proxy`).
   and sending paced by RTT/window.
 - Outage recovery: while silent, the client probes every 100 ms for the first 10 minutes and every second after that; during the first 2 seconds of client silence the daemon proactively resends every 100 ms, and after that only replies to
   the client (so ARP retries don't drag recovery out to seconds); after 700 ms or more of silence, as soon as it hears from the client it immediately resends all unacknowledged output.
+- Silence (`UdpLink::silence`, which the notice after 1.5 seconds, the socket switch after 10 and the ssh fallback after 15 all go by): it starts when the client asked and
+  got no answer within the RTO, or with the last packet of output that was arriving steadily (less than 0.5 seconds apart) and stopped for several of its intervals; it
+  lasts until any packet arrives. The client asks with every packet that wants a reply or carries input; when it has heard nothing for 3 seconds and has asked
+  nothing, it sends a heartbeat. Silence is not counted from the last packet heard on an idle link: that made the wait for the next heartbeat count, so the notice showed
+  as soon as a heartbeat's answer was a few tens of milliseconds late.
 - Repeats under loss: when the estimated loss rate > 1% or there was a loss within 60 seconds, each keystroke packet is sent once more after 15 ms; interrupt keys are always repeated. Packets the other side deliberately repeated are not acknowledged.
 - When the daemon doesn't recognise a channel (it has restarted) it replies with a special plaintext packet (sequence = maximum value), and the client immediately reconnects over ssh. At most 256 channels;
   ones never connected are reclaimed after 2 minutes, silent ones after 7 days; after a session ends this is still reported for 30 seconds.
@@ -177,7 +182,7 @@ In the table below, `fr::` is short for `ferry_remote::`.
 | 14 | `fr::datagram::tests::sealed_packets_open_only_with_the_key_and_direction`; weak-network benchmark T4 |
 | 15 | `fr::datagram::tests::unknown_channel_replies_are_recognised`; manual: `restart-daemon`/kill the daemon while connected |
 | 16 | Weak-network benchmark T3/T4 (SSH-only group) |
-| 17 | `fr::terminal::tests::link_state_sequences_are_private_oscs`, `warp::terminal::model::ansi::tests::parse_ferry_remote_link_state`; manual: drop the network in Ferry and watch the status bar, watch the notice lines in an ordinary terminal |
+| 17 | `fr::terminal::tests::link_state_sequences_are_private_oscs`, `warp::terminal::model::ansi::tests::parse_ferry_remote_link_state`; `fr::udp_client::tests` (`a_heartbeat_answered_a_little_late_is_not_silence`, `silence_counts_from_the_question_that_got_no_answer`, `silence_lasts_until_something_arrives`, `output_that_stops_short_is_silence_from_its_last_packet`); manual: drop the network in Ferry and watch the status bar, watch the notice lines in an ordinary terminal (idle and while output streams, on the Docker host with `netem loss 100%`), and leave a session idle for minutes on a Mac client and on a poor link: no notice |
 | 18 | `fr::udp_client::tests::a_repeat_just_after_the_ack_is_not_acknowledged_again`; weak-network benchmark T1/T2 (P3/P4) |
 | 19 | `fr::skip::tests::little_output_is_not_skipped`, `fr::skip::tests::skips_to_a_line_near_the_end`, `fr::skip::tests::keeps_state_but_not_drawing`, `fr::skip::tests::notices_the_alternate_screen`, `fr::skip::tests::never_cuts_inside_a_sequence`, `fr::skip::tests::interrupt_keys`, `fr::skip::tests::skips_what_the_log_dropped_keeping_its_state`, `fr::udp_server::tests::small_skips_are_one_segment`, `fr::udp_server::tests::large_skips_are_split_in_order`, `fr::udp_client::tests::skips_count_as_one_piece`; weak-network benchmark T5 |
 | 20 | Weak-network benchmark T8 (all 5000 lines complete); manual: Ctrl-C stops `yes` flooding the screen |

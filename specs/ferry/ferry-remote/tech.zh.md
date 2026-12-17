@@ -103,6 +103,9 @@ PowerShell 写 `& '路径' proxy`）。
   发包按 RTT/窗口平滑。
 - 断网恢复：客户端静默时前 10 分钟每 100 ms 探测、之后每秒；守护进程在客户端静默的前 2 秒每 100 ms 主动补发，之后只回应
   客户端（避免 ARP 重试把恢复拖到秒级）；静默 700 ms 以上后一听到客户端，就把未确认的输出立即全部重发。
+- 静默（`UdpLink::silence`；1.5 秒后的提示、10 秒后的换 socket、15 秒后的 ssh 兜底都按它算）：客户端发了问、在 RTO 内没得到回答时开始，或者从连续到来（间隔小于
+  0.5 秒）的输出停了好几个间隔时的最后一个包开始；收到任何包就结束。要求回复的包和带输入的包都算发问；3 秒没听到任何东西、也没发过问时，发一次心跳。空闲链路上
+  不从“最后听到的包”算静默：那样会把等下一次心跳的时间也算进去，心跳的回答晚几十毫秒就立刻提示。
 - 丢包时重复：估计丢包率 > 1% 或 60 秒内丢过包时，按键包 15 ms 后各再发一次；中断键总是重发。对方故意重复的包不回确认。
 - 守护进程不认识通道（重启过）时回一个明文的特殊包（序号 = 最大值），客户端立即走 ssh 重接。通道最多 256 个，
   从未接通的 2 分钟回收，静默的 7 天回收；会话结束后再告知 30 秒。
@@ -177,7 +180,7 @@ PowerShell 写 `& '路径' proxy`）。
 | 14 | `fr::datagram::tests::sealed_packets_open_only_with_the_key_and_direction`；弱网基准 T4 |
 | 15 | `fr::datagram::tests::unknown_channel_replies_are_recognised`；手动：连着时 `restart-daemon`/杀守护进程 |
 | 16 | 弱网基准 T3/T4（仅 SSH 组） |
-| 17 | `fr::terminal::tests::link_state_sequences_are_private_oscs`、`warp::terminal::model::ansi::tests::parse_ferry_remote_link_state`；手动：Ferry 里断网看状态栏，普通终端看提示行 |
+| 17 | `fr::terminal::tests::link_state_sequences_are_private_oscs`、`warp::terminal::model::ansi::tests::parse_ferry_remote_link_state`；`fr::udp_client::tests`（`a_heartbeat_answered_a_little_late_is_not_silence`、`silence_counts_from_the_question_that_got_no_answer`、`silence_lasts_until_something_arrives`、`output_that_stops_short_is_silence_from_its_last_packet`）；手动：Ferry 里断网看状态栏，普通终端看提示行（空闲时和连续输出时，在 Docker 主机上用 `netem loss 100%`），以及 Mac 客户端和差网络下把会话空闲几分钟：不提示 |
 | 18 | `fr::udp_client::tests::a_repeat_just_after_the_ack_is_not_acknowledged_again`；弱网基准 T1/T2（P3/P4） |
 | 19 | `fr::skip::tests::little_output_is_not_skipped`、`fr::skip::tests::skips_to_a_line_near_the_end`、`fr::skip::tests::keeps_state_but_not_drawing`、`fr::skip::tests::notices_the_alternate_screen`、`fr::skip::tests::never_cuts_inside_a_sequence`、`fr::skip::tests::interrupt_keys`、`fr::skip::tests::skips_what_the_log_dropped_keeping_its_state`、`fr::udp_server::tests::small_skips_are_one_segment`、`fr::udp_server::tests::large_skips_are_split_in_order`、`fr::udp_client::tests::skips_count_as_one_piece`；弱网基准 T5 |
 | 20 | 弱网基准 T8（5000 行完整）；手动：`yes` 刷屏时 Ctrl-C 能停 |

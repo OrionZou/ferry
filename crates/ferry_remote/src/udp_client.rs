@@ -109,6 +109,12 @@ pub struct UdpLink {
     created: Instant,
     /// When an authentic packet last arrived.
     pub last_heard: Option<Instant>,
+    /// When the link first asked the daemon for an answer (a heartbeat, a probe, input to
+    /// confirm) that it has heard nothing since.
+    asked_at: Option<Instant>,
+    /// Since when the daemon has been silent although it should have said something (see
+    /// [`Self::silence`]).
+    silent_since: Option<Instant>,
     /// When output last arrived, and about how often it has been arriving.
     last_output: Option<Instant>,
     output_interval: Option<Duration>,
@@ -163,6 +169,8 @@ impl UdpLink {
             peer_ts: None,
             created: now,
             last_heard: None,
+            asked_at: None,
+            silent_since: None,
             last_output: None,
             output_interval: None,
             last_sent: None,
@@ -198,17 +206,17 @@ impl UdpLink {
         self.last_heard.is_some()
     }
 
-    /// How long the link has been waiting for the daemon to answer while expecting it to, or
-    /// zero when it is not expecting an answer.
-    pub fn silence(&self, now: Instant, state: &ClientState) -> Duration {
-        let heard = self.last_heard.unwrap_or(self.created);
-        let since_heard = now.duration_since(heard);
-        let expects = self.expects_answer(now, state);
-        if expects {
-            since_heard
-        } else {
-            Duration::ZERO
-        }
+    /// How long the daemon has been silent although it should have said something, as
+    /// [`Self::poll`] last found, or zero when nothing is overdue. The silence starts when the
+    /// link asked and got no answer in the time one takes, or with the last packet of output
+    /// that was arriving steadily and stopped short. It lasts until anything arrives.
+    ///
+    /// It does not start with the last packet heard on an idle link: the link only asks every
+    /// few seconds, so that would count the wait until it next asked as silence, and call a
+    /// connection lost the moment an answer came a little late.
+    pub fn silence(&self, now: Instant) -> Duration {
+        self.silent_since
+            .map_or(Duration::ZERO, |since| now.saturating_duration_since(since))
     }
 
     fn srtt(&self) -> Duration {
@@ -219,28 +227,33 @@ impl UdpLink {
         Duration::from_secs_f64(self.rtt.rto_ms(20.0) / 1000.0)
     }
 
-    /// Whether the daemon should have said something by now.
-    fn expects_answer(&self, now: Instant, state: &ClientState) -> bool {
-        let heard = self.last_heard.unwrap_or(self.created);
-        let since_heard = now.duration_since(heard);
-        // Input sent but not confirmed in time. (Input typed just now is not sent yet.)
-        if self.input_sent_to > state.input_offset
-            && self
-                .input_sent_at
-                .is_some_and(|at| now.duration_since(at) > self.rto())
+    /// Notices that the daemon should have said something by now.
+    fn note_silence(&mut self, now: Instant) {
+        if self.silent_since.is_some() {
+            return;
+        }
+        // Asked, and no answer in the time one takes.
+        let rto = self.rto();
+        if let Some(asked) = self
+            .asked_at
+            .filter(|asked| now.saturating_duration_since(*asked) > rto)
         {
-            return true;
+            self.silent_since = Some(asked);
+            return;
         }
         // Output was arriving steadily and stopped short: a gap of several of its intervals.
-        if let (Some(last), Some(interval)) = (self.last_output, self.output_interval) {
+        if let (Some(heard), Some(last), Some(interval)) =
+            (self.last_heard, self.last_output, self.output_interval)
+        {
             let steady = interval < Duration::from_millis(500);
             let gap = (interval * 3).max(self.srtt() * 2 + Duration::from_millis(100));
-            if steady && now.duration_since(last) < Duration::from_secs(2) && since_heard > gap {
-                return true;
+            if steady
+                && now.saturating_duration_since(last) < Duration::from_secs(2)
+                && now.saturating_duration_since(heard) > gap
+            {
+                self.silent_since = Some(heard);
             }
         }
-        // Not even the answer to a heartbeat.
-        since_heard > HEARTBEAT + self.rto()
     }
 
     /// Takes a datagram from the receiving thread.
@@ -265,6 +278,8 @@ impl UdpLink {
         };
         self.server = Some(from);
         self.last_heard = Some(now);
+        self.asked_at = None;
+        self.silent_since = None;
         self.rtt.observe(&packet.timing, now_ms());
         self.peer_ts = Some((packet.timing.ts, now));
         self.input_received = self.input_received.max(packet.input_received);
@@ -366,7 +381,8 @@ impl UdpLink {
             }
         }
         let mut want_reply = false;
-        let silence = self.silence(now, state);
+        self.note_silence(now);
+        let silence = self.silence(now);
         let probing = silence > Duration::ZERO;
         if probing {
             let interval = probe_interval(silence);
@@ -380,10 +396,12 @@ impl UdpLink {
                 self.rebind(now);
                 want_reply = true;
             }
-        } else if self
-            .last_sent
-            .is_none_or(|sent| now.duration_since(sent) >= HEARTBEAT)
+        } else if self.asked_at.is_none()
+            && now.saturating_duration_since(self.last_heard.unwrap_or(self.created)) >= HEARTBEAT
         {
+            // Nothing heard for a while and nothing asked: the heartbeat. It goes by what was
+            // heard, not by what was sent, so that packets that need no answer (a change of
+            // size) cannot put the question off.
             want_reply = true;
         }
         if !self.is_established()
@@ -492,6 +510,11 @@ impl UdpLink {
             self.repeat.push((now + REPEAT_AFTER, bytes));
         }
         self.last_sent = Some(now);
+        // The daemon answers what asks for a reply at once, and input within its delay for
+        // acknowledgements.
+        if (want_reply || !input.is_empty()) && self.asked_at.is_none() {
+            self.asked_at = Some(now);
+        }
         self.last_ack = Some((state.next_output, now));
         self.ack_due = None;
         self.unacked_segments = 0;

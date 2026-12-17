@@ -1761,27 +1761,10 @@ impl Client {
     }
 
     /// How long UDP has been silent while an answer was expected.
-    fn udp_silence(&mut self, now: Instant) -> Duration {
-        if self.link.is_none() {
-            return Duration::ZERO;
-        }
-        let wants_echo = self.predictor.wants_echo();
-        let focus = self.focus_state();
-        let (next_output, input_offset, unacked, cols, rows) = self.client_state();
-        self.link.as_ref().map_or(Duration::ZERO, |link| {
-            link.silence(
-                now,
-                &ClientState {
-                    next_output,
-                    input_offset,
-                    unacked_input: &unacked,
-                    cols,
-                    rows,
-                    wants_echo,
-                    focus,
-                },
-            )
-        })
+    fn udp_silence(&self, now: Instant) -> Duration {
+        self.link
+            .as_ref()
+            .map_or(Duration::ZERO, |link| link.silence(now))
     }
 
     /// Tells the terminal the link state when it changed.
