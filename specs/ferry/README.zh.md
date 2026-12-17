@@ -86,3 +86,4 @@
 | [ferry-remote](ferry-remote/) | 断线可续、会话常驻的远程终端（worker、守护进程、传输） |
 | [device-pairing](device-pairing/) | 手机与账号下电脑配对：确认码、写入公钥、解除配对 |
 | [auto-update](auto-update/) | 从 GitHub 稳定版自动更新各平台的 Ferry 和远端的 ferry-remote |
+| [inbox](inbox/) | 远程主机上的程序把文件发到用户电脑：`ferry-remote send`、主机上的队列、头像旁的收件箱 |

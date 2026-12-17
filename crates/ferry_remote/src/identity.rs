@@ -107,6 +107,13 @@ pub fn client_identity() -> ClientIdentity {
 }
 
 fn identify_client() -> ClientIdentity {
+    let device_id = std::env::var(DEVICE_ID_VAR)
+        .ok()
+        .filter(|id| !id.trim().is_empty());
+    let inbox = device_id
+        .as_deref()
+        .is_some_and(crate::outbox::is_usable_device_id)
+        && crate::inbox::local_dir().is_some();
     ClientIdentity {
         machine_hash: local_machine_hash(),
         hostname: local_hostname(),
@@ -116,9 +123,8 @@ fn identify_client() -> ClientIdentity {
         } else {
             "cli".to_owned()
         },
-        device_id: std::env::var(DEVICE_ID_VAR)
-            .ok()
-            .filter(|id| !id.trim().is_empty()),
+        device_id,
+        inbox,
     }
 }
 

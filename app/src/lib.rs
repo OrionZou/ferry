@@ -37,6 +37,7 @@ mod external_secrets;
 mod font_fallback;
 mod global_resource_handles;
 mod gpu_state;
+mod inbox;
 mod interval_timer;
 #[cfg(feature = "local_fs")]
 mod local_control;
@@ -1098,6 +1099,7 @@ pub(crate) fn initialize_app(
     ctx.add_singleton_model(remote_hosts::RemoteHosts::new);
     ctx.add_singleton_model(remote_hosts::pairing::DevicePairings::new);
     ctx.add_singleton_model(terminal::remote_clipboard_sync::ClipboardSync::new);
+    ctx.add_singleton_model(inbox::Inbox::new);
     #[cfg(not(target_family = "wasm"))]
     ctx.add_singleton_model(quick_commands::QuickCommandsModel::new);
 

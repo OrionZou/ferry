@@ -179,6 +179,15 @@ pub fn spawn_login_shell(
 
     let integration = integration.filter(|_| Shell::of(&shell) == Some(Shell::PowerShell));
     let mut variables = env.to_vec();
+    if let Some(path) = crate::outbox::session_path() {
+        variables.push(("Path".to_owned(), path.to_string_lossy().into_owned()));
+    }
+    if let Some(bin) = crate::outbox::worker_bin() {
+        variables.push((
+            crate::outbox::BIN_ENV.to_owned(),
+            bin.to_string_lossy().into_owned(),
+        ));
+    }
     variables.push(("FERRY_REMOTE_SESSION".to_owned(), session.to_owned()));
     if let Some((_, id)) = integration {
         variables.push((integration::SESSION_ID_ENV.to_owned(), id.to_string()));

@@ -10,7 +10,7 @@
 
 | 部分 | 位置 | 作用 |
 |---|---|---|
-| 命令行 | `crates/ferry_remote/src/main.rs`（`cli::run`） | 解析参数，分派到客户端、`proxy`、`daemon`、`list`/`status`/`config set`/`restart-daemon`/`kill`/`history`/`clipboard`/`clipboard-sync`/`protocol-version`/`open-udp`/`install` |
+| 命令行 | `crates/ferry_remote/src/main.rs`（`cli::run`） | 解析参数，分派到客户端、`proxy`、`daemon`、`list`/`status`/`config set`/`restart-daemon`/`kill`/`history`/`clipboard`/`clipboard-sync`/`send`/`devices`/`outbox`/`outbox-fetch`/`protocol-version`/`open-udp`/`install` |
 | 客户端 | `client.rs`（`Client`、`attach`） | 连接、重连、输入重发、输出续传、UDP 切换、提示、剪贴板同步；`Transport`/`Frontend` 两个接口让 iPhone 客户端（`ios/FerryCore`）复用同一逻辑 |
 | 本地终端 | `local.rs`（`SshTransport`、`TerminalFrontend`）、`terminal.rs` | 用系统 `ssh` 开连接；原始模式、尺寸、Windows 控制台读写；`link_state_sequence` 向 Ferry 报连接状态 |
 | 远端检查与安装 | `remote.rs`（`bootstrap_command`、`probe`、`parse_probe`、`ensure_worker`、`install`、`worker_command`、`run_to_completion`） | 一次 ssh 完成检查 + 启动 proxy；Windows 检查用 `powershell -EncodedCommand` |
@@ -136,6 +136,7 @@ PowerShell 写 `& '路径' proxy`）。
 | `~/.ferry-remote/config.toml` | 主机设置（约定 48），由 `config set` 或手工编辑 |
 | `~/.ferry-remote/clients.json` | 来访记录（约定 43） |
 | `~/.ferry-remote/clipboard/` | 剪贴板镜像（约定 40–42） |
+| `~/.ferry-remote/outbox/` | 用 `send` 发给 Ferry、等待取走的文件（见[收件箱规格](../inbox/tech.zh.md)） |
 | 客户端本机 `~/.ferry-remote/udp-blocked` | UDP 被挡的主机及“已问过”标记（约定 22） |
 
 ### 版本与升级

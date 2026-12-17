@@ -39,6 +39,22 @@ pub struct Visitor {
     pub last_seen_unix: u64,
     #[serde(default)]
     pub attaches: u64,
+    /// The visitor receives files sent from this host (see [`crate::outbox`]), as of its last
+    /// attach.
+    #[serde(default)]
+    pub inbox: bool,
+    /// The sessions it attached to most recently, with when, most recent first.
+    #[serde(default)]
+    pub sessions: Vec<(String, u64)>,
+}
+
+/// The most sessions remembered for each visitor.
+const MAX_SESSIONS: usize = 20;
+
+fn note_session(sessions: &mut Vec<(String, u64)>, session: &str, now: u64) {
+    sessions.retain(|(name, _)| name != session);
+    sessions.insert(0, (session.to_owned(), now));
+    sessions.truncate(MAX_SESSIONS);
 }
 
 fn key(identity: &ClientIdentity) -> String {
@@ -53,9 +69,14 @@ fn key(identity: &ClientIdentity) -> String {
     }
 }
 
-/// `visitors` with `identity` seen at `now`: updated in place, or added; then those seen too
-/// long ago are dropped, and the most recent [`MAX_VISITORS`] kept.
-pub fn merge(mut visitors: Vec<Visitor>, identity: &ClientIdentity, now: u64) -> Vec<Visitor> {
+/// `visitors` with `identity` seen attaching to `session` at `now`: updated in place, or
+/// added; then those seen too long ago are dropped, and the most recent [`MAX_VISITORS`] kept.
+pub fn merge(
+    mut visitors: Vec<Visitor>,
+    identity: &ClientIdentity,
+    session: &str,
+    now: u64,
+) -> Vec<Visitor> {
     let key = key(identity);
     match visitors.iter_mut().find(|visitor| visitor.key == key) {
         Some(visitor) => {
@@ -69,6 +90,8 @@ pub fn merge(mut visitors: Vec<Visitor>, identity: &ClientIdentity, now: u64) ->
                 visitor.hostname = identity.hostname.clone();
             }
             visitor.app = identity.app.clone();
+            visitor.inbox = identity.inbox;
+            note_session(&mut visitor.sessions, session, now);
         }
         None => visitors.push(Visitor {
             key,
@@ -80,6 +103,8 @@ pub fn merge(mut visitors: Vec<Visitor>, identity: &ClientIdentity, now: u64) ->
             first_seen_unix: now,
             last_seen_unix: now,
             attaches: 1,
+            inbox: identity.inbox,
+            sessions: vec![(session.to_owned(), now)],
         }),
     }
     visitors.retain(|visitor| now.saturating_sub(visitor.last_seen_unix) < MAX_AGE_SECS);
@@ -103,15 +128,15 @@ pub fn load() -> Vec<Visitor> {
         .unwrap_or_default()
 }
 
-/// Records that `identity` attached now.
-pub fn record(identity: &ClientIdentity) -> Result<()> {
+/// Records that `identity` attached to `session` now.
+pub fn record(identity: &ClientIdentity, session: &str) -> Result<()> {
     static LOCK: Mutex<()> = Mutex::new(());
     let _guard = LOCK.lock().expect("visitors lock");
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|time| time.as_secs())
         .unwrap_or_default();
-    let visitors = merge(load(), identity, now);
+    let visitors = merge(load(), identity, session, now);
     let path = path()?;
     let temporary = path.with_extension("json.tmp");
     std::fs::write(&temporary, serde_json::to_vec_pretty(&visitors)?)

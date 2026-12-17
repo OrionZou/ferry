@@ -143,6 +143,12 @@ pub fn spawn_login_shell(
     if let Some(dir) = wanted.filter(|dir| dir.is_dir()).or(home) {
         command.current_dir(dir);
     }
+    if let Some(path) = crate::outbox::session_path() {
+        command.env("PATH", path);
+    }
+    if let Some(bin) = crate::outbox::worker_bin() {
+        command.env(crate::outbox::BIN_ENV, bin);
+    }
     for (key, value) in env {
         command.env(key, value);
     }

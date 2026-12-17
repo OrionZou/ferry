@@ -57,6 +57,15 @@ HOME=$H $FR --kill work -F $H/.ssh/config demo-host
 - `--kill` prints the session as JSON (`"exited":true`, exit code 129 for the hang-up) and the
   session stays listed as exited: ended sessions are remembered (spec invariants 5 and 7).
 
+## The inbox (`ferry-remote send`)
+
+`fixture/inbox-check [SCRATCH]` runs the inbox's end-to-end checks (specs/ferry/inbox) on a
+host of its own (ports 2241, 60101–60110): sending inside and outside sessions, queueing until a
+device attaches, two devices and `--to`, the size limits, a fetch cut halfway, expiry, and being
+kept from the daemon and the outbox as in an agent's sandbox. It uses
+`target/debug/ferry-remote` and plays Ferry by setting `FERRY_DEVICE_ID` and `FERRY_INBOX_DIR`.
+It prints `passed: N, failed: M`.
+
 ## With the UI
 
 Run Ferry headlessly with `HOME=$H` (see the `ferry-headless-ui` skill; keep it offline,

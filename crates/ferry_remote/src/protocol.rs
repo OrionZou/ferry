@@ -51,6 +51,17 @@ pub enum Request {
     /// Asks which version the daemon runs and how many sessions are running. Daemons from
     /// before this request close the connection instead of answering.
     Info,
+    /// Asks which devices that receive files ([`feature::INBOX`]) are attached to `session`,
+    /// or to any session when `None`. Answered with [`ServerMessage::Receivers`]. Daemons
+    /// before 0.6.0 close the connection instead of answering.
+    Receivers {
+        session: Option<String>,
+    },
+    /// Files wait for these devices in the outbox (see [`crate::outbox`]): the daemon tells
+    /// those attached. Answered with [`ServerMessage::Receivers`], the devices told.
+    OutboxChanged {
+        devices: Vec<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +118,9 @@ pub struct ClientIdentity {
     /// The Ferry installation's id in its account's device list, when it runs in Ferry.
     #[serde(default)]
     pub device_id: Option<String>,
+    /// The client receives files sent from the host into its inbox (see [`crate::outbox`]).
+    #[serde(default)]
+    pub inbox: bool,
 }
 
 /// Optional parts of the protocol, agreed on when attaching. Older daemons and clients know
@@ -129,6 +143,9 @@ pub mod feature {
     /// front), so that the session takes its size even when that did not change and nothing
     /// was typed yet (see `ClientPacket::focus`; over SSH a `Resize` does it).
     pub const FOCUS: &str = "focus";
+    /// The client receives files sent from the host (see [`crate::outbox`]): the daemon says
+    /// when some wait for it (`OutboxChanged`; over UDP `ServerPacket::outbox`).
+    pub const INBOX: &str = "inbox";
 }
 
 /// What a Ferry needs to adopt a session's integrated shell (see [`crate::integration`]).
@@ -253,6 +270,10 @@ pub enum ServerMessage {
         input: u64,
         output: u64,
     },
+    /// Device ids, answering [`Request::Receivers`] and [`Request::OutboxChanged`].
+    Receivers(Vec<String>),
+    /// Files wait in the outbox for this client ([`feature::INBOX`]).
+    OutboxChanged,
 }
 
 mod kind {
@@ -272,6 +293,8 @@ mod kind {
     pub const INFO: u8 = 109;
     pub const SKIPPED: u8 = 110;
     pub const ECHO_ACK: u8 = 111;
+    pub const RECEIVERS: u8 = 112;
+    pub const OUTBOX_CHANGED: u8 = 113;
 }
 
 #[derive(Serialize, Deserialize)]
@@ -393,6 +416,8 @@ impl ServerMessage {
             ServerMessage::EchoAck { input, output } => {
                 (kind::ECHO_ACK, with_offset(*input, &output.to_le_bytes()))
             }
+            ServerMessage::Receivers(devices) => (kind::RECEIVERS, json(devices)),
+            ServerMessage::OutboxChanged => (kind::OUTBOX_CHANGED, Vec::new()),
         };
         frame(kind, &payload)
     }
@@ -427,6 +452,8 @@ impl ServerMessage {
                     output: split_offset(&rest)?.0,
                 }
             }
+            kind::RECEIVERS => ServerMessage::Receivers(from_json(payload)?),
+            kind::OUTBOX_CHANGED => ServerMessage::OutboxChanged,
             _ => return Err(invalid("unknown server message")),
         })
     }

@@ -23,6 +23,7 @@ fn messages_round_trip() {
                     username: "me".into(),
                     app: "ferry".into(),
                     device_id: Some("d1".into()),
+                    inbox: true,
                 })),
             }),
         }),
@@ -47,6 +48,18 @@ fn messages_round_trip() {
         ClientMessage::Hello(Hello {
             version: PROTOCOL_VERSION,
             request: Request::Info,
+        }),
+        ClientMessage::Hello(Hello {
+            version: PROTOCOL_VERSION,
+            request: Request::Receivers {
+                session: Some("work".into()),
+            },
+        }),
+        ClientMessage::Hello(Hello {
+            version: PROTOCOL_VERSION,
+            request: Request::OutboxChanged {
+                devices: vec!["d1".into(), "d2".into()],
+            },
         }),
         ClientMessage::Input {
             offset: 7,
@@ -125,6 +138,8 @@ fn messages_round_trip() {
             input: 4,
             output: 99,
         },
+        ServerMessage::Receivers(vec!["d1".into()]),
+        ServerMessage::OutboxChanged,
     ];
     let mut stream = Vec::new();
     for message in &server {

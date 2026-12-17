@@ -102,6 +102,7 @@ pub(crate) use super::close_session_confirmation_dialog::OpenDialogSource;
 use super::close_session_confirmation_dialog::{
     CloseSessionConfirmationDialog, CloseSessionConfirmationEvent,
 };
+use super::inbox_view::{InboxView, InboxViewEvent};
 use super::lightbox_view::{LightboxParams, LightboxView, LightboxViewEvent};
 use super::native_modal::{NativeModal, NativeModalEvent};
 use super::pairing_dialog::PairingDialog;
@@ -164,6 +165,7 @@ use crate::editor::{
 };
 use crate::env_vars::manager::{EnvVarCollectionManager, EnvVarCollectionSource};
 use crate::env_vars::CloudEnvVarCollection;
+use crate::inbox::{Inbox, InboxEvent};
 use crate::launch_configs::launch_config::WindowTemplate;
 use crate::launch_configs::save_modal::{LaunchConfigModalEvent, LaunchConfigSaveModal};
 use crate::menu::{Event as MenuEvent, Menu, MenuItem, MenuItemFields, MenuSelectionSource};
@@ -422,6 +424,9 @@ const SHOW_SETTINGS_KEYBINDING_NAME: &str = "workspace:show_settings";
 pub const TOGGLE_COMMAND_PALETTE_KEYBINDING_NAME: &str = "workspace:toggle_command_palette";
 
 const USER_AVATAR_BUTTON_POSITION_ID: &str = "workspace:user_avatar_button";
+const INBOX_BUTTON_POSITION_ID: &str = "workspace:inbox_button";
+/// The notice that files arrived in the inbox; a newer one replaces it.
+const INBOX_TOAST_ID: &str = "inbox-arrived";
 
 pub(crate) const TOGGLE_RIGHT_PANEL_BINDING_NAME: &str = "workspace:toggle_right_panel";
 pub(crate) const TOGGLE_VERTICAL_TABS_PANEL_BINDING_NAME: &str =
@@ -758,6 +763,8 @@ pub struct Workspace {
     is_user_menu_open: bool,
     tab_bar_pinned_by_popup: bool,
     user_menu: ViewHandle<Menu<WorkspaceAction>>,
+    is_inbox_open: bool,
+    inbox_view: ViewHandle<InboxView>,
     native_modal: ViewHandle<NativeModal>,
     shown_staging_banner_count: u32,
 
@@ -2239,6 +2246,8 @@ impl Workspace {
             }
         });
 
+        let inbox_view = Self::build_inbox_view(ctx);
+
         let native_modal = Self::build_native_modal_view(ctx);
 
         let mut ws = Self {
@@ -2316,6 +2325,8 @@ impl Workspace {
             is_user_menu_open: false,
             tab_bar_pinned_by_popup: false,
             user_menu,
+            is_inbox_open: false,
+            inbox_view,
             native_modal,
             vertical_tabs_panel_open: false,
             vertical_tabs_panel: Default::default(),
@@ -2980,6 +2991,76 @@ impl Workspace {
         terminal_view.update(ctx, |view, ctx| {
             view.copy_shared_session_link(SharedSessionActionSource::Tab, ctx);
         });
+    }
+
+    /// The inbox popover, and what keeps the inbox button and its count current: files that
+    /// arrive are also announced in the window used last.
+    fn build_inbox_view(ctx: &mut ViewContext<Self>) -> ViewHandle<InboxView> {
+        let inbox_view = ctx.add_typed_action_view(InboxView::new);
+        ctx.subscribe_to_view(&inbox_view, |me, _, event, ctx| match event {
+            InboxViewEvent::Close => {
+                me.is_inbox_open = false;
+                // Typing goes back to the pane the user was in.
+                me.focus_active_tab(ctx);
+                ctx.notify();
+            }
+        });
+        ctx.subscribe_to_model(&Inbox::handle(ctx), |me, _, event, ctx| {
+            if let InboxEvent::Arrived(entries) = event {
+                // Shown in the window used last (each window's workspace hears the event).
+                let windows = ctx.windows();
+                let shown_in = windows
+                    .active_window()
+                    .or_else(|| windows.frontmost_window_id())
+                    .unwrap_or(ctx.window_id());
+                if shown_in == ctx.window_id() && !me.is_inbox_open {
+                    let text = match entries.as_slice() {
+                        [entry] => i18n::tr!(
+                            "Received {name} from {source}",
+                            name = entry.name,
+                            source = entry.source()
+                        ),
+                        entries => i18n::tr!("Received {count} files", count = entries.len()),
+                    };
+                    let toast = DismissibleToast::default(text)
+                        .with_object_id(INBOX_TOAST_ID.to_owned())
+                        .with_link(
+                            ToastLink::new(i18n::tr("Open inbox").to_owned())
+                                .with_onclick_action(WorkspaceAction::ToggleInbox),
+                        );
+                    let window_id = ctx.window_id();
+                    WorkspaceToastStack::handle(ctx).update(ctx, |stack, ctx| {
+                        stack.add_ephemeral_toast(toast, window_id, ctx)
+                    });
+                }
+            }
+            if me.is_inbox_open {
+                // What arrives while the inbox is open is seen.
+                Inbox::handle(ctx).update(ctx, |inbox, ctx| inbox.mark_all_read(ctx));
+            }
+            ctx.notify();
+        });
+        inbox_view
+    }
+
+    fn toggle_inbox(&mut self, ctx: &mut ViewContext<Self>) {
+        self.is_inbox_open = !self.is_inbox_open;
+        if !self.is_inbox_open {
+            self.focus_active_tab(ctx);
+        } else {
+            self.is_user_menu_open = false;
+            let seen_unix = Inbox::as_ref(ctx).seen_unix();
+            self.inbox_view
+                .update(ctx, |view, ctx| view.opened(seen_unix, ctx));
+            Inbox::handle(ctx).update(ctx, |inbox, ctx| inbox.mark_all_read(ctx));
+            // The notice of new files would cover the inbox's header.
+            let window_id = ctx.window_id();
+            WorkspaceToastStack::handle(ctx).update(ctx, |stack, ctx| {
+                stack.remove_toast_by_identifier(INBOX_TOAST_ID.to_owned(), window_id, ctx)
+            });
+            ctx.focus(&self.inbox_view);
+        }
+        ctx.notify();
     }
 
     fn subscribe_to_shared_session_manager(ctx: &mut ViewContext<Self>) {
@@ -6904,6 +6985,7 @@ impl Workspace {
     fn toggle_user_menu(&mut self, ctx: &mut ViewContext<Self>) {
         self.is_user_menu_open = !self.is_user_menu_open;
         if self.is_user_menu_open {
+            self.is_inbox_open = false;
             let items = self.user_menu_items(ctx);
             self.user_menu.update(ctx, |menu, ctx| {
                 menu.set_items(items, ctx);
@@ -9844,6 +9926,7 @@ impl Workspace {
             || (self.show_tab_right_click_menu.is_some() && !is_vertical_tabs_active)
             || (self.show_new_session_dropdown_menu.is_some() && !is_vertical_tabs_active)
             || self.is_user_menu_open
+            || self.is_inbox_open
             || self.tab_bar_pinned_by_popup;
 
         // Check if any panes are being dragged (potentially into a new tab).
@@ -13589,6 +13672,11 @@ impl Workspace {
 
         if FeatureFlag::AvatarInTabBar.is_enabled() {
             target.add_child(
+                Container::new(self.render_inbox_button(appearance, ctx))
+                    .with_margin_left(TAB_BAR_PADDING_LEFT)
+                    .finish(),
+            );
+            target.add_child(
                 Container::new(self.render_avatar_button(appearance, ctx))
                     .with_margin_left(TAB_BAR_PADDING_LEFT)
                     .finish(),
@@ -13887,6 +13975,87 @@ impl Workspace {
             ret.finish()
         })
         .finish()
+    }
+
+    /// The inbox button, left of the avatar, with the count of files not seen yet.
+    fn render_inbox_button(&self, appearance: &Appearance, ctx: &AppContext) -> Box<dyn Element> {
+        let theme = appearance.theme();
+        let unread = Inbox::as_ref(ctx).unread_count();
+        let is_open = self.is_inbox_open;
+        let icon_color = if unread > 0 {
+            theme.foreground()
+        } else {
+            theme.sub_text_color(theme.background())
+        };
+        let font = appearance.ui_font_family();
+        let badge_background = theme.accent();
+        let badge_text = ColorU::black();
+        let tooltip_background = theme.tooltip_background();
+        let tooltip_text = theme.background().into_solid();
+        let ui_builder = appearance.ui_builder().clone();
+        let surface = theme.surface_2();
+        let button = Hoverable::new(self.mouse_states.inbox_icon.clone(), move |state| {
+            let icon = ConstrainedBox::new(icons::Icon::Inbox.to_warpui_icon(icon_color).finish())
+                .with_width(16.)
+                .with_height(16.)
+                .finish();
+            let mut container = Container::new(icon)
+                .with_uniform_padding(4.)
+                .with_corner_radius(CornerRadius::with_all(Radius::Pixels(4.)));
+            if state.is_mouse_over_element() || is_open {
+                container = container.with_background(surface);
+            }
+            let mut stack = Stack::new().with_child(container.finish());
+            if unread > 0 {
+                let label = if unread > 9 {
+                    "9+".to_owned()
+                } else {
+                    unread.to_string()
+                };
+                stack.add_positioned_overlay_child(
+                    Container::new(
+                        Text::new_inline(label, font, 9.)
+                            .with_color(badge_text)
+                            .with_style(Properties::default().weight(Weight::Bold))
+                            .finish(),
+                    )
+                    .with_horizontal_padding(3.)
+                    .with_background(badge_background)
+                    .with_corner_radius(CornerRadius::with_all(Radius::Pixels(6.)))
+                    .finish(),
+                    OffsetPositioning::offset_from_parent(
+                        vec2f(2., -2.),
+                        ParentOffsetBounds::Unbounded,
+                        ParentAnchor::TopRight,
+                        ChildAnchor::TopRight,
+                    ),
+                );
+            }
+            if state.is_mouse_over_element() && !is_open {
+                stack.add_positioned_overlay_child(
+                    ui_builder
+                        .tool_tip(i18n::tr("Inbox").to_owned())
+                        .with_style(UiComponentStyles {
+                            background: Some(tooltip_background.into()),
+                            font_color: Some(tooltip_text),
+                            ..Default::default()
+                        })
+                        .build()
+                        .finish(),
+                    OffsetPositioning::offset_from_parent(
+                        vec2f(0., 4.),
+                        ParentOffsetBounds::WindowByPosition,
+                        ParentAnchor::BottomMiddle,
+                        ChildAnchor::TopMiddle,
+                    ),
+                );
+            }
+            stack.finish()
+        })
+        .on_click(|ctx, _, _| ctx.dispatch_typed_action(WorkspaceAction::ToggleInbox))
+        .with_cursor(Cursor::PointingHand)
+        .finish();
+        SavePosition::new(Align::new(button).finish(), INBOX_BUTTON_POSITION_ID).finish()
     }
 
     fn render_avatar_button(&self, appearance: &Appearance, ctx: &AppContext) -> Box<dyn Element> {
@@ -16049,6 +16218,7 @@ impl TypedActionView for Workspace {
             ToggleShowMemoryStats => self.toggle_show_memory_stats(ctx),
             ToggleResourceCenter => self.toggle_resource_center(ctx),
             ToggleUserMenu => self.toggle_user_menu(ctx),
+            ToggleInbox => self.toggle_inbox(ctx),
             ToggleKeybindingsPage => self.toggle_keybindings_page(ctx),
             ShowCommandSearch(CommandSearchOptions {
                 filter,
@@ -17667,6 +17837,19 @@ impl View for Workspace {
                     ParentOffsetBounds::WindowByPosition,
                     ParentAnchor::Center,
                     ChildAnchor::Center,
+                ),
+            );
+        }
+
+        if FeatureFlag::AvatarInTabBar.is_enabled() && self.is_inbox_open {
+            stack.add_positioned_overlay_child(
+                ChildView::new(&self.inbox_view).finish(),
+                OffsetPositioning::offset_from_save_position_element(
+                    INBOX_BUTTON_POSITION_ID,
+                    vec2f(0., 4.),
+                    PositionedElementOffsetBounds::WindowByPosition,
+                    PositionedElementAnchor::BottomRight,
+                    ChildAnchor::TopRight,
                 ),
             );
         }

@@ -31,6 +31,9 @@ use crate::{config, datagram, history, integration, pty, skip, udp_server};
 /// How long the daemon stays without sessions and connections before it exits.
 const IDLE_EXIT_AFTER: Duration = Duration::from_secs(60);
 
+/// How often the daemon clears out the outbox (see [`crate::outbox::prune`]).
+const OUTBOX_PRUNE_EVERY: Duration = Duration::from_secs(600);
+
 /// How many ended sessions are remembered, and for how long.
 const MAX_ENDED_SESSIONS: usize = 32;
 const ENDED_SESSION_LIFETIME: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -156,6 +159,8 @@ pub(crate) enum Wake {
     /// There is new output in the log.
     Output,
     Exited(i32),
+    /// Files wait in the outbox for the client (see [`crate::outbox`]).
+    Outbox,
 }
 
 /// An attached client: its sender reads the output from the session's log when woken.
@@ -167,6 +172,8 @@ pub(crate) struct Subscriber {
     pub(crate) last_heard_ms: Option<Arc<AtomicU32>>,
     /// How much output the client has acknowledged, for clients that do.
     pub(crate) acked: Option<Arc<AtomicU64>>,
+    /// The device id of a client that receives files ([`feature::INBOX`]).
+    pub(crate) receiver: Option<String>,
 }
 
 impl Subscriber {
@@ -374,9 +381,14 @@ pub fn run() -> Result<()> {
 
 fn exit_when_idle(daemon: &Arc<Daemon>, run_dir: &Path) {
     let mut idle_since = Instant::now();
+    let mut pruned_at = Instant::now();
     loop {
         thread::sleep(Duration::from_secs(5));
         reclaim_detached(daemon);
+        if pruned_at.elapsed() >= OUTBOX_PRUNE_EVERY {
+            pruned_at = Instant::now();
+            crate::outbox::prune_host();
+        }
         // Remembered ended sessions keep the daemon running too, until they expire.
         let is_idle = daemon.connections.load(Ordering::SeqCst) == 0
             && daemon.sessions.lock().expect("sessions lock").is_empty()
@@ -504,6 +516,16 @@ fn serve_connection(daemon: &Arc<Daemon>, stream: Stream) -> Result<()> {
             Ok(())
         }
         Request::Attach(request) => serve_attach(daemon, request, reader, writer),
+        Request::Receivers { session } => {
+            let devices = receivers(daemon, session.as_deref());
+            write_frame(&mut writer, &ServerMessage::Receivers(devices).encode())?;
+            Ok(())
+        }
+        Request::OutboxChanged { devices } => {
+            let told = tell_receivers(daemon, &devices);
+            write_frame(&mut writer, &ServerMessage::Receivers(told).encode())?;
+            Ok(())
+        }
         Request::History {
             session,
             max_bytes,
@@ -552,6 +574,55 @@ fn serve_connection(daemon: &Arc<Daemon>, stream: Stream) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn sessions_named(daemon: &Daemon, name: Option<&str>) -> Vec<Arc<Session>> {
+    daemon
+        .sessions
+        .lock()
+        .expect("sessions lock")
+        .values()
+        .filter(|session| name.is_none_or(|name| session.name == name))
+        .cloned()
+        .collect()
+}
+
+/// The devices of the attached clients of `session` (of any session for `None`) that receive
+/// files.
+fn receivers(daemon: &Daemon, session: Option<&str>) -> Vec<String> {
+    let mut devices = Vec::new();
+    for session in sessions_named(daemon, session) {
+        let state = session.state();
+        for client in state.clients.values() {
+            if let Some(device) = &client.receiver {
+                if client.heard_within(UDP_ATTACHED_WITHIN_MS) && !devices.contains(device) {
+                    devices.push(device.clone());
+                }
+            }
+        }
+    }
+    devices
+}
+
+/// Tells the attached clients of `devices` that files wait for them; returns the devices told.
+fn tell_receivers(daemon: &Daemon, devices: &[String]) -> Vec<String> {
+    let mut told = Vec::new();
+    for session in sessions_named(daemon, None) {
+        let state = session.state();
+        for client in state.clients.values() {
+            let Some(device) = &client.receiver else {
+                continue;
+            };
+            if devices.contains(device)
+                && client.heard_within(UDP_ATTACHED_WITHIN_MS)
+                && (client.notify)(Wake::Outbox)
+                && !told.contains(device)
+            {
+                told.push(device.clone());
+            }
+        }
+    }
+    told
 }
 
 /// Forgets ended sessions beyond the limits and returns how many are left.
@@ -877,6 +948,7 @@ fn agreed_features(request: &AttachRequest) -> Vec<String> {
         feature::UDP,
         feature::INTEGRATION,
         feature::FOCUS,
+        feature::INBOX,
     ];
     request
         .features
@@ -906,14 +978,26 @@ fn serve_attach(
     };
     if let Some(identity) = request.client.as_deref().cloned() {
         // Off the attach's path: the file is written to disk.
+        let session_name = request.session.clone();
         thread::spawn(move || {
-            if let Err(error) = crate::visitors::record(&identity) {
+            if let Err(error) = crate::visitors::record(&identity, &session_name) {
                 log(&format!("could not record the client: {error:#}"));
             }
         });
     }
     let mut features = agreed_features(&request);
     let has_flow = features.iter().any(|name| name == feature::FLOW);
+    // Only a client that says which device it is can be sent files.
+    let receiving_device = request
+        .client
+        .as_deref()
+        .and_then(|identity| identity.device_id.clone())
+        .filter(|device| crate::outbox::is_usable_device_id(device));
+    if receiving_device.is_none() {
+        features.retain(|name| name != feature::INBOX);
+    }
+    let receiving_device =
+        receiving_device.filter(|_| features.iter().any(|name| name == feature::INBOX));
     let connection_id = daemon.next_connection_id.fetch_add(1, Ordering::SeqCst);
     let last_heard_ms = Arc::new(AtomicU32::new(datagram::now_ms()));
     let acked = Arc::new(AtomicU64::new(0));
@@ -961,6 +1045,7 @@ fn serve_attach(
                 notify: Box::new(move |event| wake.send(StreamEvent::Wake(event)).is_ok()),
                 last_heard_ms: Some(last_heard_ms.clone()),
                 acked: has_flow.then(|| acked.clone()),
+                receiver: receiving_device.clone(),
             },
         );
         if let Some(code) = state.exit_code {
@@ -971,7 +1056,11 @@ fn serve_attach(
     let udp = if features.iter().any(|name| name == feature::UDP) {
         let offer = udp_server::get().and_then(|server| {
             server
-                .open_channel(session.clone(), &request.client_id)
+                .open_channel(
+                    session.clone(),
+                    &request.client_id,
+                    receiving_device.clone(),
+                )
                 .map_err(|error| log(&format!("could not open a UDP channel: {error:#}")))
                 .ok()
         });
@@ -1144,6 +1233,9 @@ impl StreamSender {
         match event {
             StreamEvent::Wake(Wake::Output) => {}
             StreamEvent::Wake(Wake::Exited(code)) => self.exited = Some(code),
+            StreamEvent::Wake(Wake::Outbox) => {
+                write_frame(writer, &ServerMessage::OutboxChanged.encode())?
+            }
             StreamEvent::Control(message) => write_frame(writer, &message.encode())?,
             StreamEvent::OutputAcked(received) => {
                 if received > self.acked {

@@ -587,6 +587,7 @@ printf "%s
                 start_command: None,
                 udp: config.udp,
                 clipboard_dir: None,
+                inbox_dir: None,
                 escape_key: false,
                 env,
             },

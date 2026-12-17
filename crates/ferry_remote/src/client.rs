@@ -55,6 +55,11 @@ const UDP_SETUP_LIMIT: Duration = Duration::from_secs(5);
 const SSH_FALLBACK_AFTER: Duration = Duration::from_secs(15);
 const MAX_SSH_FALLBACK_DELAY: Duration = Duration::from_secs(120);
 
+/// After a failed fetch of the files the host holds for this device, it is tried again after
+/// this long, doubling up to the most.
+const INBOX_RETRY_FIRST: Duration = Duration::from_secs(30);
+const INBOX_RETRY_MAX: Duration = Duration::from_secs(300);
+
 /// The first connection: how many times it is tried when it fails before reaching the host
 /// (each attempt with a short timeout, see `local::SshTransport`). On a lossy network a TCP
 /// handshake can take many seconds, for the lost SYNs are sent again after ever longer waits;
@@ -119,6 +124,13 @@ pub trait Transport: Send + Sync {
         bail!("this client cannot copy files to the host")
     }
 
+    /// Fetches the files waiting on the host for `device` into the folder `inbox` by running
+    /// `command` there (see [`crate::inbox`]); returns how many it saved.
+    fn fetch_outbox(&self, command: &str, inbox: &Path, device: &str) -> Result<usize> {
+        let _ = (command, inbox, device);
+        bail!("this client cannot receive files from the host")
+    }
+
     /// UDP got through to the host.
     fn note_udp_working(&self) {}
 
@@ -178,6 +190,8 @@ pub struct SessionOptions {
     pub udp: bool,
     /// The local clipboard folder to mirror to the host (see [`crate::clipboard`]).
     pub clipboard_dir: Option<PathBuf>,
+    /// The local inbox folder to save files sent from the host into (see [`crate::inbox`]).
+    pub inbox_dir: Option<PathBuf>,
     /// Ctrl-^ starts an escape in the input: `.` then detaches.
     pub escape_key: bool,
     /// Environment for a newly started session, such as `TERM` and `LANG`.
@@ -235,6 +249,23 @@ enum Event {
     Link(LinkEvent),
     /// A mirroring of the clipboard folder to the host finished.
     ClipboardSynced(std::result::Result<(), String>),
+    /// A fetch of the files waiting on the host finished: how many were saved.
+    OutboxFetched(std::result::Result<usize, String>),
+}
+
+/// The state of fetching the files the host's outbox holds for this device (see
+/// [`crate::inbox`]).
+struct InboxFetch {
+    /// Where to save them, and the device they are for; without both nothing is fetched.
+    target: Option<(PathBuf, String)>,
+    running: bool,
+    /// Fetch again once the current fetch is done.
+    again: bool,
+    /// After a failed fetch: when to try again, and how long to wait after the next failure.
+    retry_at: Option<Instant>,
+    retry_delay: Duration,
+    /// The highest outbox count seen on the UDP channel (see `ServerPacket::outbox`).
+    udp_count: u64,
 }
 
 /// The state of mirroring the clipboard folder to the host.
@@ -294,6 +325,8 @@ struct Client {
     worker_path: Option<String>,
     /// Mirroring the clipboard folder to the host (see [`crate::clipboard`]).
     clipboard: ClipboardMirror,
+    /// Fetching files sent from the host (see [`crate::inbox`]).
+    inbox: InboxFetch,
     /// In a terminal other than Ferry, takes out the messages of a shell started with Ferry's
     /// integration (see [`crate::integration`]).
     integration_stripper: Option<crate::integration::Stripper>,
@@ -419,6 +452,7 @@ pub fn attach(options: AttachOptions) -> Result<i32> {
             clipboard_dir: std::env::var_os(clipboard::DIR_ENV)
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
+            inbox_dir: crate::inbox::local_dir(),
             escape_key: true,
             env: local::locale_env(),
         },
@@ -467,10 +501,23 @@ impl Session {
         let shows_link_state = frontend.shows_link_state();
         let adopts_integration = frontend.adopts_integration();
         let (cols, rows) = frontend.size();
+        let inbox_target = options.inbox_dir.clone().zip(
+            crate::identity::client_identity()
+                .device_id
+                .filter(|device| crate::outbox::is_usable_device_id(device)),
+        );
         let client = Client {
             clipboard: ClipboardMirror {
                 local_dir: options.clipboard_dir.clone(),
                 ..ClipboardMirror::default()
+            },
+            inbox: InboxFetch {
+                target: inbox_target,
+                running: false,
+                again: false,
+                retry_at: None,
+                retry_delay: INBOX_RETRY_FIRST,
+                udp_count: 0,
             },
             options,
             transport,
@@ -698,6 +745,9 @@ impl Client {
         if self.adopts_integration {
             features.push(feature::INTEGRATION.to_owned());
         }
+        if self.inbox.target.is_some() {
+            features.push(feature::INBOX.to_owned());
+        }
         let hello = ClientMessage::Hello(Hello {
             version: PROTOCOL_VERSION,
             request: Request::Attach(AttachRequest {
@@ -806,7 +856,11 @@ impl Client {
                     }
                 }
                 Event::Detach => bail!("detached"),
-                Event::InputClosed | Event::Focus | Event::Link(_) | Event::ClipboardSynced(_) => {}
+                Event::InputClosed
+                | Event::Focus
+                | Event::Link(_)
+                | Event::ClipboardSynced(_)
+                | Event::OutboxFetched(_) => {}
             }
         }
     }
@@ -888,6 +942,7 @@ impl Client {
                 bytes,
             }) => self.handle_datagram(from, &bytes)?,
             Event::ClipboardSynced(result) => self.clipboard_synced(result),
+            Event::OutboxFetched(result) => self.outbox_fetched(result),
         }
         Ok(None)
     }
@@ -1097,6 +1152,10 @@ impl Client {
                 if let Some(offer) = udp {
                     self.adopt_udp_offer(&offer);
                 }
+                // Files may have waited for this device while it was away.
+                if attached.has_feature(feature::INBOX) {
+                    self.fetch_outbox();
+                }
             }
             ServerMessage::Output { offset, data } => {
                 self.show_output(offset, &data)?;
@@ -1122,7 +1181,11 @@ impl Client {
                     });
                 }
             }
-            ServerMessage::Sessions(_) | ServerMessage::History(_) | ServerMessage::Info(_) => {}
+            ServerMessage::OutboxChanged => self.fetch_outbox(),
+            ServerMessage::Sessions(_)
+            | ServerMessage::History(_)
+            | ServerMessage::Info(_)
+            | ServerMessage::Receivers(_) => {}
             ServerMessage::Exited { .. } => {}
             ServerMessage::Error(message) => {
                 self.notice(&message);
@@ -1284,6 +1347,8 @@ impl Client {
         ) {
             Ok(link) => {
                 self.link = Some(link);
+                // A new channel counts from 0.
+                self.inbox.udp_count = 0;
                 self.poll_link();
             }
             Err(_) => self.udp_failed = true,
@@ -1364,6 +1429,12 @@ impl Client {
         self.predictor.echo_ack(&mut self.stdout, self.echo, next)?;
         if let Some(exit) = packet.exit {
             self.pending_exit = Some(exit);
+        }
+        if let Some(count) = packet.outbox {
+            if count > self.inbox.udp_count {
+                self.inbox.udp_count = count;
+                self.fetch_outbox();
+            }
         }
         Ok(())
     }
@@ -1472,6 +1543,53 @@ impl Client {
         });
     }
 
+    /// Fetches the files waiting on the host for this device in the background, or again once
+    /// the fetch under way is done (it may have missed what was sent since it started).
+    fn fetch_outbox(&mut self) {
+        if self.inbox.running {
+            self.inbox.again = true;
+            return;
+        }
+        let (Some((dir, device)), Some(worker), Some(info)) = (
+            self.inbox.target.clone(),
+            self.worker_path.as_ref(),
+            self.remote_info.as_ref(),
+        ) else {
+            return;
+        };
+        let command = info.worker_command(worker, &["outbox-fetch"]);
+        let transport = self.transport.clone();
+        let events = self.events.clone();
+        self.inbox.running = true;
+        self.inbox.again = false;
+        self.inbox.retry_at = None;
+        thread::spawn(move || {
+            let result = transport
+                .fetch_outbox(&command, &dir, &device)
+                .map_err(|error| format!("{error:#}"));
+            let _ = events.send(Event::OutboxFetched(result));
+        });
+    }
+
+    fn outbox_fetched(&mut self, result: std::result::Result<usize, String>) {
+        self.inbox.running = false;
+        crate::trace!("C outbox fetched: {result:?}");
+        match result {
+            Ok(_) => {
+                self.inbox.retry_delay = INBOX_RETRY_FIRST;
+                if self.inbox.again {
+                    self.fetch_outbox();
+                }
+            }
+            Err(_) => {
+                // Tried again while attached; what is sent meanwhile is fetched then too.
+                self.inbox.again = false;
+                self.inbox.retry_at = Some(Instant::now() + self.inbox.retry_delay);
+                self.inbox.retry_delay = (self.inbox.retry_delay * 2).min(INBOX_RETRY_MAX);
+            }
+        }
+    }
+
     fn clipboard_synced(&mut self, result: std::result::Result<(), String>) {
         self.clipboard.running = false;
         crate::trace!("C clipboard synced: {result:?}");
@@ -1518,6 +1636,11 @@ impl Client {
 
     fn tick(&mut self) {
         let now = Instant::now();
+        if self.inbox.retry_at.is_some_and(|at| now >= at)
+            && (self.is_attached() || self.udp_established())
+        {
+            self.fetch_outbox();
+        }
         if self.frontend.take_window_change() {
             let (cols, rows) = self.frontend.size();
             let _ = self.predictor.resize(&mut self.stdout, cols, rows);

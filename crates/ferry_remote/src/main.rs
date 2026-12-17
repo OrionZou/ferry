@@ -22,7 +22,9 @@ mod cli {
     };
     use ferry_remote::remote::{self, SshTarget};
     use ferry_remote::terminal::text;
-    use ferry_remote::{clipboard, config, daemon, firewall, history, identity, proxy, visitors};
+    use ferry_remote::{
+        clipboard, config, daemon, firewall, history, identity, outbox, proxy, visitors,
+    };
 
     const USAGE: &str = "\
 Usage:
@@ -44,6 +46,11 @@ On the remote host:
                                                    settings (~/.ferry-remote/config.toml)
   ferry-remote kill SESSION                    end a running session
   ferry-remote clipboard [--latest | --dir]    files pasted into this host's sessions
+  ferry-remote send [--to DEVICE]... [--note TEXT] [--wait SECONDS] PATH...
+                                               send files to the inbox of the user's Ferry
+                                                   (see `ferry-remote send --help`)
+  ferry-remote devices [--json]                the Ferry devices that can receive files
+  ferry-remote outbox [--json]                 files sent from here, waiting for a device
   ferry-remote history [--session NAME] [--max-bytes N] [--before-attach]
                                                    a session's output so far (or only from
                                                    before it was last attached)
@@ -114,6 +121,10 @@ Options:
             }
             Some("clipboard") => clipboard::run_list(&args[1..]),
             Some("clipboard-sync") => clipboard::run_sync_server(),
+            Some("send") => outbox::run_send(&args[1..]),
+            Some("devices") => outbox::run_devices(&args[1..]),
+            Some("outbox") => outbox::run_list(&args[1..]),
+            Some("outbox-fetch") => outbox::run_fetch_server(),
             Some("protocol-version") => {
                 println!("{PROTOCOL_VERSION} {}", env!("CARGO_PKG_VERSION"));
                 Ok(0)

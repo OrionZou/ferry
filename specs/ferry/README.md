@@ -100,3 +100,4 @@ Modules, types, protocol/data formats, data flow, and why.
 | [ferry-remote](ferry-remote/) | Persistent remote terminal that survives disconnects (worker, daemon, transports) |
 | [device-pairing](device-pairing/) | Pairing a phone with the account's computers: confirmation code, adding the key, unpairing |
 | [auto-update](auto-update/) | Updating Ferry on every platform, and ferry-remote on remote hosts, from GitHub stable releases |
+| [inbox](inbox/) | Files that programs on a remote host send to the user's computer: `ferry-remote send`, the queue on the host, the inbox next to the avatar |

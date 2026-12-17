@@ -107,6 +107,10 @@ impl Transport for SshTransport {
         clipboard::sync_to_host(&self.target, command, local)
     }
 
+    fn fetch_outbox(&self, command: &str, inbox: &Path, device: &str) -> Result<usize> {
+        crate::inbox::fetch_from_host(&self.target, command, inbox, device).map(|saved| saved.len())
+    }
+
     fn note_udp_working(&self) {
         firewall::note_working(&self.target);
     }

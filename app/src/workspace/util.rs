@@ -34,6 +34,7 @@ pub(super) struct WorkspaceMouseStates {
     pub(super) sign_up_button: MouseStateHandle,
     pub(super) offline_icon: MouseStateHandle,
     pub(super) avatar_icon: MouseStateHandle,
+    pub(super) inbox_icon: MouseStateHandle,
     pub(super) header_dimming: MouseStateHandle,
     pub(super) right_panel_icon: MouseStateHandle,
     pub(super) title_bar_search_bar: MouseStateHandle,

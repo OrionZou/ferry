@@ -10,7 +10,7 @@ Chinese version: [tech.zh.md](tech.zh.md)
 
 | Part | Location | Role |
 |---|---|---|
-| Command line | `crates/ferry_remote/src/main.rs` (`cli::run`) | Parses arguments and dispatches to the client, `proxy`, `daemon`, `list`/`status`/`config set`/`restart-daemon`/`kill`/`history`/`clipboard`/`clipboard-sync`/`protocol-version`/`open-udp`/`install` |
+| Command line | `crates/ferry_remote/src/main.rs` (`cli::run`) | Parses arguments and dispatches to the client, `proxy`, `daemon`, `list`/`status`/`config set`/`restart-daemon`/`kill`/`history`/`clipboard`/`clipboard-sync`/`send`/`devices`/`outbox`/`outbox-fetch`/`protocol-version`/`open-udp`/`install` |
 | Client | `client.rs` (`Client`, `attach`) | Connecting, reconnecting, input resend, output resume, UDP switch-over, notices, clipboard sync; the `Transport`/`Frontend` interfaces let the iPhone client (`ios/FerryCore`) reuse the same logic |
 | Local terminal | `local.rs` (`SshTransport`, `TerminalFrontend`), `terminal.rs` | Opens connections with the system `ssh`; raw mode, size, Windows console reads/writes; `link_state_sequence` reports the connection state to Ferry |
 | Remote check and install | `remote.rs` (`bootstrap_command`, `probe`, `parse_probe`, `ensure_worker`, `install`, `worker_command`, `run_to_completion`) | One ssh does the check + starts the proxy; the Windows check uses `powershell -EncodedCommand` |
@@ -136,6 +136,7 @@ for PowerShell `& 'path' proxy`).
 | `~/.ferry-remote/config.toml` | Host settings (invariant 48), via `config set` or edited by hand |
 | `~/.ferry-remote/clients.json` | Visitor records (invariant 43) |
 | `~/.ferry-remote/clipboard/` | Clipboard mirror (invariants 40–42) |
+| `~/.ferry-remote/outbox/` | Files sent to Ferry with `send`, waiting to be fetched (see [the inbox spec](../inbox/tech.md)) |
 | `~/.ferry-remote/udp-blocked` on the client machine | Hosts where UDP is blocked, and the "already asked" marker (invariant 22) |
 
 ### Versions and upgrades

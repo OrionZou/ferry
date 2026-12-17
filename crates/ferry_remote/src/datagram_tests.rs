@@ -70,6 +70,7 @@ fn bodies_round_trip() {
             output: 1000,
         },
         exit: Some((3, 2000)),
+        outbox: Some(7),
         segment: Some(Segment::output(100, &[b'a'; 500])),
     });
     let decoded = Body::decode(&server.encode()).unwrap();
@@ -138,4 +139,21 @@ fn segments_fit_in_a_datagram() {
 
     let segment = Segment::fit(0, b"short", MAX_SEGMENT_PAYLOAD);
     assert_eq!((segment.end, segment.deflated), (5, false));
+}
+
+#[test]
+fn the_outbox_count_is_only_sent_when_there_is_one() {
+    let without = ServerPacket {
+        input_received: 1,
+        ..ServerPacket::default()
+    };
+    let with = ServerPacket {
+        outbox: Some(300),
+        ..without.clone()
+    };
+    let without_bytes = Body::Server(without.clone()).encode();
+    let with_bytes = Body::Server(with.clone()).encode();
+    assert!(with_bytes.len() > without_bytes.len());
+    assert_eq!(Body::decode(&without_bytes), Some(Body::Server(without)));
+    assert_eq!(Body::decode(&with_bytes), Some(Body::Server(with)));
 }

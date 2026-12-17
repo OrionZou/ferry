@@ -173,7 +173,9 @@ impl UdpServer {
         self: &Arc<Self>,
         session: Arc<Session>,
         client_id: &str,
+        receiving_device: Option<String>,
     ) -> Result<UdpOffer> {
+        let inbox = receiving_device.is_some();
         let mut key_bytes = [0u8; KEY_LEN];
         random_bytes(&mut key_bytes)?;
         let key = ChannelKey::from_bytes(&key_bytes).expect("key length");
@@ -218,9 +220,10 @@ impl UdpServer {
                 notify: Box::new(move |wake| events.send(Event::Wake(wake)).is_ok()),
                 last_heard_ms: Some(last_heard_ms.clone()),
                 acked: Some(acked.clone()),
+                receiver: receiving_device,
             },
         );
-        let channel = Channel::new(
+        let mut channel = Channel::new(
             self.clone(),
             session,
             client_id.to_owned(),
@@ -229,6 +232,7 @@ impl UdpServer {
             last_heard_ms,
             acked,
         );
+        channel.outbox = inbox.then_some(0);
         thread::spawn(move || channel.run(&receiver));
         Ok(UdpOffer {
             port: self.port,
@@ -371,6 +375,9 @@ struct Channel {
 
     exit: Option<(i32, u64, Instant)>,
     closed: bool,
+    /// For a client that receives files: how often files waited for it (see
+    /// [`ServerPacket::outbox`]).
+    outbox: Option<u64>,
 }
 
 impl Channel {
@@ -427,6 +434,7 @@ impl Channel {
             reply_due: None,
             exit: None,
             closed: false,
+            outbox: None,
         }
     }
 
@@ -518,6 +526,12 @@ impl Channel {
         let now = Instant::now();
         match event {
             Event::Wake(Wake::Output) => self.maybe_output = true,
+            Event::Wake(Wake::Outbox) => {
+                if let Some(outbox) = &mut self.outbox {
+                    *outbox += 1;
+                    self.due_reply(now);
+                }
+            }
             Event::Wake(Wake::Exited(code)) => {
                 let end = self.session.state().log.end();
                 self.exit = Some((code, end, now));
@@ -1035,6 +1049,7 @@ impl Channel {
             input_received: self.input_received,
             echo: self.echo,
             exit: self.exit.map(|(code, end, _)| (code, end)),
+            outbox: self.outbox,
             segment,
         });
         self.seq += 1;

@@ -302,6 +302,10 @@ pub struct ServerPacket {
     pub echo: EchoAck,
     /// The session ended with this code, after this much output.
     pub exit: Option<(i32, u64)>,
+    /// For clients that receive files ([`crate::protocol::feature::INBOX`]): grows each time
+    /// files wait in the outbox for the client. Carried by every packet, so that no loss can
+    /// hide it.
+    pub outbox: Option<u64>,
     pub segment: Option<Segment>,
 }
 
@@ -324,6 +328,8 @@ const HAS_EXIT: u8 = 1 << 1;
 const HAS_SEGMENT: u8 = 1 << 2;
 const SEGMENT_SKIP: u8 = 1 << 3;
 const SEGMENT_DEFLATED: u8 = 1 << 4;
+/// A server packet carries the outbox count (only to clients that agreed to it).
+const HAS_OUTBOX: u8 = 1 << 5;
 const WANT_REPLY: u8 = 1 << 5;
 const WANTS_ECHO: u8 = 1 << 6;
 /// A client packet carries a focus count (only to daemons that agreed to it).
@@ -378,6 +384,9 @@ impl Body {
                 if packet.exit.is_some() {
                     flags |= HAS_EXIT;
                 }
+                if packet.outbox.is_some() {
+                    flags |= HAS_OUTBOX;
+                }
                 if let Some(segment) = &packet.segment {
                     flags |= HAS_SEGMENT;
                     if segment.skip {
@@ -395,6 +404,9 @@ impl Body {
                 if let Some((code, end)) = packet.exit {
                     out.extend_from_slice(&code.to_le_bytes());
                     put_varint(&mut out, end);
+                }
+                if let Some(outbox) = packet.outbox {
+                    put_varint(&mut out, outbox);
                 }
                 if let Some(segment) = &packet.segment {
                     put_varint(&mut out, segment.start);
@@ -457,6 +469,11 @@ impl Body {
                 } else {
                     None
                 };
+                let outbox = if flags & HAS_OUTBOX != 0 {
+                    Some(reader.varint()?)
+                } else {
+                    None
+                };
                 let segment = if flags & HAS_SEGMENT != 0 {
                     let start = reader.varint()?;
                     let end = start.checked_add(reader.varint()?)?;
@@ -475,6 +492,7 @@ impl Body {
                     input_received,
                     echo,
                     exit,
+                    outbox,
                     segment,
                 }))
             }

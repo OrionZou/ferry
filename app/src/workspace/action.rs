@@ -295,6 +295,8 @@ pub enum WorkspaceAction {
     DispatchToSettingsTab(SettingsTabAction),
     ToggleResourceCenter,
     ToggleUserMenu,
+    /// Opens or closes the inbox next to the avatar (see `crate::inbox`).
+    ToggleInbox,
     ToggleKeybindingsPage,
     ShowCommandSearch(CommandSearchOptions),
     CreatePersonalNotebook,
@@ -701,6 +703,7 @@ impl WorkspaceAction {
             | DispatchToSettingsTab { .. }
             | ToggleResourceCenter
             | ToggleUserMenu
+            | ToggleInbox
             | ToggleKeybindingsPage
             | ShowCommandSearch(_)
             | ToggleMouseReporting

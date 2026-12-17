@@ -268,6 +268,8 @@ fn build_host_shell_command(
         crate::terminal::remote_clipboard::DIR_ENV,
         crate::terminal::remote_clipboard::dir(),
     );
+    // Where ferry-remote saves files sent from remote hosts (see `inbox`).
+    builder.env(crate::inbox::DIR_ENV, crate::inbox::dir());
     // Advertise 24-bit color support.
     builder.env("COLORTERM", "truecolor");
 
@@ -774,6 +776,8 @@ fn build_docker_sandbox_command(
         crate::terminal::remote_clipboard::DIR_ENV,
         crate::terminal::remote_clipboard::dir(),
     );
+    // Where ferry-remote saves files sent from remote hosts (see `inbox`).
+    builder.env(crate::inbox::DIR_ENV, crate::inbox::dir());
     builder.env("COLORTERM", "truecolor");
     builder.env_remove("DESKTOP_STARTUP_ID");
     if let Some(version) = ChannelState::app_version() {

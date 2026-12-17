@@ -110,6 +110,11 @@ fn stop_process(pid: u32) {
     }
 }
 
+/// Asks this host's daemon, if one runs, and returns its answer.
+pub(crate) fn ask_daemon(request: Request) -> Option<ServerMessage> {
+    ask(&crate::daemon::run_dir().ok()?, request)
+}
+
 fn ask(run_dir: &Path, request: Request) -> Option<ServerMessage> {
     let mut stream = ipc::connect(run_dir).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;

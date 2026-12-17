@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# End-to-end checks of the inbox (specs/ferry/inbox) against a disposable Docker host: send,
+# queueing, several devices, --to, limits, an interrupted fetch, expiry, a sandbox. Needs a debug
+# worker (cargo build -p ferry_remote). Usage: inbox-check [SCRATCH_DIR]  (KEEP=1 keeps the
+# container)
+set -u
+F=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$F/../../../.." && pwd)
+FR=$REPO/target/debug/ferry-remote
+T=${1:-$(mktemp -d /tmp/fri.XXXX)}
+H=$T/home
+HOST=fri-host
+PORT=2241
+UDP=60101
+PASS=0; FAILS=()
+
+ok()   { PASS=$((PASS+1)); echo "  ok: $1"; }
+fail() { FAILS+=("$1"); echo "  FAIL: $1"; }
+check() { if eval "$2"; then ok "$1"; else fail "$1"; fi; }
+
+on_host() { docker exec -i "$HOST" su - tester -c "$1"; }
+worker='~/.ferry-remote/bin/ferry-remote'
+
+# Attach as device $1 with inbox $2 to session $3 for $4 seconds, typing $5 after 4 s.
+attach_as() {
+  local device=$1 inbox=$2 session=$3 hold=$4 input=${5:-} extra=${6:-}
+  HOME=$H FERRY_DEVICE_ID=$device FERRY_INBOX_DIR=$inbox FERRY_TERMINAL=1 \
+    "$F/attach" 4 "$input" "$hold" -- $FR $extra -F $H/.ssh/config $HOST "$session" >/dev/null 2>&1
+}
+
+rm -rf "$T"; mkdir -p "$T"
+docker rm -f $HOST >/dev/null 2>&1
+"$F/start" "$T" $HOST $PORT $UDP >/dev/null || { echo "fixture failed"; exit 1; }
+HOME=$H $FR install -F $H/.ssh/config $HOST >/dev/null || { echo "install failed"; exit 1; }
+A=$T/inboxA; B=$T/inboxB
+on_host 'printf "weekly\n" > report.txt; mkdir -p results/sub; echo a > results/a.txt; echo b > results/sub/b.txt; head -c 15000000 /dev/urandom > big.bin; head -c 21000000 /dev/zero > huge.bin'
+
+echo "1. no device yet: send refuses"
+out=$(on_host "$worker send report.txt" 2>&1); code=$?
+check "refused with exit 1" '[ $code -eq 1 ] && echo "$out" | grep -q "attach"'
+
+echo "2. typed in the session (no path) while attached: arrives with the note"
+attach_as devA1111 $A work 8 "ferry-remote send ~/report.txt --note weekly-report; echo \$FERRY_REMOTE_BIN > ~/bin-env\r"
+check "file in A/fri-host/work" '[ "$(cat $A/$HOST/work/report.txt 2>/dev/null)" = weekly ]'
+check "index has the note" 'grep -q weekly-report $A/index.jsonl'
+check "not executable" '[ ! -x $A/$HOST/work/report.txt ]'
+check "host outbox empty" '[ "$(on_host "$worker outbox")" = "nothing waiting" ]'
+check "FERRY_REMOTE_BIN names the worker" '[ "$(on_host "cat bin-env")" = "/home/tester/.ferry-remote/bin/ferry-remote" ]'
+
+echo "3. sent outside any session while detached: queued, then delivered on attach"
+out=$(on_host "FERRY_REMOTE_SESSION= $worker send report.txt results" 2>&1)
+check "says queued" 'echo "$out" | grep -q "queued for"'
+check "outbox lists two" '[ $(on_host "$worker outbox --json" | grep -c "\"name\"") -eq 2 ]'
+attach_as devA1111 $A work 5
+check "file under (no session)" '[ -f "$A/$HOST/(no session)/report.txt" ]'
+check "directory as tar" 'tar -tf "$A/$HOST/(no session)/results.tar" | grep -q "results/sub/b.txt"'
+
+echo "4. snapshot: original changed after send"
+out=$(on_host "FERRY_REMOTE_SESSION=work $worker send report.txt && echo changed > report.txt")
+attach_as devA1111 $A work 5
+check "second report is the old contents, not overwritten" '[ "$(cat "$A/$HOST/work/report (1).txt" 2>/dev/null)" = weekly ] && [ "$(cat $A/$HOST/work/report.txt)" = weekly ]'
+on_host 'printf "weekly\n" > report.txt'
+
+echo "5. two devices attached: both get it by default; --to sends to one"
+attach_as devA1111 $A work 25 & PA=$!
+sleep 2
+attach_as devB2222 $B work 23 '' --no-udp & PB=$!
+sleep 7
+out=$(on_host "cd ~ && FERRY_REMOTE_SESSION=work $worker send report.txt --wait 15" 2>&1); code=$?
+check "--wait exits 0 when delivered" '[ $code -eq 0 ]'
+check "A and B (SSH only) both got it" '[ -f "$A/$HOST/work/report (2).txt" ] && [ -f $B/$HOST/work/report.txt ]'
+devices=$(on_host "FERRY_REMOTE_SESSION=work $worker devices")
+check "devices lists both as attached" '[ $(echo "$devices" | grep -c "attached to this session") -eq 2 ]'
+out=$(on_host "FERRY_REMOTE_SESSION=work $worker send report.txt --to devB --wait 10" 2>&1); code=$?
+check "--to devB delivered" '[ $code -eq 0 ] && [ -f "$B/$HOST/work/report (1).txt" ]'
+check "A did not get the --to devB file" '[ ! -f "$A/$HOST/work/report (3).txt" ]'
+wait $PA $PB
+
+echo "6. a targeted device that is away: others never get it; it does on attach"
+out=$(on_host "FERRY_REMOTE_SESSION=work $worker send report.txt --to devB --wait 2" 2>&1); code=$?
+check "--wait exits 3 while waiting" '[ $code -eq 3 ]'
+attach_as devA1111 $A work 5
+check "A still lacks it" '[ ! -f "$A/$HOST/work/report (3).txt" ]'
+attach_as devB2222 $B work 5
+check "B got it" '[ -f "$B/$HOST/work/report (2).txt" ]'
+
+echo "7. limits"
+out=$(on_host "$worker send huge.bin" 2>&1); code=$?
+check "21 MB refused" '[ $code -eq 1 ] && echo "$out" | grep -q "at most"'
+out=$(on_host "FERRY_REMOTE_SESSION=nobody-here $worker send big.bin big.bin big.bin report.txt --to devB" 2>&1)
+out=$(on_host "FERRY_REMOTE_SESSION=nobody-here $worker send big.bin --to devB" 2>&1); code=$?
+check "queue limit refuses the 4th 15 MB" '[ $code -eq 1 ] && echo "$out" | grep -q "free"'
+check "queue unchanged (4 waiting)" '[ $(on_host "$worker outbox --json" | grep -c "\"name\"") -eq 4 ]'
+attach_as devB2222 $B nobody-here 15
+check "B got all four" '[ -f $B/$HOST/nobody-here/big.bin ] && [ -f "$B/$HOST/nobody-here/big (2).bin" ] && [ -f $B/$HOST/nobody-here/report.txt ]'
+check "big file intact" '[ "$(sha256sum < $B/$HOST/nobody-here/big.bin)" = "$(on_host "sha256sum < big.bin")" ]'
+
+echo "8. a fetch cut halfway is retried, and no half file shows"
+docker exec $HOST tc qdisc add dev eth0 root netem rate 4mbit
+on_host "FERRY_REMOTE_SESSION=work $worker send big.bin --to devA" >/dev/null
+attach_as devA1111 $A work 50 & PA=$!
+sleep 9
+docker exec $HOST sh -c 'pkill -f "ferry-remote outbox-fetch"'
+sleep 1
+check "nothing half-received in the inbox" '! ls -R $A | grep -q "^big"'
+docker exec $HOST tc qdisc del dev eth0 root
+wait $PA
+check "retried and arrived" '[ "$(sha256sum < $A/$HOST/work/big.bin 2>/dev/null)" = "$(on_host "sha256sum < big.bin")" ]'
+check "no partial files left" '! ls -a $A | grep -q "^.partial"'
+
+echo "9. a plain client (no inbox) still works and is no target"
+out=$(HOME=$H "$F/attach" 3 'echo plain-ok\r' 2 -- $FR -F $H/.ssh/config $HOST plain 2>&1)
+check "plain attach works" 'echo "$out" | grep -q plain-ok'
+
+echo "10. expiry"
+on_host "FERRY_REMOTE_SESSION=work $worker send report.txt --to devB" >/dev/null
+on_host "FERRY_REMOTE_OUTBOX_KEEP_SECS=0 $worker outbox" >/dev/null
+check "expired item removed" '[ "$(on_host "$worker outbox")" = "nothing waiting" ]'
+
+echo "11. kept from the daemon or the outbox, as in an agent's sandbox: says so, sends nothing"
+out=$(on_host "mkdir -p /tmp/elsewhere; HOME=/tmp/elsewhere FERRY_REMOTE_SESSION=work $worker devices" 2>&1); code=$?
+check "devices in a session without its daemon: exit 1 and the hint" '[ $code -eq 1 ] && echo "$out" | grep -q "outside the sandbox"'
+out=$(on_host "chmod 555 ~/.ferry-remote/outbox; FERRY_REMOTE_SESSION=work $worker send report.txt --to devA; code=\$?; chmod 755 ~/.ferry-remote/outbox; exit \$code" 2>&1); code=$?
+check "send with an outbox it may not write: exit 1 and the hint" '[ $code -eq 1 ] && echo "$out" | grep -q "nothing was sent" && echo "$out" | grep -q "outside the sandbox"'
+check "nothing queued" '[ "$(on_host "$worker outbox")" = "nothing waiting" ]'
+
+echo
+echo "passed: $PASS, failed: ${#FAILS[@]}"
+for f in "${FAILS[@]}"; do echo "  - $f"; done
+[ "${KEEP:-}" ] || docker rm -f $HOST >/dev/null

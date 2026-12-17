@@ -2187,5 +2187,11 @@
   "ferry-remote exited with code {code}": "ferry-remote 退出，退出码 {code}",
   "Could not end session {session}: {error}": "无法结束会话 {session}：{error}",
   "ending…": "正在结束…",
-  "End {session}?": "结束 {session}？"
+  "End {session}?": "结束 {session}？",
+  "Inbox": "收件箱",
+  "No files yet": "还没有文件",
+  "Programs on a remote host can send you files with:": "远程主机上的程序可以这样把文件发给你：",
+  "Received {name} from {source}": "收到 {name}（来自 {source}）",
+  "Received {count} files": "收到 {count} 个文件",
+  "Open inbox": "打开收件箱"
 }
